@@ -1,30 +1,124 @@
 /**
- * Desktop Left Taskbar / Sidebar (YouTube-inspired Clean Light Tree Navigation)
+ * Desktop Left Taskbar / Sidebar (YouTube-inspired Colorful Tree Navigation)
  * Chỉ nạp trên giao diện Desktop (!isMobile) tại Views/Shared/_Layout.cshtml.
  * Tuyệt đối không ảnh hưởng giao diện Mobile-First (mobile-layout.css).
  */
 
 :root {
-    --yt-sidebar-width: 256px;
-    --yt-sidebar-collapsed-width: 72px;
-    --yt-sidebar-bg: #ffffff;
-    --yt-sidebar-border: #eceef1;
-    --yt-sidebar-text: #0f0f0f;
-    --yt-sidebar-muted: #606060;
-    --yt-sidebar-hover-bg: #f2f2f2;
-    --yt-sidebar-active-bg: #f0f0f0;
-    --yt-sidebar-active-border: rgba(15, 23, 42, 0.07);
-    --yt-sidebar-chevron-hover: #e5e5e5;
-    --yt-sidebar-tree-line: #d6d6d6;
+    --yt-sidebar-width: 262px;
+    --yt-sidebar-collapsed-width: 74px;
+    --yt-sidebar-bg: linear-gradient(180deg, #ffffff 0%, #f7faff 100%);
+    --yt-sidebar-header-bg: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
+    --yt-sidebar-border: #e2e8f0;
+    --yt-sidebar-text: #1e293b;
+    --yt-sidebar-muted: #64748b;
+    --yt-sidebar-hover-bg: #f1f5f9;
+    --yt-sidebar-chevron-hover: #e2e8f0;
+    --yt-sidebar-tree-line: #cbd5e1;
+
+    /* Mặc định accent (Royal Blue) */
+    --yt-accent: #2563eb;
+    --yt-accent-bg: #eff6ff;
+    --yt-accent-bg-strong: #dbeafe;
+    --yt-accent-border: #93c5fd;
+    --yt-accent-text: #1e3a8a;
+    --yt-accent-line: #93c5fd;
 }
 
-/* Khung sidebar trái trên Desktop (>= 992px) */
+/* =========================================================
+   BẢNG MÀU PHÂN KHU (COLOR ACCENTS)
+   ========================================================= */
+.yt-accent-blue {
+    --yt-accent: #2563eb;
+    --yt-accent-bg: #eff6ff;
+    --yt-accent-bg-strong: #dbeafe;
+    --yt-accent-border: #93c5fd;
+    --yt-accent-text: #1e3a8a;
+    --yt-accent-line: #93c5fd;
+}
+
+.yt-accent-amber {
+    --yt-accent: #d97706;
+    --yt-accent-bg: #fffbeb;
+    --yt-accent-bg-strong: #fef3c7;
+    --yt-accent-border: #fcd34d;
+    --yt-accent-text: #92400e;
+    --yt-accent-line: #fcd34d;
+}
+
+.yt-accent-emerald {
+    --yt-accent: #059669;
+    --yt-accent-bg: #ecfdf5;
+    --yt-accent-bg-strong: #d1fae5;
+    --yt-accent-border: #6ee7b7;
+    --yt-accent-text: #065f46;
+    --yt-accent-line: #6ee7b7;
+}
+
+.yt-accent-teal {
+    --yt-accent: #0d9488;
+    --yt-accent-bg: #f0fdfa;
+    --yt-accent-bg-strong: #ccfbf1;
+    --yt-accent-border: #5eead4;
+    --yt-accent-text: #115e59;
+    --yt-accent-line: #5eead4;
+}
+
+.yt-accent-indigo {
+    --yt-accent: #4f46e5;
+    --yt-accent-bg: #eef2ff;
+    --yt-accent-bg-strong: #e0e7ff;
+    --yt-accent-border: #a5b4fc;
+    --yt-accent-text: #312e81;
+    --yt-accent-line: #a5b4fc;
+}
+
+.yt-accent-violet {
+    --yt-accent: #7c3aed;
+    --yt-accent-bg: #f5f3ff;
+    --yt-accent-bg-strong: #ede9fe;
+    --yt-accent-border: #c4b5fd;
+    --yt-accent-text: #4c1d95;
+    --yt-accent-line: #c4b5fd;
+}
+
+.yt-accent-cyan {
+    --yt-accent: #0284c7;
+    --yt-accent-bg: #f0f9ff;
+    --yt-accent-bg-strong: #e0f2fe;
+    --yt-accent-border: #7dd3fc;
+    --yt-accent-text: #075985;
+    --yt-accent-line: #7dd3fc;
+}
+
+.yt-accent-orange {
+    --yt-accent: #ea580c;
+    --yt-accent-bg: #fff7ed;
+    --yt-accent-bg-strong: #ffedd5;
+    --yt-accent-border: #fdba74;
+    --yt-accent-text: #9a3412;
+    --yt-accent-line: #fdba74;
+}
+
+.yt-accent-rose {
+    --yt-accent: #e11d48;
+    --yt-accent-bg: #fff1f2;
+    --yt-accent-bg-strong: #ffe4e6;
+    --yt-accent-border: #fda4af;
+    --yt-accent-text: #9f1239;
+    --yt-accent-line: #fda4af;
+}
+
+/* =========================================================
+   KHUNG SIDEBAR TRÁI TRÊN DESKTOP (>= 992px)
+   ========================================================= */
 #app-sidebar.yt-desktop-sidebar {
     width: var(--yt-sidebar-width);
     height: 100vh;
-    background-color: var(--yt-sidebar-bg);
+    background: var(--yt-sidebar-bg);
     color: var(--yt-sidebar-text);
     border-right: 1px solid var(--yt-sidebar-border);
+    box-shadow: 2px 0 18px rgba(30, 64, 175, 0.05);
     position: fixed;
     top: 0;
     left: 0;
@@ -35,62 +129,77 @@
     user-select: none;
 }
 
+    /* Dải màu thương hiệu mảnh trên cùng thanh sidebar */
+    #app-sidebar.yt-desktop-sidebar::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(90deg, #1e40af 0%, #3b82f6 50%, #0ea5e9 100%);
+        z-index: 2;
+    }
+
 /* Header trên cùng của Sidebar: Nút ☰ + Logo + Tên thương hiệu */
 .yt-sidebar-header {
     height: var(--topbar-height, 64px);
-    padding: 0 12px 0 14px;
+    padding: 3px 12px 0 14px;
     display: flex;
     align-items: center;
     gap: 10px;
     flex-shrink: 0;
-    background-color: var(--yt-sidebar-bg);
+    background: var(--yt-sidebar-header-bg);
+    border-bottom: 1px solid rgba(30, 64, 175, 0.08);
 }
 
 .yt-sidebar-hamburger {
-    width: 40px;
-    height: 40px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     border: none;
     background: transparent;
-    color: var(--yt-sidebar-text);
+    color: #1e3a8a;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.35rem;
+    font-size: 1.3rem;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color 0.16s ease;
+    transition: background-color 0.16s ease, color 0.16s ease;
 }
 
     .yt-sidebar-hamburger:hover {
-        background-color: var(--yt-sidebar-hover-bg);
+        background-color: #dbeafe;
+        color: #1d4ed8;
     }
 
     .yt-sidebar-hamburger:active {
-        background-color: var(--yt-sidebar-chevron-hover);
+        background-color: #bfdbfe;
     }
 
 .yt-sidebar-brand {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
     text-decoration: none;
-    color: var(--yt-sidebar-text);
+    color: #0f172a;
     min-width: 0;
     overflow: hidden;
 }
 
     .yt-sidebar-brand:hover {
-        color: var(--yt-sidebar-text);
+        color: #1e3a8a;
     }
 
 .yt-sidebar-brand-logo {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
     object-fit: contain;
     background: #ffffff;
-    border: 1px solid rgba(15, 23, 42, 0.08);
+    border: 1.5px solid #bfdbfe;
+    box-shadow: 0 2px 6px rgba(30, 64, 175, 0.12);
     padding: 2px;
     flex-shrink: 0;
 }
@@ -106,39 +215,42 @@
     font-size: 0.98rem;
     font-weight: 800;
     letter-spacing: -0.02em;
-    color: var(--yt-sidebar-text);
+    color: #1e3a8a;
     white-space: nowrap;
     display: inline-flex;
-    align-items: flex-start;
-    gap: 3px;
+    align-items: center;
+    gap: 5px;
 }
 
 .yt-sidebar-brand-sup {
     font-size: 0.62rem;
-    font-weight: 600;
-    color: var(--yt-sidebar-muted);
-    letter-spacing: 0.02em;
-    line-height: 1;
-    margin-top: 1px;
+    font-weight: 700;
+    color: #1d4ed8;
+    background: #dbeafe;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    padding: 1px 6px;
+    letter-spacing: 0.03em;
+    line-height: 1.2;
 }
 
 .yt-sidebar-brand-sub {
     font-size: 0.7rem;
-    font-weight: 500;
-    color: var(--yt-sidebar-muted);
+    font-weight: 600;
+    color: #475569;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* Vùng danh sách cuộn mượt kèm thanh cuộn mảnh giống YouTube */
+/* Vùng danh sách cuộn mượt kèm thanh cuộn mảnh */
 .yt-sidebar-nav {
     flex: 1 1 auto;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 6px 10px 14px 10px;
+    padding: 10px 10px 14px 10px;
     scrollbar-width: thin;
-    scrollbar-color: #b5b5b5 transparent;
+    scrollbar-color: #93c5fd transparent;
 }
 
     .yt-sidebar-nav::-webkit-scrollbar {
@@ -150,12 +262,12 @@
     }
 
     .yt-sidebar-nav::-webkit-scrollbar-thumb {
-        background-color: #bcbcbc;
+        background-color: #cbd5e1;
         border-radius: 999px;
     }
 
         .yt-sidebar-nav::-webkit-scrollbar-thumb:hover {
-            background-color: #909090;
+            background-color: #94a3b8;
         }
 
 /* Danh sách mục điều hướng gốc */
@@ -165,50 +277,23 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 
-/* Mục đơn cấp 1 (Trang chủ, Tra Cứu, Tải App...) */
-.yt-nav-item-link {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    height: 44px;
-    padding: 0 14px;
-    border-radius: 9999px;
-    border: 1px solid transparent;
-    text-decoration: none;
-    color: var(--yt-sidebar-text);
-    font-size: 0.91rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-    .yt-nav-item-link:hover {
-        background-color: var(--yt-sidebar-hover-bg);
-        color: var(--yt-sidebar-text);
-    }
-
-    .yt-nav-item-link.active {
-        background-color: var(--yt-sidebar-active-bg);
-        border-color: var(--yt-sidebar-active-border);
-        font-weight: 700;
-        color: var(--yt-sidebar-text);
-    }
-
+/* Huy hiệu icon có màu pastel hiện đại */
 .yt-nav-icon {
-    width: 22px;
-    height: 22px;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background-color: var(--yt-accent-bg);
+    color: var(--yt-accent);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.2rem;
-    color: var(--yt-sidebar-text);
+    font-size: 1.02rem;
     flex-shrink: 0;
     line-height: 1;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 
 .yt-nav-label {
@@ -219,6 +304,49 @@
     white-space: nowrap;
 }
 
+/* Mục đơn cấp 1 (Trang chủ, Tra Cứu, Tải App...) */
+.yt-nav-item-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    padding: 0 12px 0 9px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    text-decoration: none;
+    color: var(--yt-sidebar-text);
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+    .yt-nav-item-link:hover {
+        background-color: var(--yt-accent-bg);
+        color: var(--yt-accent-text);
+    }
+
+        .yt-nav-item-link:hover .yt-nav-icon {
+            background-color: var(--yt-accent-bg-strong);
+            transform: scale(1.04);
+        }
+
+    .yt-nav-item-link.active {
+        background: linear-gradient(90deg, var(--yt-accent-bg-strong) 0%, var(--yt-accent-bg) 100%);
+        border-color: var(--yt-accent-border);
+        font-weight: 700;
+        color: var(--yt-accent-text);
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--yt-accent) 16%, transparent);
+    }
+
+        .yt-nav-item-link.active .yt-nav-icon {
+            background-color: var(--yt-accent);
+            color: #ffffff;
+            box-shadow: 0 2px 6px color-mix(in srgb, var(--yt-accent) 36%, transparent);
+        }
+
 /* Nhóm phân cấp có nút thu gọn / mở rộng kiểu YouTube */
 .yt-nav-group {
     display: flex;
@@ -228,49 +356,62 @@
 .yt-group-toggle {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
     width: 100%;
     height: 44px;
-    padding: 0 6px 0 14px;
+    padding: 0 6px 0 9px;
     border-radius: 9999px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--yt-sidebar-text);
-    font-size: 0.91rem;
-    font-weight: 500;
+    font-size: 0.9rem;
+    font-weight: 600;
     text-align: left;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     white-space: nowrap;
     overflow: hidden;
 }
 
     .yt-group-toggle:hover {
-        background-color: var(--yt-sidebar-hover-bg);
+        background-color: var(--yt-accent-bg);
+        color: var(--yt-accent-text);
     }
+
+        .yt-group-toggle:hover .yt-nav-icon {
+            background-color: var(--yt-accent-bg-strong);
+        }
 
     .yt-group-toggle.has-active-child[aria-expanded="false"] {
-        background-color: var(--yt-sidebar-active-bg);
-        border-color: var(--yt-sidebar-active-border);
+        background: linear-gradient(90deg, var(--yt-accent-bg-strong) 0%, var(--yt-accent-bg) 100%);
+        border-color: var(--yt-accent-border);
         font-weight: 700;
+        color: var(--yt-accent-text);
     }
 
+        .yt-group-toggle.has-active-child[aria-expanded="false"] .yt-nav-icon {
+            background-color: var(--yt-accent);
+            color: #ffffff;
+        }
+
 .yt-group-chevron {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    color: var(--yt-sidebar-text);
-    font-size: 0.9rem;
-    transition: background-color 0.18s ease;
+    color: var(--yt-sidebar-muted);
+    font-size: 0.85rem;
+    transition: background-color 0.18s ease, color 0.18s ease;
 }
 
     .yt-group-toggle:hover .yt-group-chevron,
-    .yt-group-toggle:focus-visible .yt-group-chevron {
-        background-color: var(--yt-sidebar-chevron-hover);
+    .yt-group-toggle:focus-visible .yt-group-chevron,
+    .yt-group-toggle[aria-expanded="true"] .yt-group-chevron {
+        background-color: var(--yt-accent-bg-strong);
+        color: var(--yt-accent);
     }
 
     .yt-group-chevron i {
@@ -283,7 +424,7 @@
         transform: rotate(180deg);
     }
 
-/* Cây mục con thụt lề kèm đường dẫn dọc & nhánh bo cong ở mục cuối */
+/* Cây mục con thụt lề kèm đường dẫn dọc & nhánh bo cong mang sắc màu của nhóm */
 .yt-tree-list {
     list-style: none;
     margin: 2px 0 6px 0;
@@ -295,15 +436,15 @@
     padding-left: 34px;
 }
 
-    /* Đường thẳng dọc chạy xuyên qua các mục chưa phải cuối */
+    /* Đường thẳng dọc chạy xuyên qua các mục chưa phải cuối (căn thẳng giữa icon 30px tại 9px + 15px = 24px) */
     .yt-tree-item:not(:last-child)::before {
         content: "";
         position: absolute;
-        left: 24.5px;
+        left: 23.5px;
         top: 0;
         bottom: 0;
-        width: 1.5px;
-        background-color: var(--yt-sidebar-tree-line);
+        width: 1.75px;
+        background-color: var(--yt-accent-line, var(--yt-sidebar-tree-line));
         pointer-events: none;
     }
 
@@ -311,12 +452,12 @@
     .yt-tree-item:last-child::before {
         content: "";
         position: absolute;
-        left: 24.5px;
+        left: 23.5px;
         top: 0;
         height: 21px;
-        width: 14px;
-        border-left: 1.5px solid var(--yt-sidebar-tree-line);
-        border-bottom: 1.5px solid var(--yt-sidebar-tree-line);
+        width: 13px;
+        border-left: 1.75px solid var(--yt-accent-line, var(--yt-sidebar-tree-line));
+        border-bottom: 1.75px solid var(--yt-accent-line, var(--yt-sidebar-tree-line));
         border-bottom-left-radius: 10px;
         box-sizing: border-box;
         pointer-events: none;
@@ -325,45 +466,59 @@
 .yt-tree-link {
     display: flex;
     align-items: center;
-    gap: 14px;
-    height: 42px;
-    padding: 0 10px;
+    gap: 10px;
+    height: 41px;
+    padding: 0 10px 0 8px;
     border-radius: 9999px;
     border: 1px solid transparent;
     text-decoration: none;
     color: var(--yt-sidebar-text);
-    font-size: 0.885rem;
-    font-weight: 450;
+    font-size: 0.875rem;
+    font-weight: 500;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
     white-space: nowrap;
     overflow: hidden;
 }
 
-    .yt-tree-link:hover {
-        background-color: var(--yt-sidebar-hover-bg);
-        color: var(--yt-sidebar-text);
+    .yt-tree-link .yt-nav-icon {
+        width: 26px;
+        height: 26px;
+        font-size: 0.92rem;
     }
+
+    .yt-tree-link:hover {
+        background-color: var(--yt-accent-bg);
+        color: var(--yt-accent-text);
+    }
+
+        .yt-tree-link:hover .yt-nav-icon {
+            background-color: var(--yt-accent-bg-strong);
+            transform: scale(1.05);
+        }
 
     .yt-tree-link.active {
-        background-color: var(--yt-sidebar-active-bg);
-        border-color: var(--yt-sidebar-active-border);
+        background: linear-gradient(90deg, var(--yt-accent-bg-strong) 0%, var(--yt-accent-bg) 100%);
+        border-color: var(--yt-accent-border);
         font-weight: 700;
-        color: var(--yt-sidebar-text);
+        color: var(--yt-accent-text);
+        box-shadow: 0 2px 6px color-mix(in srgb, var(--yt-accent) 16%, transparent);
     }
 
-    .yt-tree-link .yt-nav-icon {
-        font-size: 1.12rem;
-        width: 20px;
-        height: 20px;
-    }
+        .yt-tree-link.active .yt-nav-icon {
+            background-color: var(--yt-accent);
+            color: #ffffff;
+            box-shadow: 0 2px 5px color-mix(in srgb, var(--yt-accent) 34%, transparent);
+        }
 
 /* Footer bản quyền gọn nhẹ */
 .yt-sidebar-footer {
     padding: 10px 14px;
-    border-top: 1px solid var(--yt-sidebar-border);
+    border-top: 1px solid rgba(30, 64, 175, 0.08);
+    background: linear-gradient(180deg, rgba(248, 250, 252, 0.4) 0%, #eff6ff 100%);
     font-size: 0.72rem;
-    color: var(--yt-sidebar-muted);
+    font-weight: 600;
+    color: #475569;
     text-align: center;
     flex-shrink: 0;
     white-space: nowrap;
@@ -371,14 +526,14 @@
 }
 
 /* =========================================================
-   TRẠNG THÁI THU GỌN (MINI RAIL - 72PX) TRÊN DESKTOP
+   TRẠNG THÁI THU GỌN (MINI RAIL - 74PX) TRÊN DESKTOP
    ========================================================= */
 #app-sidebar.yt-desktop-sidebar.collapsed {
     width: var(--yt-sidebar-collapsed-width);
 }
 
     #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-header {
-        padding: 0;
+        padding: 3px 0 0 0;
         justify-content: center;
     }
 
@@ -391,13 +546,13 @@
     }
 
     #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-nav {
-        padding: 8px 10px;
+        padding: 10px 10px;
     }
 
     #app-sidebar.yt-desktop-sidebar.collapsed .yt-nav-item-link,
     #app-sidebar.yt-desktop-sidebar.collapsed .yt-group-toggle {
         width: 48px;
-        height: 44px;
+        height: 46px;
         padding: 0;
         margin: 0 auto;
         justify-content: center;
@@ -406,9 +561,9 @@
     }
 
     #app-sidebar.yt-desktop-sidebar.collapsed .yt-nav-icon {
-        font-size: 1.3rem;
-        width: 24px;
-        height: 24px;
+        width: 34px;
+        height: 34px;
+        font-size: 1.12rem;
     }
 
 /* Đồng bộ độ rộng Main Wrapper với Sidebar Desktop */
