@@ -130,8 +130,8 @@
         }
 
         :root {
-            --sidebar-width: 256px;
-            --sidebar-collapsed-width: 72px;
+            --sidebar-width: 262px;
+            --sidebar-collapsed-width: 74px;
             --topbar-height: 64px;
             --primary-color: #1e40af;
             --primary-hover: #1d4ed8;
@@ -280,7 +280,7 @@
             <ul class="yt-nav-list">
                 <!-- MỤC CẤP 1: TRANG CHỦ -->
                 <li>
-                    <a class="yt-nav-item-link @(isHomeNavActive ? "active" : "")"
+                    <a class="yt-nav-item-link yt-accent-blue @(isHomeNavActive ? "active" : "")"
                        asp-controller="Home" asp-action="Index" asp-route-master="COMMON"
                        title="Trang chủ">
                         <span class="yt-nav-icon">
@@ -292,7 +292,7 @@
 
                 <!-- MỤC CẤP 1: TRA CỨU HỌC SINH -->
                 <li>
-                    <a class="yt-nav-item-link @(isLookupNavActive ? "active" : "")"
+                    <a class="yt-nav-item-link yt-accent-amber @(isLookupNavActive ? "active" : "")"
                        asp-controller="Lookup" asp-action="Index"
                        title="Tra Cứu Học Sinh">
                         <span class="yt-nav-icon">
@@ -305,7 +305,7 @@
                 <!-- NHÓM PHÂN CẤP: ĐIỂM DANH -->
                 @if (isAuthenticated)
                 {
-                    <li class="yt-nav-group">
+                    <li class="yt-nav-group yt-accent-emerald">
                         <button type="button"
                                 class="yt-group-toggle @(isAttendanceGroupActive ? "has-active-child" : "")"
                                 data-bs-toggle="collapse"
@@ -329,7 +329,7 @@
                                 {
                                     var isScanQrActive = currentCtrl == "Attendance" && currentAct == "ScanQr";
                                     <li class="yt-tree-item">
-                                        <a class="yt-tree-link @(isScanQrActive ? "active" : "")"
+                                        <a class="yt-tree-link yt-accent-emerald @(isScanQrActive ? "active" : "")"
                                            asp-controller="Attendance" asp-action="ScanQr"
                                            title="Quét QR Điểm Danh">
                                             <span class="yt-nav-icon"><i class="bi bi-qr-code-scan"></i></span>
@@ -342,7 +342,7 @@
                                     var isAbsenceActive = currentCtrl == "Absence";
                                 }
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isMonthlyActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-teal @(isMonthlyActive ? "active" : "")"
                                        asp-controller="Attendance" asp-action="MonthlySummary"
                                        title="Báo Cáo Tổng Hợp">
                                         <span class="yt-nav-icon"><i class="bi @(isMonthlyActive ? "bi-calendar-month-fill" : "bi-calendar-month")"></i></span>
@@ -350,7 +350,7 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isAbsenceActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-cyan @(isAbsenceActive ? "active" : "")"
                                        asp-controller="Absence" asp-action="Manage"
                                        title="Duyệt Đơn Xin Nghỉ Phép">
                                         <span class="yt-nav-icon"><i class="bi @(isAbsenceActive ? "bi-envelope-paper-fill" : "bi-envelope-paper")"></i></span>
@@ -368,7 +368,7 @@
                     var isStudentsActive = currentCtrl == "Students";
                     var isGradesActive = currentCtrl == "Grades";
                     var isFacilitiesActive = currentCtrl == "Facilities";
-                    <li class="yt-nav-group">
+                    <li class="yt-nav-group yt-accent-indigo">
                         <button type="button"
                                 class="yt-group-toggle @(isAcademicGroupActive ? "has-active-child" : "")"
                                 data-bs-toggle="collapse"
@@ -389,7 +389,7 @@
                         <div id="collapseHocVu" class="collapse yt-tree-collapse @(openAcademicDefault ? "show" : "")" data-group-key="hocVu">
                             <ul class="yt-tree-list">
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isStudentsActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-indigo @(isStudentsActive ? "active" : "")"
                                        asp-controller="Students" asp-action="Index"
                                        title="Hồ Sơ Thiếu Nhi">
                                         <span class="yt-nav-icon"><i class="bi @(isStudentsActive ? "bi-people-fill" : "bi-people")"></i></span>
@@ -397,7 +397,7 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isGradesActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-amber @(isGradesActive ? "active" : "")"
                                        asp-controller="Grades" asp-action="Index"
                                        title="Sổ Điểm">
                                         <span class="yt-nav-icon"><i class="bi bi-journal-check"></i></span>
@@ -405,7 +405,7 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isFacilitiesActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-cyan @(isFacilitiesActive ? "active" : "")"
                                        asp-controller="Facilities" asp-action="Index"
                                        title="Sơ Đồ Phòng Học">
                                         <span class="yt-nav-icon"><i class="bi bi-building-gear"></i></span>
@@ -426,7 +426,7 @@
                     var isFeaturePermActive = currentCtrl == "FeaturePermissions";
                     var isPromotionActive = currentCtrl == "Promotion";
                     var isGovernanceActive = currentCtrl == "Governance";
-                    <li class="yt-nav-group">
+                    <li class="yt-nav-group yt-accent-violet">
                         <button type="button"
                                 class="yt-group-toggle @(isSystemGroupActive ? "has-active-child" : "")"
                                 data-bs-toggle="collapse"
@@ -447,7 +447,7 @@
                         <div id="collapseHeThong" class="collapse yt-tree-collapse @(openSystemDefault ? "show" : "")" data-group-key="heThong">
                             <ul class="yt-tree-list">
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isAcademicYearsActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-blue @(isAcademicYearsActive ? "active" : "")"
                                        asp-controller="AcademicYears" asp-action="Index"
                                        title="Niên Khóa">
                                         <span class="yt-nav-icon"><i class="bi bi-calendar3"></i></span>
@@ -455,7 +455,7 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isStudentRegActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-cyan @(isStudentRegActive ? "active" : "")"
                                        asp-controller="StudentRegistrations" asp-action="Index"
                                        title="Duyệt Đơn Tuyển Sinh">
                                         <span class="yt-nav-icon"><i class="bi @(isStudentRegActive ? "bi-person-vcard-fill" : "bi-person-vcard")"></i></span>
@@ -465,7 +465,7 @@
                                 @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
                                 {
                                     <li class="yt-tree-item">
-                                        <a class="yt-tree-link @(isUsersActive ? "active" : "")"
+                                        <a class="yt-tree-link yt-accent-violet @(isUsersActive ? "active" : "")"
                                            asp-controller="Users" asp-action="Index"
                                            title="Tài Khoản & Quyền">
                                             <span class="yt-nav-icon"><i class="bi bi-person-gear"></i></span>
@@ -473,7 +473,7 @@
                                         </a>
                                     </li>
                                     <li class="yt-tree-item">
-                                        <a class="yt-tree-link @(isFeaturePermActive ? "active" : "")"
+                                        <a class="yt-tree-link yt-accent-amber @(isFeaturePermActive ? "active" : "")"
                                            asp-controller="FeaturePermissions" asp-action="Index"
                                            title="Phân Quyền Nút (UI)">
                                             <span class="yt-nav-icon"><i class="bi bi-sliders2-vertical"></i></span>
@@ -482,7 +482,7 @@
                                     </li>
                                 }
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isPromotionActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-emerald @(isPromotionActive ? "active" : "")"
                                        asp-controller="Promotion" asp-action="Index"
                                        title="Kết Chuyển Niên Khóa">
                                         <span class="yt-nav-icon"><i class="bi bi-arrow-up-right-circle"></i></span>
@@ -490,7 +490,7 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isGovernanceActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-rose @(isGovernanceActive ? "active" : "")"
                                        asp-controller="Governance" asp-action="Index"
                                        title="Bàn Giao & Nhiệm Kỳ">
                                         <span class="yt-nav-icon"><i class="bi @(isGovernanceActive ? "bi-person-badge-fill" : "bi-person-badge")"></i></span>
@@ -504,7 +504,7 @@
 
                 <!-- MỤC CẤP 1: TẢI APP (PWA) -->
                 <li id="navItemInstallPwa">
-                    <a class="yt-nav-item-link"
+                    <a class="yt-nav-item-link yt-accent-cyan"
                        href="javascript:void(0)"
                        onclick="triggerPwaInstall()"
                        title="Tải App">
@@ -516,7 +516,7 @@
                 </li>
 
                 <!-- NHÓM PHÂN CẤP: KHÁC -->
-                <li class="yt-nav-group">
+                <li class="yt-nav-group yt-accent-teal">
                     <button type="button"
                             class="yt-group-toggle @(isMoreGroupActive ? "has-active-child" : "")"
                             data-bs-toggle="collapse"
@@ -540,7 +540,7 @@
                             {
                                 var isDashActive = currentCtrl == "Dashboard";
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isDashActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-orange @(isDashActive ? "active" : "")"
                                        asp-controller="Dashboard" asp-action="Index"
                                        title="Executive Dashboard">
                                         <span class="yt-nav-icon"><i class="bi bi-speedometer2"></i></span>
@@ -552,7 +552,7 @@
                             {
                                 var isSacramentActive = currentCtrl == "Sacraments";
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link @(isSacramentActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-violet @(isSacramentActive ? "active" : "")"
                                        asp-controller="Sacraments" asp-action="Index"
                                        title="Sổ Bộ Bí Tích">
                                         <span class="yt-nav-icon"><i class="bi @(isSacramentActive ? "bi-journal-bookmark-fill" : "bi-journal-bookmark")"></i></span>
@@ -561,7 +561,7 @@
                                 </li>
                             }
                             <li class="yt-tree-item">
-                                <a class="yt-tree-link @(currentCtrl == "PublicRegistration" ? "active" : "")"
+                                <a class="yt-tree-link yt-accent-cyan @(currentCtrl == "PublicRegistration" ? "active" : "")"
                                    asp-controller="PublicRegistration" asp-action="Index" target="_blank"
                                    title="Cổng Đăng Ký Tuyển Sinh">
                                     <span class="yt-nav-icon"><i class="bi bi-globe"></i></span>
