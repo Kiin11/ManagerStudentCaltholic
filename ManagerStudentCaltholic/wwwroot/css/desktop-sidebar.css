@@ -1,0 +1,434 @@
+/**
+ * Desktop Left Taskbar / Sidebar (YouTube-inspired Clean Light Tree Navigation)
+ * Chỉ nạp trên giao diện Desktop (!isMobile) tại Views/Shared/_Layout.cshtml.
+ * Tuyệt đối không ảnh hưởng giao diện Mobile-First (mobile-layout.css).
+ */
+
+:root {
+    --yt-sidebar-width: 256px;
+    --yt-sidebar-collapsed-width: 72px;
+    --yt-sidebar-bg: #ffffff;
+    --yt-sidebar-border: #eceef1;
+    --yt-sidebar-text: #0f0f0f;
+    --yt-sidebar-muted: #606060;
+    --yt-sidebar-hover-bg: #f2f2f2;
+    --yt-sidebar-active-bg: #f0f0f0;
+    --yt-sidebar-active-border: rgba(15, 23, 42, 0.07);
+    --yt-sidebar-chevron-hover: #e5e5e5;
+    --yt-sidebar-tree-line: #d6d6d6;
+}
+
+/* Khung sidebar trái trên Desktop (>= 992px) */
+#app-sidebar.yt-desktop-sidebar {
+    width: var(--yt-sidebar-width);
+    height: 100vh;
+    background-color: var(--yt-sidebar-bg);
+    color: var(--yt-sidebar-text);
+    border-right: 1px solid var(--yt-sidebar-border);
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1040;
+    display: flex;
+    flex-direction: column;
+    transition: width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+    user-select: none;
+}
+
+/* Header trên cùng của Sidebar: Nút ☰ + Logo + Tên thương hiệu */
+.yt-sidebar-header {
+    height: var(--topbar-height, 64px);
+    padding: 0 12px 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    background-color: var(--yt-sidebar-bg);
+}
+
+.yt-sidebar-hamburger {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--yt-sidebar-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.16s ease;
+}
+
+    .yt-sidebar-hamburger:hover {
+        background-color: var(--yt-sidebar-hover-bg);
+    }
+
+    .yt-sidebar-hamburger:active {
+        background-color: var(--yt-sidebar-chevron-hover);
+    }
+
+.yt-sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-decoration: none;
+    color: var(--yt-sidebar-text);
+    min-width: 0;
+    overflow: hidden;
+}
+
+    .yt-sidebar-brand:hover {
+        color: var(--yt-sidebar-text);
+    }
+
+.yt-sidebar-brand-logo {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    object-fit: contain;
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    padding: 2px;
+    flex-shrink: 0;
+}
+
+.yt-sidebar-brand-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+    min-width: 0;
+}
+
+.yt-sidebar-brand-name {
+    font-size: 0.98rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--yt-sidebar-text);
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 3px;
+}
+
+.yt-sidebar-brand-sup {
+    font-size: 0.62rem;
+    font-weight: 600;
+    color: var(--yt-sidebar-muted);
+    letter-spacing: 0.02em;
+    line-height: 1;
+    margin-top: 1px;
+}
+
+.yt-sidebar-brand-sub {
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--yt-sidebar-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Vùng danh sách cuộn mượt kèm thanh cuộn mảnh giống YouTube */
+.yt-sidebar-nav {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 10px 14px 10px;
+    scrollbar-width: thin;
+    scrollbar-color: #b5b5b5 transparent;
+}
+
+    .yt-sidebar-nav::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    .yt-sidebar-nav::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .yt-sidebar-nav::-webkit-scrollbar-thumb {
+        background-color: #bcbcbc;
+        border-radius: 999px;
+    }
+
+        .yt-sidebar-nav::-webkit-scrollbar-thumb:hover {
+            background-color: #909090;
+        }
+
+/* Danh sách mục điều hướng gốc */
+.yt-nav-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* Mục đơn cấp 1 (Trang chủ, Tra Cứu, Tải App...) */
+.yt-nav-item-link {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    text-decoration: none;
+    color: var(--yt-sidebar-text);
+    font-size: 0.91rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+    .yt-nav-item-link:hover {
+        background-color: var(--yt-sidebar-hover-bg);
+        color: var(--yt-sidebar-text);
+    }
+
+    .yt-nav-item-link.active {
+        background-color: var(--yt-sidebar-active-bg);
+        border-color: var(--yt-sidebar-active-border);
+        font-weight: 700;
+        color: var(--yt-sidebar-text);
+    }
+
+.yt-nav-icon {
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    color: var(--yt-sidebar-text);
+    flex-shrink: 0;
+    line-height: 1;
+}
+
+.yt-nav-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Nhóm phân cấp có nút thu gọn / mở rộng kiểu YouTube */
+.yt-nav-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.yt-group-toggle {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    height: 44px;
+    padding: 0 6px 0 14px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--yt-sidebar-text);
+    font-size: 0.91rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+    .yt-group-toggle:hover {
+        background-color: var(--yt-sidebar-hover-bg);
+    }
+
+    .yt-group-toggle.has-active-child[aria-expanded="false"] {
+        background-color: var(--yt-sidebar-active-bg);
+        border-color: var(--yt-sidebar-active-border);
+        font-weight: 700;
+    }
+
+.yt-group-chevron {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--yt-sidebar-text);
+    font-size: 0.9rem;
+    transition: background-color 0.18s ease;
+}
+
+    .yt-group-toggle:hover .yt-group-chevron,
+    .yt-group-toggle:focus-visible .yt-group-chevron {
+        background-color: var(--yt-sidebar-chevron-hover);
+    }
+
+    .yt-group-chevron i {
+        display: inline-block;
+        transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+        line-height: 1;
+    }
+
+    .yt-group-toggle[aria-expanded="true"] .yt-group-chevron i {
+        transform: rotate(180deg);
+    }
+
+/* Cây mục con thụt lề kèm đường dẫn dọc & nhánh bo cong ở mục cuối */
+.yt-tree-list {
+    list-style: none;
+    margin: 2px 0 6px 0;
+    padding: 0;
+}
+
+.yt-tree-item {
+    position: relative;
+    padding-left: 34px;
+}
+
+    /* Đường thẳng dọc chạy xuyên qua các mục chưa phải cuối */
+    .yt-tree-item:not(:last-child)::before {
+        content: "";
+        position: absolute;
+        left: 24.5px;
+        top: 0;
+        bottom: 0;
+        width: 1.5px;
+        background-color: var(--yt-sidebar-tree-line);
+        pointer-events: none;
+    }
+
+    /* Nhánh bo cong mượt nối vào giữa mục cuối cùng */
+    .yt-tree-item:last-child::before {
+        content: "";
+        position: absolute;
+        left: 24.5px;
+        top: 0;
+        height: 21px;
+        width: 14px;
+        border-left: 1.5px solid var(--yt-sidebar-tree-line);
+        border-bottom: 1.5px solid var(--yt-sidebar-tree-line);
+        border-bottom-left-radius: 10px;
+        box-sizing: border-box;
+        pointer-events: none;
+    }
+
+.yt-tree-link {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 42px;
+    padding: 0 10px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    text-decoration: none;
+    color: var(--yt-sidebar-text);
+    font-size: 0.885rem;
+    font-weight: 450;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+    .yt-tree-link:hover {
+        background-color: var(--yt-sidebar-hover-bg);
+        color: var(--yt-sidebar-text);
+    }
+
+    .yt-tree-link.active {
+        background-color: var(--yt-sidebar-active-bg);
+        border-color: var(--yt-sidebar-active-border);
+        font-weight: 700;
+        color: var(--yt-sidebar-text);
+    }
+
+    .yt-tree-link .yt-nav-icon {
+        font-size: 1.12rem;
+        width: 20px;
+        height: 20px;
+    }
+
+/* Footer bản quyền gọn nhẹ */
+.yt-sidebar-footer {
+    padding: 10px 14px;
+    border-top: 1px solid var(--yt-sidebar-border);
+    font-size: 0.72rem;
+    color: var(--yt-sidebar-muted);
+    text-align: center;
+    flex-shrink: 0;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+/* =========================================================
+   TRẠNG THÁI THU GỌN (MINI RAIL - 72PX) TRÊN DESKTOP
+   ========================================================= */
+#app-sidebar.yt-desktop-sidebar.collapsed {
+    width: var(--yt-sidebar-collapsed-width);
+}
+
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-header {
+        padding: 0;
+        justify-content: center;
+    }
+
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-brand,
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-nav-label,
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-group-chevron,
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-tree-collapse,
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-footer {
+        display: none !important;
+    }
+
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-sidebar-nav {
+        padding: 8px 10px;
+    }
+
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-nav-item-link,
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-group-toggle {
+        width: 48px;
+        height: 44px;
+        padding: 0;
+        margin: 0 auto;
+        justify-content: center;
+        gap: 0;
+        border-radius: 14px;
+    }
+
+    #app-sidebar.yt-desktop-sidebar.collapsed .yt-nav-icon {
+        font-size: 1.3rem;
+        width: 24px;
+        height: 24px;
+    }
+
+/* Đồng bộ độ rộng Main Wrapper với Sidebar Desktop */
+#main-wrapper {
+    margin-left: var(--yt-sidebar-width);
+    transition: margin-left 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+    #main-wrapper.expanded {
+        margin-left: var(--yt-sidebar-collapsed-width);
+    }
+
+/* Ẩn hoàn toàn Sidebar trên màn hình hẹp (< 992px) */
+@media (max-width: 991.98px) {
+    #app-sidebar.yt-desktop-sidebar {
+        display: none !important;
+    }
+
+    #main-wrapper,
+    #main-wrapper.expanded {
+        margin-left: 0 !important;
+    }
+}
