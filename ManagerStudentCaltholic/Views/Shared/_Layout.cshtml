@@ -49,6 +49,7 @@
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
         <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+        <link rel="stylesheet" href="~/css/desktop-sidebar.css" asp-append-version="true" />
     }
 
     <!-- PWA & Mobile Meta Tags -->
@@ -129,14 +130,11 @@
         }
 
         :root {
-            --sidebar-width: 260px;
-            --sidebar-collapsed-width: 78px;
+            --sidebar-width: 256px;
+            --sidebar-collapsed-width: 72px;
             --topbar-height: 64px;
             --primary-color: #1e40af;
             --primary-hover: #1d4ed8;
-            --sidebar-bg: #0f172a;
-            --sidebar-hover: #1e293b;
-            --sidebar-active: #2563eb;
             --body-bg: #f8fafc;
         }
 
@@ -147,94 +145,12 @@
             overflow-x: hidden;
         }
 
-        /* THANH TASKBAR TRÁI: CHỈ HIỂN THỊ TRÊN DESKTOP (>= 992px), ẨN HOÀN TOÀN TRÊN MOBILE */
-        #app-sidebar {
-            width: var(--sidebar-width);
-            min-height: 100vh;
-            background-color: var(--sidebar-bg);
-            color: #94a3b8;
-            position: fixed;
-            top: 0;
-            left: 0;
-            z-index: 1040;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            display: flex;
-            flex-direction: column;
-        }
-
-            #app-sidebar.collapsed {
-                width: var(--sidebar-collapsed-width);
-            }
-
-                #app-sidebar.collapsed .sidebar-text,
-                #app-sidebar.collapsed .sidebar-header-title,
-                #app-sidebar.collapsed .sidebar-section-title {
-                    display: none !important;
-                }
-
-                #app-sidebar.collapsed .nav-link {
-                    justify-content: center;
-                    padding: 0.75rem 0;
-                }
-
-                    #app-sidebar.collapsed .nav-link i {
-                        margin-right: 0 !important;
-                        font-size: 1.35rem;
-                    }
-
-        .sidebar-brand {
-            height: var(--topbar-height);
-            display: flex;
-            align-items: center;
-            padding: 0 1.25rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            text-decoration: none;
-            color: #fff;
-        }
-
-        .sidebar-menu .nav-link {
-            color: #94a3b8;
-            font-weight: 500;
-            font-size: 0.88rem;
-            padding: 0.48rem 1rem;
-            display: flex;
-            align-items: center;
-            border-radius: 0.4rem;
-            margin: 0.12rem 0.65rem;
-            transition: all 0.2s ease;
-            cursor: pointer;
-        }
-
-            .sidebar-menu .nav-link i {
-                font-size: 1.05rem;
-                margin-right: 0.65rem;
-                width: 20px;
-                text-align: center;
-            }
-
-            .sidebar-menu .nav-link:hover {
-                color: #f1f5f9;
-                background-color: var(--sidebar-hover);
-            }
-
-            .sidebar-menu .nav-link.active {
-                color: #ffffff;
-                background-color: var(--sidebar-active);
-                box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
-            }
-
         /* MAIN WRAPPER */
         #main-wrapper {
-            margin-left: var(--sidebar-width);
             min-height: 100vh;
             display: flex;
             flex-direction: column;
-            transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         }
-
-            #main-wrapper.expanded {
-                margin-left: var(--sidebar-collapsed-width);
-            }
 
         /* TOPBAR NAVBAR */
         .topbar-navbar {
@@ -278,57 +194,6 @@
                 color: #ffffff;
                 box-shadow: 0 2px 8px rgba(30, 64, 175, 0.3);
             }
-
-        /* ẨN HOÀN TOÀN SIDEBAR BÊN TRÁI TRÊN MOBILE & TABLET (< 992px) */
-        @@media (max-width: 991.98px) {
-            #app-sidebar {
-                display: none !important;
-            }
-
-            #main-wrapper, #main-wrapper.expanded {
-                margin-left: 0 !important;
-            }
-        }
-
-        .sidebar-section-title {
-            font-size: 0.82rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #8b9bb4;
-            font-weight: 700;
-            padding: 1.15rem 1.25rem 0.45rem;
-            cursor: pointer;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            transition: color 0.2s ease;
-        }
-
-            .sidebar-section-title:hover {
-                color: #ffffff;
-            }
-
-            .sidebar-section-title .bi-chevron-down {
-                transition: transform 0.3s ease;
-                font-size: 0.85rem;
-            }
-
-            .sidebar-section-title.collapsed .bi-chevron-down {
-                transform: rotate(-90deg);
-            }
-
-        #app-sidebar.collapsed .sidebar-section-title .bi-chevron-down {
-            display: none;
-        }
-
-        #app-sidebar.collapsed .sidebar-section-title {
-            padding: 1rem 0;
-            justify-content: center;
-        }
-
-        #app-sidebar.collapsed .collapse {
-            display: block !important;
-        }
     </style>
     @await RenderSectionAsync("Styles", required: false)
 </head>
@@ -369,202 +234,357 @@
     }
     else
     {
+        bool isHomeNavActive = currentCtrl == "Home" && currentMaster == "COMMON";
+        bool isLookupNavActive = currentCtrl == "Lookup";
+        bool isAttendanceGroupActive = currentCtrl == "Attendance" || currentCtrl == "Absence" || currentCtrl == "MassCampaigns";
+        bool isAcademicGroupActive = currentCtrl == "Students" || currentCtrl == "Grades" || currentCtrl == "Facilities" || currentCtrl == "Classes" || currentCtrl == "Enrollments" || currentCtrl == "LessonPlans" || currentCtrl == "PrintReports";
+        bool isSystemGroupActive = currentCtrl == "AcademicYears" || currentCtrl == "StudentRegistrations" || currentCtrl == "Users" || currentCtrl == "FeaturePermissions" || currentCtrl == "Promotion" || currentCtrl == "Governance";
+        bool isMoreGroupActive = currentCtrl == "Dashboard" || currentCtrl == "Sacraments" || currentCtrl == "PublicRegistration";
+
+        bool openAttendanceDefault = isAttendanceGroupActive || isAuthenticated;
+        bool openAcademicDefault = isAcademicGroupActive || isStaff;
+        bool openSystemDefault = isSystemGroupActive;
+        bool openMoreDefault = isMoreGroupActive || !isAuthenticated;
+
         <!-- ============================================================== -->
-        <!-- GIAO DIỆN DESKTOP (GIỮ NGUYÊN 100% CẤU TRÚC GỐC)               -->
+        <!-- GIAO DIỆN DESKTOP - TASKBAR TRÁI PHONG CÁCH YOUTUBE            -->
         <!-- ============================================================== -->
-        <!-- THANH TASKBAR TRÁI: CHỈ HIỂN THỊ TRÊN DESKTOP (d-none d-lg-flex) -->
-    <aside id="app-sidebar" class="d-none d-lg-flex">
-        <!-- Logo & Brand Header -->
-        <a asp-controller="Home" asp-action="Index" class="sidebar-brand text-decoration-none">
-            <img src="~/image/logo.jpg"
-                 asp-append-version="true"
-                 alt="Logo Giáo Xứ"
-                 class="rounded-3 me-2 shadow-sm"
-                 style="width: 36px; height: 36px; object-fit: contain; background-color: #ffffff; padding: 2px;" />
-            <div class="sidebar-header-title lh-sm">
-                <span class="fw-bold fs-6 text-white d-block">GIA ĐÌNH GIÁO LÝ</span>
-                <span class="text-white-50" style="font-size: 0.72rem;">Giáo Xứ Phú Trung</span>
-            </div>
-        </a>
+    <aside id="app-sidebar" class="yt-desktop-sidebar d-none d-lg-flex" aria-label="Thanh điều hướng chính">
+        <!-- Header Sidebar: Nút ☰ + Logo & Thương hiệu -->
+        <div class="yt-sidebar-header">
+            <button type="button"
+                    class="yt-sidebar-hamburger"
+                    onclick="toggleSidebarDesktop()"
+                    title="Thu gọn / Mở rộng thanh điều hướng"
+                    aria-label="Thu gọn hoặc mở rộng thanh điều hướng">
+                <i class="bi bi-list"></i>
+            </button>
 
-        <!-- Menu Navigation Items -->
-        <div class="sidebar-menu flex-grow-1 overflow-y-auto py-2" id="sidebarAccordion">
-
-            <!-- PHẦN 1: CHUNG (4 MỤC: Tra Cứu Nhanh, Cổng Đăng Ký, Tải App, Executive Dashboard) -->
-            <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseChung" aria-expanded="true">
-                <span class="sidebar-text">Chung</span>
-                <i class="bi bi-chevron-down"></i>
-            </div>
-            <div id="collapseChung" class="collapse show" data-bs-parent="#sidebarAccordion">
-                <ul class="nav flex-column">
-                    <li class="nav-item">
-                        <a class="nav-link @(currentCtrl == "Lookup" ? "active fw-bold text-warning" : "text-light")"
-                           asp-controller="Lookup" asp-action="Index">
-                            <i class="bi bi-search text-warning"></i>
-                            <span class="sidebar-text">Tra Cứu Học Sinh</span>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link @(currentCtrl == "PublicRegistration" ? "active" : "")"
-                           asp-controller="PublicRegistration" asp-action="Index" target="_blank">
-                            <i class="bi bi-globe text-info"></i>
-                            <span class="sidebar-text">Cổng Đăng Ký Tuyển Sinh</span>
-                        </a>
-                    </li>
-                    <li class="nav-item" id="navItemInstallPwa">
-                        <a class="nav-link text-info fw-semibold" onclick="triggerPwaInstall()">
-                            <i class="bi bi-phone-fill text-info"></i>
-                            <span class="sidebar-text">Tải App</span>
-                        </a>
-                    </li>
-                    @if (canViewGovernance)
-                    {
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Dashboard" ? "active" : "")"
-                               asp-controller="Dashboard" asp-action="Index">
-                                <i class="bi bi-speedometer2 text-warning"></i>
-                                <span class="sidebar-text">Executive Dashboard</span>
-                            </a>
-                        </li>
-                    }
-                </ul>
-            </div>
-
-            <!-- PHẦN 2: ĐIỂM DANH (2 MỤC: Báo Cáo Tổng Hợp -> MonthlySummary, Duyệt Đơn) -->
-            @if (isAuthenticated)
-            {
-                <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseDiemDanh" aria-expanded="true">
-                    <span class="sidebar-text">Điểm Danh</span>
-                    <i class="bi bi-chevron-down"></i>
+            <a asp-controller="Home" asp-action="Index" asp-route-master="COMMON" class="yt-sidebar-brand">
+                <img src="~/image/logo.jpg"
+                     asp-append-version="true"
+                     alt="Logo Giáo Xứ Phú Trung"
+                     class="yt-sidebar-brand-logo" />
+                <div class="yt-sidebar-brand-text">
+                    <span class="yt-sidebar-brand-name">
+                        <span>GLGX</span>
+                        <span class="yt-sidebar-brand-sup">PT</span>
+                    </span>
+                    <span class="yt-sidebar-brand-sub">Giáo Xứ Phú Trung</span>
                 </div>
-                <div id="collapseDiemDanh" class="collapse show" data-bs-parent="#sidebarAccordion">
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Attendance" && currentAct == "MonthlySummary" ? "active" : "")"
-                               asp-controller="Attendance" asp-action="MonthlySummary">
-                                <i class="bi bi-calendar-month-fill text-success"></i>
-                                <span class="sidebar-text">Báo Cáo Tổng Hợp</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Absence" ? "active" : "")"
-                               asp-controller="Absence" asp-action="Manage">
-                                <i class="bi bi-envelope-paper-fill text-info"></i>
-                                <span class="sidebar-text">Duyệt Đơn Xin Nghỉ Phép</span>
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            }
-
-            <!-- PHẦN 3: HỌC VỤ & ĐÀO TẠO (3 MỤC: Hồ Sơ Thiếu Nhi, Sổ Điểm, CSVC) -->
-            @if (isStaff)
-            {
-                <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseHocVu" aria-expanded="true">
-                    <span class="sidebar-text">Học Vụ & Đào Tạo</span>
-                    <i class="bi bi-chevron-down"></i>
-                </div>
-                <div id="collapseHocVu" class="collapse show" data-bs-parent="#sidebarAccordion">
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Students" ? "active" : "")"
-                               asp-controller="Students" asp-action="Index">
-                                <i class="bi bi-people-fill text-success"></i>
-                                <span class="sidebar-text">Hồ Sơ Thiếu Nhi</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Grades" ? "active" : "")"
-                               asp-controller="Grades" asp-action="Index">
-                                <i class="bi bi-journal-check text-warning"></i>
-                                <span class="sidebar-text">Sổ Điểm</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Facilities" ? "active" : "")"
-                               asp-controller="Facilities" asp-action="Index">
-                                <i class="bi bi-building-gear text-info"></i>
-                                <span class="sidebar-text">Sơ Đồ Phòng Học</span>
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            }
-
-            <!-- PHẦN 4: HỆ THỐNG (GIỮ NGUYÊN 100%) -->
-            @if (isLead)
-            {
-                <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseHeThong" aria-expanded="true">
-                    <span class="sidebar-text">Hệ Thống</span>
-                    <i class="bi bi-chevron-down"></i>
-                </div>
-                <div id="collapseHeThong" class="collapse show" data-bs-parent="#sidebarAccordion">
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "AcademicYears" ? "active" : "")"
-                               asp-controller="AcademicYears" asp-action="Index">
-                                <i class="bi bi-calendar3"></i>
-                                <span class="sidebar-text">Niên Khóa</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "StudentRegistrations" ? "active" : "")"
-                               asp-controller="StudentRegistrations" asp-action="Index">
-                                <i class="bi bi-person-vcard-fill text-info"></i>
-                                <span class="sidebar-text">Duyệt Đơn Tuyển Sinh</span>
-                            </a>
-                        </li>
-                        @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
-                        {
-                            <li class="nav-item">
-                                <a class="nav-link @(currentCtrl == "Users" ? "active" : "")"
-                                   asp-controller="Users" asp-action="Index">
-                                    <i class="bi bi-person-gear"></i>
-                                    <span class="sidebar-text">Tài Khoản & Quyền</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(currentCtrl == "FeaturePermissions" ? "active" : "")"
-                                   asp-controller="FeaturePermissions" asp-action="Index">
-                                    <i class="bi bi-sliders2-vertical text-warning"></i>
-                                    <span class="sidebar-text">Phân Quyền Nút (UI)</span>
-                                </a>
-                            </li>
-                        }
-                        <li class="nav-item">
-                            <a class="nav-link @(currentCtrl == "Promotion" ? "active" : "")"
-                               asp-controller="Promotion" asp-action="Index">
-                                <i class="bi bi-arrow-up-right-circle me-1"></i>
-                                <span class="sidebar-text">Kết Chuyển Niên Khóa</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-warning @(currentCtrl == "Governance" ? "active" : "")"
-                               asp-controller="Governance" asp-action="Index">
-                                <i class="bi bi-person-badge-fill"></i>
-                                <span class="sidebar-text">Bàn Giao & Nhiệm Kỳ</span>
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            }
+            </a>
         </div>
 
+        <!-- Menu Navigation Items -->
+        <nav class="yt-sidebar-nav" id="desktopSidebarNav">
+            <ul class="yt-nav-list">
+                <!-- MỤC CẤP 1: TRANG CHỦ -->
+                <li>
+                    <a class="yt-nav-item-link @(isHomeNavActive ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="COMMON"
+                       title="Trang chủ">
+                        <span class="yt-nav-icon">
+                            <i class="bi @(isHomeNavActive ? "bi-house-door-fill" : "bi-house-door")"></i>
+                        </span>
+                        <span class="yt-nav-label">Trang chủ</span>
+                    </a>
+                </li>
+
+                <!-- MỤC CẤP 1: TRA CỨU HỌC SINH -->
+                <li>
+                    <a class="yt-nav-item-link @(isLookupNavActive ? "active" : "")"
+                       asp-controller="Lookup" asp-action="Index"
+                       title="Tra Cứu Học Sinh">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-search"></i>
+                        </span>
+                        <span class="yt-nav-label">Tra Cứu Học Sinh</span>
+                    </a>
+                </li>
+
+                <!-- NHÓM PHÂN CẤP: ĐIỂM DANH -->
+                @if (isAuthenticated)
+                {
+                    <li class="yt-nav-group">
+                        <button type="button"
+                                class="yt-group-toggle @(isAttendanceGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseDiemDanh"
+                                data-group-key="diemDanh"
+                                aria-expanded="@(openAttendanceDefault ? "true" : "false")"
+                                aria-controls="collapseDiemDanh"
+                                title="Điểm Danh"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isAttendanceGroupActive ? "bi-calendar-check-fill" : "bi-calendar-check")"></i>
+                            </span>
+                            <span class="yt-nav-label">Điểm Danh</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseDiemDanh" class="collapse yt-tree-collapse @(openAttendanceDefault ? "show" : "")" data-group-key="diemDanh">
+                            <ul class="yt-tree-list">
+                                @if (isStaff)
+                                {
+                                    var isScanQrActive = currentCtrl == "Attendance" && currentAct == "ScanQr";
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link @(isScanQrActive ? "active" : "")"
+                                           asp-controller="Attendance" asp-action="ScanQr"
+                                           title="Quét QR Điểm Danh">
+                                            <span class="yt-nav-icon"><i class="bi bi-qr-code-scan"></i></span>
+                                            <span class="yt-nav-label">Quét QR Điểm Danh</span>
+                                        </a>
+                                    </li>
+                                }
+                                @{
+                                    var isMonthlyActive = currentCtrl == "Attendance" && currentAct == "MonthlySummary";
+                                    var isAbsenceActive = currentCtrl == "Absence";
+                                }
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isMonthlyActive ? "active" : "")"
+                                       asp-controller="Attendance" asp-action="MonthlySummary"
+                                       title="Báo Cáo Tổng Hợp">
+                                        <span class="yt-nav-icon"><i class="bi @(isMonthlyActive ? "bi-calendar-month-fill" : "bi-calendar-month")"></i></span>
+                                        <span class="yt-nav-label">Báo Cáo Tổng Hợp</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isAbsenceActive ? "active" : "")"
+                                       asp-controller="Absence" asp-action="Manage"
+                                       title="Duyệt Đơn Xin Nghỉ Phép">
+                                        <span class="yt-nav-icon"><i class="bi @(isAbsenceActive ? "bi-envelope-paper-fill" : "bi-envelope-paper")"></i></span>
+                                        <span class="yt-nav-label">Duyệt Đơn Xin Nghỉ</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- NHÓM PHÂN CẤP: HỌC VỤ & ĐÀO TẠO -->
+                @if (isStaff)
+                {
+                    var isStudentsActive = currentCtrl == "Students";
+                    var isGradesActive = currentCtrl == "Grades";
+                    var isFacilitiesActive = currentCtrl == "Facilities";
+                    <li class="yt-nav-group">
+                        <button type="button"
+                                class="yt-group-toggle @(isAcademicGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseHocVu"
+                                data-group-key="hocVu"
+                                aria-expanded="@(openAcademicDefault ? "true" : "false")"
+                                aria-controls="collapseHocVu"
+                                title="Học Vụ & Đào Tạo"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isAcademicGroupActive ? "bi-mortarboard-fill" : "bi-mortarboard")"></i>
+                            </span>
+                            <span class="yt-nav-label">Học Vụ & Đào Tạo</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseHocVu" class="collapse yt-tree-collapse @(openAcademicDefault ? "show" : "")" data-group-key="hocVu">
+                            <ul class="yt-tree-list">
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isStudentsActive ? "active" : "")"
+                                       asp-controller="Students" asp-action="Index"
+                                       title="Hồ Sơ Thiếu Nhi">
+                                        <span class="yt-nav-icon"><i class="bi @(isStudentsActive ? "bi-people-fill" : "bi-people")"></i></span>
+                                        <span class="yt-nav-label">Hồ Sơ Thiếu Nhi</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isGradesActive ? "active" : "")"
+                                       asp-controller="Grades" asp-action="Index"
+                                       title="Sổ Điểm">
+                                        <span class="yt-nav-icon"><i class="bi bi-journal-check"></i></span>
+                                        <span class="yt-nav-label">Sổ Điểm</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isFacilitiesActive ? "active" : "")"
+                                       asp-controller="Facilities" asp-action="Index"
+                                       title="Sơ Đồ Phòng Học">
+                                        <span class="yt-nav-icon"><i class="bi bi-building-gear"></i></span>
+                                        <span class="yt-nav-label">Sơ Đồ Phòng Học</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- NHÓM PHÂN CẤP: HỆ THỐNG -->
+                @if (isLead)
+                {
+                    var isAcademicYearsActive = currentCtrl == "AcademicYears";
+                    var isStudentRegActive = currentCtrl == "StudentRegistrations";
+                    var isUsersActive = currentCtrl == "Users";
+                    var isFeaturePermActive = currentCtrl == "FeaturePermissions";
+                    var isPromotionActive = currentCtrl == "Promotion";
+                    var isGovernanceActive = currentCtrl == "Governance";
+                    <li class="yt-nav-group">
+                        <button type="button"
+                                class="yt-group-toggle @(isSystemGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseHeThong"
+                                data-group-key="heThong"
+                                aria-expanded="@(openSystemDefault ? "true" : "false")"
+                                aria-controls="collapseHeThong"
+                                title="Hệ Thống"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isSystemGroupActive ? "bi-gear-fill" : "bi-gear")"></i>
+                            </span>
+                            <span class="yt-nav-label">Hệ Thống</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseHeThong" class="collapse yt-tree-collapse @(openSystemDefault ? "show" : "")" data-group-key="heThong">
+                            <ul class="yt-tree-list">
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isAcademicYearsActive ? "active" : "")"
+                                       asp-controller="AcademicYears" asp-action="Index"
+                                       title="Niên Khóa">
+                                        <span class="yt-nav-icon"><i class="bi bi-calendar3"></i></span>
+                                        <span class="yt-nav-label">Niên Khóa</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isStudentRegActive ? "active" : "")"
+                                       asp-controller="StudentRegistrations" asp-action="Index"
+                                       title="Duyệt Đơn Tuyển Sinh">
+                                        <span class="yt-nav-icon"><i class="bi @(isStudentRegActive ? "bi-person-vcard-fill" : "bi-person-vcard")"></i></span>
+                                        <span class="yt-nav-label">Duyệt Đơn Tuyển Sinh</span>
+                                    </a>
+                                </li>
+                                @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link @(isUsersActive ? "active" : "")"
+                                           asp-controller="Users" asp-action="Index"
+                                           title="Tài Khoản & Quyền">
+                                            <span class="yt-nav-icon"><i class="bi bi-person-gear"></i></span>
+                                            <span class="yt-nav-label">Tài Khoản & Quyền</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link @(isFeaturePermActive ? "active" : "")"
+                                           asp-controller="FeaturePermissions" asp-action="Index"
+                                           title="Phân Quyền Nút (UI)">
+                                            <span class="yt-nav-icon"><i class="bi bi-sliders2-vertical"></i></span>
+                                            <span class="yt-nav-label">Phân Quyền Nút (UI)</span>
+                                        </a>
+                                    </li>
+                                }
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isPromotionActive ? "active" : "")"
+                                       asp-controller="Promotion" asp-action="Index"
+                                       title="Kết Chuyển Niên Khóa">
+                                        <span class="yt-nav-icon"><i class="bi bi-arrow-up-right-circle"></i></span>
+                                        <span class="yt-nav-label">Kết Chuyển Niên Khóa</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isGovernanceActive ? "active" : "")"
+                                       asp-controller="Governance" asp-action="Index"
+                                       title="Bàn Giao & Nhiệm Kỳ">
+                                        <span class="yt-nav-icon"><i class="bi @(isGovernanceActive ? "bi-person-badge-fill" : "bi-person-badge")"></i></span>
+                                        <span class="yt-nav-label">Bàn Giao & Nhiệm Kỳ</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- MỤC CẤP 1: TẢI APP (PWA) -->
+                <li id="navItemInstallPwa">
+                    <a class="yt-nav-item-link"
+                       href="javascript:void(0)"
+                       onclick="triggerPwaInstall()"
+                       title="Tải App">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-phone"></i>
+                        </span>
+                        <span class="yt-nav-label">Tải App</span>
+                    </a>
+                </li>
+
+                <!-- NHÓM PHÂN CẤP: KHÁC -->
+                <li class="yt-nav-group">
+                    <button type="button"
+                            class="yt-group-toggle @(isMoreGroupActive ? "has-active-child" : "")"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#collapseKhac"
+                            data-group-key="khac"
+                            aria-expanded="@(openMoreDefault ? "true" : "false")"
+                            aria-controls="collapseKhac"
+                            title="Khác"
+                            onclick="handleSidebarGroupClick(event, this)">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-three-dots"></i>
+                        </span>
+                        <span class="yt-nav-label">Khác</span>
+                        <span class="yt-group-chevron" aria-hidden="true">
+                            <i class="bi bi-chevron-down"></i>
+                        </span>
+                    </button>
+                    <div id="collapseKhac" class="collapse yt-tree-collapse @(openMoreDefault ? "show" : "")" data-group-key="khac">
+                        <ul class="yt-tree-list">
+                            @if (canViewGovernance)
+                            {
+                                var isDashActive = currentCtrl == "Dashboard";
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isDashActive ? "active" : "")"
+                                       asp-controller="Dashboard" asp-action="Index"
+                                       title="Executive Dashboard">
+                                        <span class="yt-nav-icon"><i class="bi bi-speedometer2"></i></span>
+                                        <span class="yt-nav-label">Executive Dashboard</span>
+                                    </a>
+                                </li>
+                            }
+                            @if (isStaff)
+                            {
+                                var isSacramentActive = currentCtrl == "Sacraments";
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link @(isSacramentActive ? "active" : "")"
+                                       asp-controller="Sacraments" asp-action="Index"
+                                       title="Sổ Bộ Bí Tích">
+                                        <span class="yt-nav-icon"><i class="bi @(isSacramentActive ? "bi-journal-bookmark-fill" : "bi-journal-bookmark")"></i></span>
+                                        <span class="yt-nav-label">Sổ Bộ Bí Tích</span>
+                                    </a>
+                                </li>
+                            }
+                            <li class="yt-tree-item">
+                                <a class="yt-tree-link @(currentCtrl == "PublicRegistration" ? "active" : "")"
+                                   asp-controller="PublicRegistration" asp-action="Index" target="_blank"
+                                   title="Cổng Đăng Ký Tuyển Sinh">
+                                    <span class="yt-nav-icon"><i class="bi bi-globe"></i></span>
+                                    <span class="yt-nav-label">Cổng Tuyển Sinh</span>
+                                </a>
+                            </li>
+                        </ul>
+                    </div>
+                </li>
+            </ul>
+        </nav>
+
         <!-- Sidebar Bottom Footer -->
-        <div class="py-2 px-3 border-top border-secondary border-opacity-25 small text-center text-muted" style="font-size: 0.7rem;">
-            <span class="sidebar-text">© 2026 GLGX Phú Trung</span>
+        <div class="yt-sidebar-footer">
+            <span>© 2026 GLGX Phú Trung</span>
         </div>
     </aside>
 
     <!-- MAIN CONTENT -->
     <div id="main-wrapper">
         <nav class="topbar-navbar d-flex align-items-center justify-content-between px-3 px-lg-4 shadow-sm">
-            <!-- Nút thu gọn Sidebar (Chỉ hiện trên Desktop) & Logo/Tiêu đề -->
+            <!-- Logo (Màn nhỏ < lg) & Tiêu đề trang -->
             <div class="d-flex align-items-center gap-2">
-                <button type="button" class="btn btn-light btn-sm d-none d-lg-inline-flex align-items-center text-secondary border"
-                        onclick="toggleSidebarDesktop()" title="Thu gọn / Mở rộng Taskbar">
-                    <i class="bi bi-list fs-5"></i>
-                </button>
                 <a asp-controller="Home" asp-action="Index" class="d-lg-none text-decoration-none d-flex align-items-center gap-2">
                     <img src="~/image/logo.jpg" asp-append-version="true" alt="Logo" class="rounded-2 border" style="width: 32px; height: 32px; object-fit: contain;" />
                     <span class="fw-bold text-primary small">GLGX Phú Trung</span>
@@ -860,6 +880,26 @@
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
+        const SIDEBAR_GROUPS_STORAGE_KEY = 'desktop_sidebar_groups_v1';
+
+        function readSavedSidebarGroups() {
+            try {
+                const raw = localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function saveSidebarGroupState(groupKey, isOpen) {
+            if (!groupKey) return;
+            const state = readSavedSidebarGroups() || {};
+            state[groupKey] = !!isOpen;
+            try {
+                localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(state));
+            } catch { }
+        }
+
         function toggleSidebarDesktop() {
             const sidebar = document.getElementById('app-sidebar');
             const wrapper = document.getElementById('main-wrapper');
@@ -868,19 +908,72 @@
             sidebar.classList.toggle('collapsed');
             wrapper.classList.toggle('expanded');
 
-            if (sidebar.classList.contains('collapsed')) {
-                const collapses = document.querySelectorAll('#app-sidebar .collapse');
-                collapses.forEach(c => c.classList.add('show'));
-            }
-
             localStorage.setItem('sidebar_collapsed', sidebar.classList.contains('collapsed'));
         }
 
-        (function restoreSidebarState() {
-            if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 992) {
-                document.getElementById('app-sidebar')?.classList.add('collapsed');
-                document.getElementById('main-wrapper')?.classList.add('expanded');
+        function handleSidebarGroupClick(event, toggleBtn) {
+            const sidebar = document.getElementById('app-sidebar');
+            const wrapper = document.getElementById('main-wrapper');
+            if (!sidebar || !wrapper) return;
+
+            // Nếu thanh taskbar đang ở chế độ thu gọn (mini-rail), bấm vào biểu tượng nhóm sẽ tự mở rộng taskbar và mở nhóm đó
+            if (sidebar.classList.contains('collapsed')) {
+                event.preventDefault();
+                event.stopPropagation();
+                sidebar.classList.remove('collapsed');
+                wrapper.classList.remove('expanded');
+                localStorage.setItem('sidebar_collapsed', 'false');
+
+                const targetSelector = toggleBtn.getAttribute('data-bs-target');
+                const collapseEl = targetSelector ? document.querySelector(targetSelector) : null;
+                if (collapseEl && typeof bootstrap !== 'undefined') {
+                    const instance = bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false });
+                    instance.show();
+                    toggleBtn.setAttribute('aria-expanded', 'true');
+                    saveSidebarGroupState(toggleBtn.getAttribute('data-group-key'), true);
+                }
             }
+        }
+
+        (function initDesktopSidebarState() {
+            const sidebar = document.getElementById('app-sidebar');
+            const wrapper = document.getElementById('main-wrapper');
+            if (!sidebar || !wrapper) return;
+
+            if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 992) {
+                sidebar.classList.add('collapsed');
+                wrapper.classList.add('expanded');
+            }
+
+            const savedGroups = readSavedSidebarGroups();
+            const collapsePanels = sidebar.querySelectorAll('.yt-tree-collapse[data-group-key]');
+            collapsePanels.forEach(panel => {
+                const key = panel.getAttribute('data-group-key');
+                const toggleBtn = sidebar.querySelector(`.yt-group-toggle[data-group-key="${key}"]`);
+                const hasActiveChild = !!panel.querySelector('.yt-tree-link.active');
+
+                if (savedGroups && Object.prototype.hasOwnProperty.call(savedGroups, key) && !hasActiveChild) {
+                    const shouldOpen = !!savedGroups[key];
+                    panel.classList.toggle('show', shouldOpen);
+                    if (toggleBtn) {
+                        toggleBtn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+                    }
+                } else if (hasActiveChild) {
+                    panel.classList.add('show');
+                    if (toggleBtn) {
+                        toggleBtn.setAttribute('aria-expanded', 'true');
+                    }
+                }
+
+                panel.addEventListener('show.bs.collapse', () => {
+                    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+                    saveSidebarGroupState(key, true);
+                });
+                panel.addEventListener('hide.bs.collapse', () => {
+                    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+                    saveSidebarGroupState(key, false);
+                });
+            });
         })();
 
         function scrollToTop() {
