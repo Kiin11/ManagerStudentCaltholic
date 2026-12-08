@@ -368,6 +368,7 @@ public class AttendanceScoreReviewTests
 
     private sealed class DummyClassEvaluationService : IClassEvaluationService
     {
+        public ClassEvaluationActionDescriptor ResolveClassEvaluationAction(string? className, string? gradeLevel) => new();
         public Task<bool> CanUserEvaluateClassAsync(ClaimsPrincipal user, int classId) => Task.FromResult(false);
         public Task<ClassEvaluationActionDescriptor> GetClassEvaluationHeaderAsync(int classId) => Task.FromResult(new ClassEvaluationActionDescriptor());
         public Task<ClassEvaluationSheetViewModel> BuildEvaluationSheetAsync(int classId) => Task.FromResult(new ClassEvaluationSheetViewModel());
