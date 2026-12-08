@@ -275,12 +275,13 @@ else
                                         {
                                             s.Scores.TryGetValue(col.Id, out var scoreVal);
                                             var cellValue = scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "";
-                                            <div class="mobile-metric-box @(col.IsSacramentExam ? "border-info bg-info-subtle" : "")">
+                                            bool isAttendanceCol = string.Equals(col.ScoreType, ManagerStudentCaltholic.Models.Entities.GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase);
+                                            <div class="mobile-metric-box @(isAttendanceCol ? "border-warning bg-warning-subtle" : (col.IsSacramentExam ? "border-info bg-info-subtle" : ""))">
                                                 <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
                                                     <span class="mobile-metric-label mb-0" title="@col.DisplayName">
                                                         @col.DisplayName (HS @col.WeightFactor@(Model.CurrentSemester == 0 ? $" - HK{col.Semester}" : ""))
                                                     </span>
-                                                    @if (col.ClassRoomId.HasValue && !Model.IsLocked)
+                                                    @if (col.ClassRoomId.HasValue && !Model.IsLocked && !isAttendanceCol)
                                                     {
                                                         <button type="button" class="btn btn-link btn-sm text-danger p-0 flex-shrink-0"
                                                                 title="Xóa cột điểm riêng" onclick="deleteCustomColumn(@col.Id)">
@@ -288,20 +289,43 @@ else
                                                         </button>
                                                     }
                                                 </div>
-                                                <input type="text"
-                                                       inputmode="decimal"
-                                                       class="form-control form-control-sm text-center fw-bold score-cell"
-                                                       data-enrollment-id="@s.EnrollmentId"
-                                                       data-config-id="@col.Id"
-                                                       data-row="@rowIdx"
-                                                       data-col="@colIdx"
-                                                       value="@cellValue"
-                                                       placeholder="--"
-                                                       maxlength="4"
-                                                       @(Model.IsLocked ? "readonly disabled" : "")
-                                                       onfocus="this.select()"
-                                                       onchange="onScoreChange(this)"
-                                                       onkeydown="handleKeyNavigation(event, this)" />
+                                                @if (isAttendanceCol)
+                                                {
+                                                    @if (Model.CanAccessAttendanceScoreReview)
+                                                    {
+                                                        <a href="/Grades/AttendanceScoreReview?classId=@Model.ClassId&semester=@col.Semester&studentId=@s.StudentId"
+                                                           class="btn btn-sm btn-outline-warning text-dark fw-bold w-100 d-flex align-items-center justify-content-center gap-1"
+                                                           title="Cột Chuyên cần không nhập trực tiếp — Bấm để mở màn hình Xem xét điểm Chuyên cần">
+                                                            <span>@(scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "--")</span>
+                                                            <i class="bi bi-box-arrow-up-right small"></i>
+                                                        </a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="form-control form-control-sm text-center fw-bold bg-light text-secondary"
+                                                             title="Điểm Chuyên cần chỉ được thay đổi tại màn hình Xem xét điểm Chuyên cần bởi GLV Chủ nhiệm">
+                                                            @(scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "--")
+                                                            <i class="bi bi-lock-fill small ms-1 text-muted"></i>
+                                                        </div>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <input type="text"
+                                                           inputmode="decimal"
+                                                           class="form-control form-control-sm text-center fw-bold score-cell"
+                                                           data-enrollment-id="@s.EnrollmentId"
+                                                           data-config-id="@col.Id"
+                                                           data-row="@rowIdx"
+                                                           data-col="@colIdx"
+                                                           value="@cellValue"
+                                                           placeholder="--"
+                                                           maxlength="4"
+                                                           @(Model.IsLocked ? "readonly disabled" : "")
+                                                           onfocus="this.select()"
+                                                           onchange="onScoreChange(this)"
+                                                           onkeydown="handleKeyNavigation(event, this)" />
+                                                }
                                             </div>
                                             colIdx++;
                                         }
@@ -355,10 +379,15 @@ else
                             <tr>
                                 @foreach (var col in Model.Columns)
                                 {
-                                    <th class="small py-2 @(col.IsSacramentExam ? "bg-info-subtle text-dark" : "")" style="min-width: 95px;">
+                                    bool isAttendanceCol = string.Equals(col.ScoreType, ManagerStudentCaltholic.Models.Entities.GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase);
+                                    <th class="small py-2 @(isAttendanceCol ? "bg-warning-subtle text-dark" : (col.IsSacramentExam ? "bg-info-subtle text-dark" : ""))" style="min-width: 105px;">
                                         <div class="d-flex align-items-center justify-content-center gap-1">
                                             <span>@col.DisplayName</span>
-                                            @if (col.ClassRoomId.HasValue && !Model.IsLocked)
+                                            @if (isAttendanceCol)
+                                            {
+                                                <i class="bi bi-clipboard-check-fill text-warning-emphasis" title="Cột Chuyên cần chỉnh sửa tại màn hình Xem xét điểm Chuyên cần"></i>
+                                            }
+                                            else if (col.ClassRoomId.HasValue && !Model.IsLocked)
                                             {
                                                 <button type="button" class="btn btn-link btn-sm text-danger p-0 ms-1"
                                                         title="Xóa cột điểm riêng" onclick="deleteCustomColumn(@col.Id)">
@@ -392,21 +421,45 @@ else
                                         {
                                             s.Scores.TryGetValue(col.Id, out var scoreVal);
                                             var cellValue = scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "";
+                                            bool isAttendanceCol = string.Equals(col.ScoreType, ManagerStudentCaltholic.Models.Entities.GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase);
 
-                                            <td class="p-1">
-                                                <input type="text"
-                                                       class="form-control form-control-sm text-center fw-bold score-cell"
-                                                       data-enrollment-id="@s.EnrollmentId"
-                                                       data-config-id="@col.Id"
-                                                       data-row="@rowIdx"
-                                                       data-col="@colIdx"
-                                                       value="@cellValue"
-                                                       placeholder="--"
-                                                       maxlength="4"
-                                                       @(Model.IsLocked ? "readonly disabled" : "")
-                                                       onfocus="this.select()"
-                                                       onchange="onScoreChange(this)"
-                                                       onkeydown="handleKeyNavigation(event, this)" />
+                                            <td class="p-1 @(isAttendanceCol ? "bg-warning-subtle bg-opacity-25" : "")">
+                                                @if (isAttendanceCol)
+                                                {
+                                                    @if (Model.CanAccessAttendanceScoreReview)
+                                                    {
+                                                        <a href="/Grades/AttendanceScoreReview?classId=@Model.ClassId&semester=@col.Semester&studentId=@s.StudentId"
+                                                           class="btn btn-sm btn-outline-warning text-dark fw-bold w-100 d-inline-flex align-items-center justify-content-center gap-1 py-1"
+                                                           title="Không nhập trực tiếp — Bấm để mở màn hình Xem xét điểm Chuyên cần">
+                                                            <span>@(scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "--")</span>
+                                                            <i class="bi bi-box-arrow-up-right" style="font-size: 0.72rem;"></i>
+                                                        </a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="d-inline-flex align-items-center justify-content-center gap-1 fw-bold text-secondary px-2 py-1"
+                                                              title="Điểm Chuyên cần chỉ được thay đổi tại màn hình Xem xét điểm Chuyên cần bởi GLV Chủ nhiệm">
+                                                            <span>@(scoreVal.HasValue ? scoreVal.Value.ToString("0.0") : "--")</span>
+                                                            <i class="bi bi-lock-fill text-muted" style="font-size: 0.72rem;"></i>
+                                                        </span>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <input type="text"
+                                                           class="form-control form-control-sm text-center fw-bold score-cell"
+                                                           data-enrollment-id="@s.EnrollmentId"
+                                                           data-config-id="@col.Id"
+                                                           data-row="@rowIdx"
+                                                           data-col="@colIdx"
+                                                           value="@cellValue"
+                                                           placeholder="--"
+                                                           maxlength="4"
+                                                           @(Model.IsLocked ? "readonly disabled" : "")
+                                                           onfocus="this.select()"
+                                                           onchange="onScoreChange(this)"
+                                                           onkeydown="handleKeyNavigation(event, this)" />
+                                                }
                                             </td>
                                             colIdx++;
                                         }

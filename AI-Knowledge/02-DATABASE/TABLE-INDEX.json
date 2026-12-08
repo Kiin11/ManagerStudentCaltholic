@@ -1573,7 +1573,7 @@
                                                        ]
                                        },
                                        {
-                                           "tableName":  "GradeAuditLogs",
+                                           "tableName":  "AttendanceScoreAuditLogs",
                                            "columns":  [
                                                            "Id",
                                                            "GradeRecordId",

@@ -1,11 +1,11 @@
 # FEATURE SPECIFICATION: XEM XÉT, GỢI Ý & CHỐT ĐIỂM CHUYÊN CẦN VÀO BẢNG ĐIỂM HỌC KỲ (`FEAT-P6-02`)
 
-> **Trạng thái:** `COMPLETED (7/7 Sub-tasks — 0 Warning(s), 0 Error(s) — 47/47 xUnit Tests Pass)`  
+> **Trạng thái:** `COMPLETED (7/7 Sub-tasks + Khóa nhập trực tiếp cột Chuyên cần trên Sổ điểm — 0 Warning(s), 0 Error(s) — 48/48 xUnit Tests Pass)`  
 > **Phân hệ:** Học vụ & Sổ điểm (`Grades` / `Attendance`)  
 > **Nền tảng hỗ trợ:** Web App (Desktop) & Web Mobile (Mobile-First — kế thừa nhánh `@if (isMobile)` của `FEAT-P5-02`)  
 > **Quy mô:** `7 Sub-tasks` (`TASK-ATT-01` ➔ `TASK-ATT-07`)  
 > **Module liên quan:** `Grades`, `Attendance`, `Security`, `Cache` (`parish_redis`)  
-> **Bảng Database liên quan:** `GradeConfigurations`, `GradeRecords`, `ClassTeachers`, `Classes`, `AcademicYears`, `Enrollments`, `Attendances`, `StudentCodeHistories`, `FeaturePermissionRules`, và 2 bảng mới thiết kế: `AttendanceGradingConfigs`, `GradeAuditLogs`  
+> **Bảng Database liên quan:** `GradeConfigurations`, `GradeRecords`, `ClassTeachers`, `Classes`, `AcademicYears`, `Enrollments`, `Attendances`, `StudentCodeHistories`, `FeaturePermissionRules`, và 2 bảng mới thiết kế: `AttendanceGradingConfigs`, `AttendanceScoreAuditLogs`  
 > **SQL Script pgAdmin đi kèm:** `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql`
 
 ---
@@ -27,7 +27,7 @@ Trước khi lập trình các sub-task `TASK-ATT-01` ➔ `TASK-ATT-07`, cần �
 | **Khóa Sổ Điểm** | Bảng **`Classes`** (`ClassRoom.cs`) đã có cột **`IsGradeLocked`** (`BOOLEAN`, mặc định `false`) kiểm tra tại `GradesController.cs:366, 524, 623`. | Tái sử dụng trực tiếp `ClassRoom.IsGradeLocked`. Khi `IsGradeLocked == true`, chặn mọi ghi thật vào `GradeRecords`/`GradeConfigurations`, nhưng vẫn cho phép Chủ nhiệm (`HEAD`) và `Admin` chạy **Dry-run trên Redis**. |
 | **Trạng thái Điểm danh (`Attendances`)** | `AttendanceTimeHelper.cs:5-12` định nghĩa `AttendanceStatus`: `LINED_UP`, `PRESENT`, `LATE`, `ABSENT_PERMITTED`, `ABSENT_UNPERMITTED`. Bảng `Attendances` lưu `DayOfWeek` (`0 = Sunday`, `4 = Thursday`), `AttendedMass`, `MassStatus`, `ClassAttended`, `ClassStatus`. | Ánh xạ trạng thái trong Formula Engine: `PRESENT` gồm `PRESENT` (và `LINED_UP` cho Lễ/Học nếu không tách riêng); `LATE` $\leftrightarrow$ `AttendanceStatus.Late`; `ABSENT_EXCUSED` $\leftrightarrow$ `AttendanceStatus.AbsentPermitted`; `ABSENT_UNEXCUSED` $\leftrightarrow$ `AttendanceStatus.AbsentUnpermitted`. |
 | **Múi giờ Việt Nam (`UTC+7`)** | `Program.cs:19` bật `Npgsql.EnableLegacyTimestampBehavior = true`. `VietnamTimeHelper.cs` đã chuẩn hóa múi giờ `Asia/Ho_Chi_Minh` (`UTC+7`) và hàm `NormalizeBusinessDateUtcKind(date)`. | Dùng `VietnamTimeHelper` chuẩn hóa biên ngày `[FromDate, ToDate]` theo giờ Việt Nam (`00:00:00` ➔ `23:59:59.999 UTC+7`, quy đổi tương ứng sang `UTC` khi lọc các trường `TIMESTAMP WITH TIME ZONE` / `CreatedAt` và lọc chính xác `AttendanceDate` theo ngày nghiệp vụ Việt Nam) để không bỏ sót lượt quét QR Thánh Lễ sáng sớm trước `07:00`. |
-| **Lưu vết Kiểm toán (Audit Log)** | Codebase hiện chỉ có `AttendanceAuditLogs` (FK bắt buộc tới `AttendanceId`) và chưa có bảng `AuditLogs` chung (`MassCampaignService` từng comment bỏ `AuditLogs`). | Bổ sung bảng **`GradeAuditLogs`** chuyên biệt lưu vết chốt điểm Chuyên cần (kèm `OldScore`, `SuggestedScore`, `FinalScore`, `IsManualOverride`, `ManualNote`, `FormulaSnapshotJson`, `UpdatedByUserId`, `IpAddress`, `CreatedAt`) và `AttendanceGradingConfigs` lưu khung thời gian + công thức mặc định của lớp/học kỳ. |
+| **Lưu vết Kiểm toán (Audit Log)** | Codebase hiện chỉ có `AttendanceAuditLogs` (FK bắt buộc tới `AttendanceId`) và chưa có bảng `AuditLogs` chung (`MassCampaignService` từng comment bỏ `AuditLogs`). | Bổ sung bảng **`AttendanceScoreAuditLogs`** chuyên biệt lưu vết chốt điểm Chuyên cần (kèm `OldScore`, `SuggestedScore`, `FinalScore`, `IsManualOverride`, `ManualNote`, `FormulaSnapshotJson`, `UpdatedByUserId`, `IpAddress`, `CreatedAt`) và `AttendanceGradingConfigs` lưu khung thời gian + công thức mặc định của lớp/học kỳ. |
 | **Tính ĐTB Học kỳ (`GradeCalculationService`)** | `GradeCalculationService.CalculateSemesterAverage` (`GradeCalculationService.cs:27-53`) hiện bỏ qua các cột có điểm `null` và vẫn trả về ĐTB nếu còn ít nhất 1 cột khác có điểm. | Cập nhật quy tắc (Patch #7): Nếu học kỳ **chưa có cột `ScoreType == "ATTENDANCE"`** hoặc điểm cột `ATTENDANCE` của học sinh đang **`NULL`** $\rightarrow$ trả về `null` (không tính ĐTB HK, không tự coi `NULL` là `0.0`). Khi `GradesController.SaveSingleCell` sửa điểm thành phần khác, tự động đọc lại cột `ATTENDANCE` đã lưu trong `GradeRecords` để tính lại ĐTB HK tức thì. |
 | **Redis Cache (`parish_redis`, giới hạn `96mb`)** | `GradesController.Index` cache `GradeConfigurations` bằng `CacheKeys.GradeConfigsByClass(yearId, gradeLevel, classId)` (TTL `3 giờ`, prefix `ParishQLGL:` qua `IDistributedCache`). Điểm danh QR dùng `IConnectionMultiplexer` với prefix `ATT:*`. | `IRedisAttendanceReviewService` sử dụng trực tiếp `IConnectionMultiplexer` (`IDatabase`) với 2 namespace cô lập `dryrun:*` và `draft:attendance_score:*` (**TTL cứng `12 giờ` / `43.200s`**), quét bằng `SCAN` (tuyệt đối không dùng `KEYS *`). Khi khởi tạo cột Chuyên cần mới (qua UI hoặc SQL script), cần gọi `_cacheService.InvalidateGradeConfigsCacheAsync(...)` để làm mới cache bảng điểm. |
 
@@ -121,7 +121,7 @@ Trước khi lập trình các sub-task `TASK-ATT-01` ➔ `TASK-ATT-07`, cần �
      * Mọi thuật toán đồng bộ chính thức (`IRedisAttendanceService`, `AttendanceWriteBehindBackgroundService`, Hangfire job `syncback-redis-attendance-to-db`, đồng bộ QR Offline IndexedDB, Sổ điểm `/Grades`, cổng `/TraCuu`, xuất báo cáo/in ấn) **TUYỆT ĐỐI KHÔNG đọc hoặc quét dữ liệu từ `dryrun:*` hay `draft:attendance_score:*`**.
      * Các key này chỉ được truy xuất duy nhất bởi `IRedisAttendanceReviewService` cho đúng `(academic_year_id, semester, class_id, user_id)` đang thao tác.
   3. **Khôi phục phiên làm việc khi F5 / Đổi thiết bị:** Khi mở lại màn hình trong vòng 12 giờ, giao diện tự động nạp các key `dryrun:score:...` (chế độ Dry-run) hoặc `draft:attendance_score:...` (chế độ Chấm thật) vào **khung Bước 5**.
-  4. **Khi bấm `Chốt & Lưu thật vào Sổ điểm` (Chủ nhiệm):** Validate toàn bộ bản ghi $\rightarrow$ Khởi tạo cột `ATTENDANCE` nếu đang dùng hệ số giả định $\rightarrow$ Ghi vào `GradeRecords` + `GradeAuditLogs` trong 1 transaction (`CreateExecutionStrategy`) $\rightarrow$ Làm mới cache `GradeConfigsByClass` $\rightarrow$ Tính lại **ĐTB Học kỳ** thật $\rightarrow$ **Quét bằng `SCAN` + `DEL` xóa sạch toàn bộ key `dryrun:score:...`, `dryrun:meta:...` và `draft:attendance_score:...` của phiên trên Redis**.
+  4. **Khi bấm `Chốt & Lưu thật vào Sổ điểm` (Chủ nhiệm):** Validate toàn bộ bản ghi $\rightarrow$ Khởi tạo cột `ATTENDANCE` nếu đang dùng hệ số giả định $\rightarrow$ Ghi vào `GradeRecords` + `AttendanceScoreAuditLogs` trong 1 transaction (`CreateExecutionStrategy`) $\rightarrow$ Làm mới cache `GradeConfigsByClass` $\rightarrow$ Tính lại **ĐTB Học kỳ** thật $\rightarrow$ **Quét bằng `SCAN` + `DEL` xóa sạch toàn bộ key `dryrun:score:...`, `dryrun:meta:...` và `draft:attendance_score:...` của phiên trên Redis**.
   5. **Khi bấm `Kết thúc Dry-run (Không lưu)` (Chủ nhiệm & Admin):** Dùng `SCAN` (không dùng `KEYS`) + `DEL` xóa sạch `dryrun:score:{year}:{sem}:{class}:{user}:*` và `dryrun:meta:{year}:{sem}:{class}:{user}` mà **không tác động đến PostgreSQL**.
 
 ---
@@ -147,7 +147,7 @@ flowchart TD
     Step3 --> Step4["Bước 4: Hiển thị Điểm gợi ý (>= 0.0) & ĐTB HK tạm thời<br/>Cho phép Sửa tay + Ghi chú ngoại lệ<br/>Lưu vào Redis draft:* hoặc dryrun:score:* (TTL 12h)"]
     Step4 --> Step5["Bước 5: Danh sách tổng hợp (đọc bền vững từ Redis)<br/>Rà soát / Sửa lại / Xóa khỏi danh sách"]
 
-    Step5 -- "Chủ nhiệm: Lưu vào Sổ điểm /<br/>Chốt & Lưu thật (Sổ chưa khóa)" --> CommitDB["Transaction PostgreSQL:<br/>1. Tạo cột ATTENDANCE (nếu dùng hệ số giả định)<br/>2. Upsert GradeRecords + Ghi GradeAuditLogs<br/>3. Invalidate Cache & Tính lại ĐTB HK<br/>4. SCAN + DEL key Redis của phiên"]
+    Step5 -- "Chủ nhiệm: Lưu vào Sổ điểm /<br/>Chốt & Lưu thật (Sổ chưa khóa)" --> CommitDB["Transaction PostgreSQL:<br/>1. Tạo cột ATTENDANCE (nếu dùng hệ số giả định)<br/>2. Upsert GradeRecords + Ghi AttendanceScoreAuditLogs<br/>3. Invalidate Cache & Tính lại ĐTB HK<br/>4. SCAN + DEL key Redis của phiên"]
     Step5 -- "Chủ nhiệm / Admin:<br/>Kết thúc Dry-run (Không lưu)" --> ClearDry["SCAN + DEL dryrun:score:* & dryrun:meta:*<br/>Không ghi PostgreSQL"]
 ```
 
@@ -194,7 +194,7 @@ flowchart TD
 #### Bước 5: Danh sách tổng hợp từ Bước 4 & Chốt Lưu thật / Kết thúc Dry-run
 * Nạp bền vững từ Redis (`draft:attendance_score:...` hoặc `dryrun:score:...`), hiển thị: `STT`, `Mã thiếu nhi`, `Tên Thánh & Họ Tên`, `Điểm chuyên cần` (`Tự động`, `Sửa tay + Lý do`, hoặc `Redis Dry-run - TTL 12h`), `ĐTB Học kỳ tạm thời`, `Xếp loại dự kiến`, cùng 2 nút từng dòng: **Sửa lại** và **Xóa khỏi danh sách** (`DEL` key Redis).
 * **Bộ nút hành động theo vai trò & chế độ:**
-  * **Chấm thật (`HEAD`):** Nút **`Lưu vào Sổ điểm (N học sinh)`** $\rightarrow$ Transaction ghi `GradeRecords` + `GradeAuditLogs`, tính lại ĐTB HK thật, xóa sạch `draft:attendance_score:...`.
+  * **Chấm thật (`HEAD`):** Nút **`Lưu vào Sổ điểm (N học sinh)`** $\rightarrow$ Transaction ghi `GradeRecords` + `AttendanceScoreAuditLogs`, tính lại ĐTB HK thật, xóa sạch `draft:attendance_score:...`.
   * **Dry-run (`HEAD`):** Song song 2 nút: (1) **`Chốt & Lưu thật vào Sổ điểm (N học sinh)`** (tự tạo cột `ATTENDANCE` nếu dùng hệ số giả định, ghi DB, xóa sạch `dryrun:*`, thoát Dry-run) và (2) **`Kết thúc Dry-run (Không lưu)`** (xóa sạch `dryrun:*`, không ghi DB).
   * **Dry-run (`Admin`):** Chỉ hiển thị **`Kết thúc Dry-run (Không lưu)`**; ẩn/chặn tuyệt đối nút lưu thật.
 
@@ -208,6 +208,10 @@ flowchart TD
    $$\text{ĐTB}_{\text{HK}} = \frac{\sum (\text{Điểm}_i \times \text{Hệ số}_i) + (\text{Điểm Chuyên cần} \times \text{Hệ số}_{\text{CC}})}{\sum \text{Hệ số}_i + \text{Hệ số}_{\text{CC}}}$$
 3. **Nguyên tắc 3 — Đồng bộ Hai Chiều khi Sửa Điểm Thành Phần trên `/Grades`:**
    * Khi GLV đã chốt điểm Chuyên cần từ Bước 5 rồi sau đó sửa inline điểm 15 phút / 1 tiết / Thi học kỳ qua `POST /Grades/SaveSingleCell`, hàm tính ĐTB HK tự động đọc luôn điểm cột `ATTENDANCE` đã lưu trong `GradeRecords` để cập nhật lại ĐTB HK tức thì, không yêu cầu quay lại màn hình 5 bước.
+4. **Nguyên tắc 4 — Khóa Nhập Trực Tiếp Cột Chuyên Cần trên Sổ Điểm (`/Grades/Index`):**
+   * Trên màn hình Sổ điểm (`/Grades/Index`, cả chế độ Desktop table lẫn Mobile cards), ô điểm của cột có `ScoreType == "ATTENDANCE"` **tuyệt đối không hiển thị `<input>` cho nhập tay trực tiếp** và ẩn nút xóa cột `X`.
+   * Với tài khoản có quyền (`Admin` hoặc GLV Chủ nhiệm `RoleInClass = 'HEAD'` của lớp), ô điểm Chuyên cần hiển thị dạng nút liên kết chỉ đọc chuyển thẳng sang `/Grades/AttendanceScoreReview?classId={classId}&semester={semester}&studentId={studentId}` (tự động chọn đúng thiếu nhi tương ứng để rà soát/điều chỉnh). Với các vai trò khác, hiển thị nhãn chỉ đọc kèm biểu tượng khóa.
+   * Ở Backend (`POST /Grades/SaveSingleCell`), hệ thống chặn cứng trả `400 BadRequest` kèm `redirectUrl` nếu nhận yêu cầu ghi trực tiếp vào cột `ScoreType == "ATTENDANCE"`.
 
 ---
 
@@ -223,9 +227,9 @@ erDiagram
     Enrollments ||--o{ GradeRecords : "1 - N"
     AcademicYears ||--o{ AttendanceGradingConfigs : "1 - N"
     Classes ||--o{ AttendanceGradingConfigs : "1 - N"
-    Enrollments ||--o{ GradeAuditLogs : "1 - N"
-    GradeConfigurations ||--o{ GradeAuditLogs : "1 - N"
-    Users ||--o{ GradeAuditLogs : "UpdatedByUserId"
+    Enrollments ||--o{ AttendanceScoreAuditLogs : "1 - N"
+    GradeConfigurations ||--o{ AttendanceScoreAuditLogs : "1 - N"
+    Users ||--o{ AttendanceScoreAuditLogs : "UpdatedByUserId"
 
     GradeConfigurations {
         int Id PK
@@ -253,7 +257,7 @@ erDiagram
         timestamp UpdatedAt
     }
 
-    GradeAuditLogs {
+    AttendanceScoreAuditLogs {
         bigint Id PK
         long GradeRecordId FK "nullable"
         long EnrollmentId FK
@@ -387,7 +391,7 @@ Tuân thủ kiến trúc phân nhánh `@if (isMobile)` tại `Views/Shared/_Layo
 | **TASK-ATT-04** | Xây dựng `IRedisAttendanceReviewService` (`dryrun:*` & `draft:*`, TTL 12h) | `Interface/Services/IRedisAttendanceReviewService.cs` *(NEW)*, `Services/RedisAttendanceReviewService.cs` *(NEW)*, `Models/DTOs/AttendanceScoreReviewDtos.cs` *(NEW)* | Triển khai thao tác `StackExchange.Redis` (`IDatabase`) cho `dryrun:score:{year}:{sem}:{class}:{user}:{student}`, `dryrun:meta:...` và `draft:attendance_score:{year}:{sem}:{class}:{user}:{student}` với **TTL cố định `TimeSpan.FromHours(12)`**, hỗ trợ lưu 1 em, lưu Batch toàn lớp, đọc qua `SCAN`, xóa 1 em (`DEL`) và dọn phiên (`SCAN` + `DEL`). **Cô lập tuyệt đối khỏi `ATT:*` và mọi background sync job.** |
 | **TASK-ATT-05** | API lọc danh sách chưa có điểm & Thống kê xuyên lớp `[From, To]` (`UTC+7`) | `Services/AttendanceScoreReviewService.cs` *(NEW)*, `Controllers/GradesController.cs` | Trả danh sách học sinh lớp chủ nhiệm tìm theo **Tên** (có dấu/không dấu) hoặc **Mã số** (`StudentCode` + `StudentCodeHistories`), loại trừ các em đã có điểm `ATTENDANCE` trong `GradeRecords` hoặc đã nằm trong Redis (`draft:*` / `dryrun:*`), thống kê `Lễ T5`, `Học CN`, `Lễ CN` gom theo `(StudentId, AcademicYearId)` trong biên `UTC+7` (hỗ trợ chuyển lớp giữa kỳ) và trả kèm các cột điểm hiện tại để tính ĐTB HK tạm thời. |
 | **TASK-ATT-06** | Phát triển giao diện Web App & Web Mobile 5 bước, Formula Engine & Dry-run | `Views/Grades/AttendanceScoreReview.cshtml` *(NEW)*, `wwwroot/js/attendance-score-review.js` *(NEW)*, `wwwroot/css/mobile-layout.css`, `Services/FeatureNavigationService.cs` | Xây dựng UI 5 bước hỗ trợ Desktop + Mobile-First (`@if (isMobile)`), nút mở từ `/Grades/Index` & Taskbar (`ACD_ATTENDANCE_SCORE_REVIEW`), bộ chuyển `Chấm thật / Dry-run`, tính real-time công thức kết hợp (chống chồng chéo, cảnh báo `< K`, làm tròn 1 chữ số, kẹp `[0.0, 10.0]`), lưu từng em/toàn lớp vào Redis (TTL 12h), khôi phục Bước 5 khi F5, chốt lưu thật hoặc `Kết thúc Dry-run (Không lưu)`. |
-| **TASK-ATT-07** | API `Lưu vào Sổ điểm`, `GradeAuditLogs` & Đồng bộ Tính lại ĐTB Học kỳ | `Models/Entities/GradeAuditLog.cs` *(NEW)*, `Services/GradeCalculationService.cs`, `Controllers/GradesController.cs`, `tests/ManagerStudentCaltholic.Tests/` | Xây dựng action `SaveAttendanceScoresToGradebook`: validate `0.0 <= score <= 10.0`, tự tạo cột `ATTENDANCE` nếu đang dùng hệ số giả định, Upsert `GradeRecords` + ghi `GradeAuditLogs` trong 1 transaction (`CreateExecutionStrategy`), cập nhật `GradeCalculationService.CalculateSemesterAverage` (thiếu cột/điểm `ATTENDANCE` thì trả `null`, không tính ĐTB HK; `SaveSingleCell` tự kế thừa cột `ATTENDANCE`), làm mới cache và `SCAN` + `DEL` sạch key Redis của phiên. Bổ sung unit tests xUnit cho Formula Engine, biên `0.0..10.0`, `UTC+7` và quy tắc ĐTB HK. |
+| **TASK-ATT-07** | API `Lưu vào Sổ điểm`, `AttendanceScoreAuditLogs` & Đồng bộ Tính lại ĐTB Học kỳ | `Models/Entities/GradeAuditLog.cs` *(NEW)*, `Services/GradeCalculationService.cs`, `Controllers/GradesController.cs`, `tests/ManagerStudentCaltholic.Tests/` | Xây dựng action `SaveAttendanceScoresToGradebook`: validate `0.0 <= score <= 10.0`, tự tạo cột `ATTENDANCE` nếu đang dùng hệ số giả định, Upsert `GradeRecords` + ghi `AttendanceScoreAuditLogs` trong 1 transaction (`CreateExecutionStrategy`), cập nhật `GradeCalculationService.CalculateSemesterAverage` (thiếu cột/điểm `ATTENDANCE` thì trả `null`, không tính ĐTB HK; `SaveSingleCell` tự kế thừa cột `ATTENDANCE`), làm mới cache và `SCAN` + `DEL` sạch key Redis của phiên. Bổ sung unit tests xUnit cho Formula Engine, biên `0.0..10.0`, `UTC+7` và quy tắc ĐTB HK. |
 
 ---
 
@@ -400,7 +404,7 @@ Tuân thủ kiến trúc phân nhánh `@if (isMobile)` tại `Views/Shared/_Layo
   2. Tự động khởi tạo cột điểm **`Chuyên cần`** (`ScoreType = 'ATTENDANCE'`, `IsRequired = TRUE`, `IsSacramentExam = FALSE`) theo từng học kỳ (**HK1 = `1`**, **HK2 = `2`**) cho niên khóa hiện hành (`AcademicYears.IsCurrent = TRUE`) với 2 chế độ linh hoạt cấu hình ngay đầu khối `DO $$`:
      * `v_scope_mode := 'PER_CLASS'` *(Mặc định khuyến nghị)*: Tạo cột độc lập cho từng lớp chưa bị xóa (`IsDeleted = FALSE`) để mỗi lớp tùy biến Hệ số (`WeightFactor = 1 / 2 / 3`) độc lập nhau.
      * `v_scope_mode := 'GLOBAL_ALL'`: Tạo 1 cột dùng chung cho toàn niên khóa (`GradeLevel = 'ALL'`, `ClassRoomId = NULL`) cho mỗi học kỳ.
-  3. Tạo bảng `AttendanceGradingConfigs` (khung ngày `FromDate`–`ToDate` + `FormulaJson`) và bảng `GradeAuditLogs` (lưu vết kiểm toán chốt điểm chuyên cần).
+  3. Tạo bảng `AttendanceGradingConfigs` (khung ngày `FromDate`–`ToDate` + `FormulaJson`) và bảng `AttendanceScoreAuditLogs` (lưu vết kiểm toán chốt điểm chuyên cần).
   4. Đồng bộ idempotent nút chức năng `ACD_ATTENDANCE_SCORE_REVIEW` vào `FeaturePermissionRules`.
   5. Chạy câu `SELECT` kiểm chứng kết quả ngay sau `COMMIT;`.
 * **Lưu ý Cache sau khi chạy Script trên môi trường đang bật Redis:** `GradesController.Index` cache cấu hình cột điểm trong Redis (`ParishQLGL:grade_configs:year:{yearId}:grade:{gradeLevel}:class:{classId}`, TTL `3 giờ`). Sau khi chạy script trực tiếp trên pgAdmin ở môi trường Production/Staging, cần xóa các key `ParishQLGL:grade_configs:*` trên Redis (hoặc đợi hết TTL / gọi endpoint làm mới cache) để cột điểm Chuyên cần hiển thị tức thì trên `/Grades`.
@@ -414,4 +418,4 @@ Tuân thủ kiến trúc phân nhánh `@if (isMobile)` tại `Views/Shared/_Layo
 3. **Định danh Redis Đa ngữ cảnh, TTL 12h & Cô lập Đồng bộ:** Toàn bộ key `dryrun:score:{academic_year_id}:{semester}:{class_id}:{user_id}:{student_id}` và `draft:attendance_score:...` đều có **TTL = 12 giờ (`43.200` giây)**, không lẫn dữ liệu giữa HK1/HK2 hay giữa các user khác nhau; mọi thuật toán đồng bộ chính thức **tuyệt đối không đọc dữ liệu từ `dryrun:*` hay `draft:attendance_score:*`**.
 4. **Công thức Kết hợp, Chống Chồng Chéo, Làm Tròn & Kẹp Biên $\ge 0$:** Hỗ trợ kết hợp đồng thời quy tắc **Theo từng buổi** và điều kiện **`=`, `Trong khoảng`, `>`, `<`** với chế độ `BEST_SINGLE_MATCH` / `FIRST_MATCH` / `SUM_ALL_MATCHED`, cảnh báo khi `< K` bao gồm mốc `0`, làm tròn 1 chữ số thập phân và **không bao giờ cho ra điểm `< 0.0`**.
 5. **Múi giờ `UTC+7` & Chuyển lớp Giữa kỳ:** Khung thời gian `From - To` quy đổi đúng biên ngày Việt Nam (`UTC+7`) sang `UTC` và thống kê chuyên cần gom theo `(StudentId, AcademicYearId)` để không làm mất buổi đi lễ/học của thiếu nhi mới chuyển lớp.
-6. **Lưu bền vững Bước 4 $\rightarrow$ Bước 5 & Tính lại ĐTB Học kỳ:** F5 tải lại trang không làm mất danh sách học sinh đã lưu tạm ở Bước 5; khi bấm **Lưu vào Sổ điểm** (hoặc **Chốt & Lưu thật**), dữ liệu được ghi chính thức vào PostgreSQL (`GradeRecords` + `GradeAuditLogs`), xóa sạch key Redis của phiên và tự động tính lại **Điểm Trung bình Học kỳ** (thiếu cột chuyên cần thì không tính ĐTB HK; sửa điểm thành phần sau đó trên `/Grades` tự động kế thừa cột chuyên cần đã lưu).
+6. **Lưu bền vững Bước 4 $\rightarrow$ Bước 5 & Tính lại ĐTB Học kỳ:** F5 tải lại trang không làm mất danh sách học sinh đã lưu tạm ở Bước 5; khi bấm **Lưu vào Sổ điểm** (hoặc **Chốt & Lưu thật**), dữ liệu được ghi chính thức vào PostgreSQL (`GradeRecords` + `AttendanceScoreAuditLogs`), xóa sạch key Redis của phiên và tự động tính lại **Điểm Trung bình Học kỳ** (thiếu cột chuyên cần thì không tính ĐTB HK; sửa điểm thành phần sau đó trên `/Grades` tự động kế thừa cột chuyên cần đã lưu).

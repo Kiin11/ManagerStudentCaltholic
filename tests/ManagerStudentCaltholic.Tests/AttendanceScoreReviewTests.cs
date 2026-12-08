@@ -1,9 +1,13 @@
 using System.Security.Claims;
+using ManagerStudentCaltholic.Controllers;
 using ManagerStudentCaltholic.Data;
 using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.DTOs;
 using ManagerStudentCaltholic.Models.Entities;
+using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -360,5 +364,60 @@ public class AttendanceScoreReviewTests
         var auditLog = await db.GradeAuditLogs.SingleAsync(a => a.EnrollmentId == 9002);
         Assert.Equal("STEP5_DRYRUN_COMMIT", auditLog.ActionSource);
         Assert.Empty(await redis.GetReviewQueueAsync(1, 1, 10, 50, isDryRun: true));
+    }
+
+    private sealed class DummyClassEvaluationService : IClassEvaluationService
+    {
+        public Task<bool> CanUserEvaluateClassAsync(ClaimsPrincipal user, int classId) => Task.FromResult(false);
+        public Task<ClassEvaluationActionDescriptor> GetClassEvaluationHeaderAsync(int classId) => Task.FromResult(new ClassEvaluationActionDescriptor());
+        public Task<ClassEvaluationSheetViewModel> BuildEvaluationSheetAsync(int classId) => Task.FromResult(new ClassEvaluationSheetViewModel());
+        public Task<(bool Success, string Message, long? BatchId)> SubmitClassEvaluationAsync(SubmitClassEvaluationRequestDto request, ClaimsPrincipal user, string ipAddress) => Task.FromResult((false, string.Empty, (long?)null));
+    }
+
+    [Fact]
+    public async Task GradesController_SaveSingleCell_RejectsDirectInlineEditOnAttendanceColumn()
+    {
+        await using var db = CreateInMemoryContext(nameof(GradesController_SaveSingleCell_RejectsDirectInlineEditOnAttendanceColumn));
+        using var redis = CreateInMemoryRedisReviewService();
+
+        var year = new AcademicYear { Id = 1, Name = "2026-2027", StartDate = new DateTime(2026, 9, 1), EndDate = new DateTime(2027, 5, 31), IsCurrent = true };
+        var cls = new ClassRoom { Id = 10, Name = "Bao Đồng 1", GradeLevel = GradeLevel.BaoDong, AcademicYearId = 1, IsGradeLocked = false };
+        var teacher = new User { Id = 50, Username = "head1", PasswordHash = "x", FirstName = "Head", Role = UserRole.Teacher, IsActive = true };
+        var student = new Student { Id = 500, StudentCode = "BD1001", ChristianName = "Giuse", FirstName = "Nguyễn Văn", LastName = "An", DateOfBirth = new DateTime(2012, 1, 1), IsActive = true };
+        var enrollment = new Enrollment { Id = 9002, StudentId = 500, ClassRoomId = 10, AcademicYearId = 1 };
+        var attCol = new GradeConfiguration
+        {
+            Id = 77, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 10,
+            Semester = 1, ScoreType = GradeConfiguration.ScoreTypeAttendance, DisplayName = "Chuyên cần", WeightFactor = 1, IsRequired = true
+        };
+
+        db.AcademicYears.Add(year);
+        db.Classes.Add(cls);
+        db.Users.Add(teacher);
+        db.ClassTeachers.Add(new ClassTeacher { Id = 1, ClassRoomId = 10, AcademicYearId = 1, UserId = 50, TeacherName = "Head", RoleInClass = "HEAD" });
+        db.Students.Add(student);
+        db.Enrollments.Add(enrollment);
+        db.GradeConfigurations.Add(attCol);
+        await db.SaveChangesAsync();
+
+        var reviewSvc = new AttendanceScoreReviewService(db, redis, _gradeCalc, new NoOpCacheService(), NullLogger<AttendanceScoreReviewService>.Instance);
+        var controller = new GradesController(
+            db, _gradeCalc, NullLogger<GradesController>.Instance, new NoOpCacheService(), new DummyClassEvaluationService(), reviewSvc)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = BuildPrincipal(50, UserRole.Teacher, "head1") }
+            }
+        };
+
+        var result = await controller.SaveSingleCell(new SaveGradeItemDto
+        {
+            EnrollmentId = 9002,
+            GradeConfigurationId = 77,
+            Score = 9.5m
+        });
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Empty(await db.GradeRecords.ToListAsync());
     }
 }

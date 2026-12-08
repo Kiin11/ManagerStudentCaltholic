@@ -947,7 +947,7 @@ namespace ManagerStudentCaltholic.Data
             // FEAT-P6-02 (TASK-ATT-07): Nhật ký kiểm toán chốt điểm Chuyên cần
             modelBuilder.Entity<GradeAuditLog>(entity =>
             {
-                entity.ToTable("GradeAuditLogs");
+                entity.ToTable("AttendanceScoreAuditLogs");
                 entity.HasKey(e => e.Id);
                 entity.HasQueryFilter(e => !e.Enrollment.IsDeleted);
 

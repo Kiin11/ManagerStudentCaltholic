@@ -410,6 +410,18 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
+                // FEAT-P6-02: Cột điểm Chuyên cần không được nhập trực tiếp trên Sổ điểm -> bắt buộc chuyển sang màn hình Xem xét điểm Chuyên cần
+                if (string.Equals(config.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
+                {
+                    earlyResult = BadRequest(new
+                    {
+                        success = false,
+                        message = "Cột điểm Chuyên cần không được nhập trực tiếp trên Sổ điểm. Vui lòng chuyển sang màn hình Xem xét điểm Chuyên cần để thay đổi.",
+                        redirectUrl = $"/Grades/AttendanceScoreReview?classId={targetClass.Id}&semester={config.Semester}"
+                    });
+                    return;
+                }
+
                 var record = await _context.GradeRecords
                     .FirstOrDefaultAsync(r => r.EnrollmentId == dto.EnrollmentId && r.GradeConfigurationId == dto.GradeConfigurationId);
 

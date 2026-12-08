@@ -6,7 +6,7 @@ namespace ManagerStudentCaltholic.Models.Entities
     /// <summary>
     /// FEAT-P6-02 (TASK-ATT-07): Nhật ký kiểm toán mỗi lần chốt lưu điểm Chuyên cần vào Sổ điểm.
     /// </summary>
-    [Table("GradeAuditLogs")]
+    [Table("AttendanceScoreAuditLogs")]
     public class GradeAuditLog
     {
         public long Id { get; set; }

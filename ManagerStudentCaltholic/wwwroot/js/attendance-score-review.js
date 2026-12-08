@@ -40,7 +40,8 @@
         toDate: '',
         formula: null,
         students: [],
-        selectedStudentId: null,
+        selectedStudentId: parseInt(new URLSearchParams(window.location.search).get('studentId') || '0', 10) || null,
+        hasExplicitStudentParam: !!new URLSearchParams(window.location.search).get('studentId'),
         reviewQueue: [],
         lastCalc: null,
         searchTimer: null
@@ -806,6 +807,10 @@
                 weightModal.hide();
             }
 
+            if (state.hasExplicitStudentParam && els.onlyMissingCheck) {
+                els.onlyMissingCheck.checked = false;
+                state.hasExplicitStudentParam = false;
+            }
             await loadStudents();
         } catch (err) {
             showAlert(err.message, 'danger');
