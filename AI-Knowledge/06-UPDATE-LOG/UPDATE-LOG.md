@@ -2,6 +2,21 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Tạo tài liệu đặc tả & SQL Script pgAdmin cho Cột điểm Chuyên cần theo Học kỳ (`FEAT-P6-02`)
+- **Thời gian cập nhật:** `2026-12-08T09:35:00+07:00`
+- **Mục tiêu:** Biên soạn tài liệu đặc tả tính năng **Xem xét, Gợi ý & Chốt Điểm Chuyên Cần vào Bảng điểm Học kỳ** (`FEAT-P6-02`, trạng thái `PLANNED / DESIGN SPECIFICATION`) đối chiếu trực tiếp với mã nguồn thực tế, kèm SQL script PostgreSQL (chuẩn pgAdmin, idempotent) tạo cột điểm Chuyên cần theo Học kỳ 1 & Học kỳ 2.
+- **Nội dung chính đã ghi nhận & tạo mới:**
+  1. **Đặc tả nghiệp vụ & đối chiếu Source Code (`FEAT-P6-02`):** Ánh xạ chính xác các yêu cầu 5 bước (Patch #1–#7) vào codebase hiện hành: cặp bảng `GradeConfigurations` (`ScoreType = 'ATTENDANCE'`, `IsRequired = true`) + `GradeRecords`, vai trò Chủ nhiệm `ClassTeachers.RoleInClass = 'HEAD'` (chặn `MEMBER`/`DEPUTY`/`ProbationaryTeacher`), khóa sổ `Classes.IsGradeLocked`, múi giờ `UTC+7` qua `VietnamTimeHelper`, Redis TTL 12h (`dryrun:*` & `draft:attendance_score:*`) cô lập hoàn toàn khỏi `ATT:*`, quy tắc bắt buộc cột Chuyên cần khi tính ĐTB HK, Hybrid Formula Schema và Responsive Desktop/Mobile (`FEAT-P5-02`).
+  2. **SQL Script PostgreSQL / pgAdmin (`script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql`):** Tạo Partial Unique Index chống trùng cột `ATTENDANCE`, khối `DO $$` idempotent khởi tạo cột `"Chuyên cần"` theo HK1 & HK2 (hỗ trợ `PER_CLASS` và `GLOBAL_ALL`, cấu hình `WeightFactor` 1–3), tạo bảng `AttendanceGradingConfigs` & `GradeAuditLogs`, đồng bộ nút `ACD_ATTENDANCE_SCORE_REVIEW` trong `FeaturePermissionRules` và truy vấn kiểm chứng cuối script.
+- **Danh sách tệp tạo mới / cập nhật:**
+  - `AI-Knowledge/05-FEATURES/FEAT-P6-02-ATTENDANCE-SCORE-COLUMN-AND-REVIEW.md` *(NEW FILE)*
+  - `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql` *(NEW FILE)*
+  - `AI-Knowledge/AI-KNOWLEDGE-STRUCTURE.md` *(Modified)*
+  - `AI-Knowledge/06-UPDATE-LOG/PENDING-UPDATES.md` *(Modified)*
+  - `AI-Knowledge/06-UPDATE-LOG/UPDATE-LOG.md` *(Modified)*
+
+---
+
 ### Phiên cập nhật: Đồng bộ Bảo mật, Đồng thời, Múi giờ, Hiệu năng (`Fix-Sec-Inf` / PR `#99`) & OAuth2 Drive (`37a30f3`)
 - **Thời gian cập nhật:** `2026-11-24T12:32:00+07:00`
 - **Commit nguồn (`main`):** `37a30f3` (`feat(storage): add OAuth2 Refresh Token auth mode for personal Google Drive quota`), nối tiếp `e147f88` (`Merge pull request #99 from Kiin11/Fix-Sec-Inf`), `997507f` và nhánh `Fix-Sec-Inf` (`9eeafed` ➔ `dbd1571`).
