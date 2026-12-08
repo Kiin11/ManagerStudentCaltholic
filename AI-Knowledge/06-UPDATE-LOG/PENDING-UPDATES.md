@@ -1,6 +1,6 @@
 # PENDING UPDATES - AI-KNOWLEDGE
 
-> **Trạng thái cập nhật gần nhất:** `2026-11-24` (Đồng bộ `PR #99` / `Fix-Sec-Inf` tại commit `e147f88` trên nhánh `main`)  
+> **Trạng thái cập nhật gần nhất:** `2026-12-08` (Bổ sung tài liệu đặc tả & SQL script pgAdmin cho `FEAT-P6-02` — Cột điểm Chuyên cần theo học kỳ; tiếp nối đồng bộ `PR #99` / `Fix-Sec-Inf`)  
 > **Tiến độ xử lý Issue kiểm định:** `9/9` issues (`ISS-AUD-001` ➔ `ISS-AUD-009`) đã **khắc phục (`RESOLVED`)**; `13/17` hạng mục bảng `Ke_Hoach_Va_Loi_Bao_Mat_Logic_ManagerStudentCaltholic` đã vá trong mã nguồn, `4/17` hạng mục hạ tầng (`SEC-INF-01..04`) đang xử lý phía Ops.
 
 ## 1. Trạng thái Đồng bộ Đợt `Fix-Sec-Inf` (`e183ccd..e147f88`)
@@ -16,3 +16,6 @@
    * Xác nhận `SEC-INF-01` (quét `gitleaks`, xoay vòng secret và `git filter-repo` hoặc chuyển Private), `SEC-INF-03` (`SSL Mode=VerifyCA`/`VerifyFull`), `SEC-INF-04` (Redis `--requirepass`), và `SEC-APP-05` (dải IP `parish_nginx` khớp `ReverseProxy:KnownNetworks`).
 4. **Dọn Service Chưa có Caller Trực tiếp (`IGradePermissionService`, `ILessonPlanImportService`):**
    * Xác nhận xem `IGradePermissionService` (chỉ đăng ký DI) và `ILessonPlanImportService` (chỉ inject vào `FacilitiesController` nhưng chưa gọi method) có tiếp tục giữ dự phòng hay cần tích hợp/gỡ bỏ.
+5. **Đồng bộ `03-CODE-INDEX/*.jsonl` & chạy SQL script pgAdmin cho `FEAT-P6-02` (`TASK-ATT-01` ➔ `TASK-ATT-07` — `COMPLETED`):**
+   * Mã nguồn C#, Razor View Desktop/Mobile và 6 bộ unit test xUnit (`47/47` pass, `0 Warning(s)`, `0 Error(s)`) đã hoàn tất; `02-DATABASE/` (`DATABASE-OVERVIEW.md`, `TABLE-INDEX.json`) và `05-FEATURES/FEAT-P6-02-...md` đã cập nhật.
+   * Cần chạy `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql` trên PostgreSQL (pgAdmin) trước khi sử dụng trên môi trường đích và cập nhật `03-CODE-INDEX/*.jsonl` sau khi chốt commit.

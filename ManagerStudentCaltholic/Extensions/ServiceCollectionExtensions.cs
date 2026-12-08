@@ -220,6 +220,10 @@ namespace ManagerStudentCaltholic.Extensions
             services.AddScoped<IGoogleDriveStorageService, GoogleDriveStorageService>();
             services.AddSingleton<IImageOptimizationService, ImageOptimizationService>();
 
+            // FEAT-P6-02: Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (Redis Dry-run/Draft TTL 12h + Nghiệp vụ 5 bước)
+            services.AddSingleton<IRedisAttendanceReviewService, RedisAttendanceReviewService>();
+            services.AddScoped<IAttendanceScoreReviewService, AttendanceScoreReviewService>();
+
             return services;
         }
 

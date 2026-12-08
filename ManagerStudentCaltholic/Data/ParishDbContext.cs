@@ -73,6 +73,10 @@ namespace ManagerStudentCaltholic.Data
         // --- Cloud Media Storage (Phase 5: FEAT-P5-08) ---
         public DbSet<CloudMediaFile> CloudMediaFiles => Set<CloudMediaFile>();
 
+        // --- Attendance Score Column & Review (Phase 6: FEAT-P6-02) ---
+        public DbSet<AttendanceGradingConfig> AttendanceGradingConfigs => Set<AttendanceGradingConfig>();
+        public DbSet<GradeAuditLog> GradeAuditLogs => Set<GradeAuditLog>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -907,6 +911,76 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(e => e.ExternalFileId);
                 entity.HasIndex(e => new { e.StorageProvider, e.SyncStatus });
                 entity.HasIndex(e => e.IsDeleted);
+            });
+
+            // FEAT-P6-02 (TASK-ATT-03): Cấu hình khung thời gian & công thức điểm Chuyên cần theo lớp/học kỳ
+            modelBuilder.Entity<AttendanceGradingConfig>(entity =>
+            {
+                entity.ToTable("AttendanceGradingConfigs");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.ClassRoom.IsDeleted);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.FormulaJson).IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.ClassRoomId, e.Semester }).IsUnique();
+                entity.HasIndex(e => e.ClassRoomId);
+            });
+
+            // FEAT-P6-02 (TASK-ATT-07): Nhật ký kiểm toán chốt điểm Chuyên cần
+            modelBuilder.Entity<GradeAuditLog>(entity =>
+            {
+                entity.ToTable("AttendanceScoreAuditLogs");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.Enrollment.IsDeleted);
+
+                entity.HasOne(e => e.GradeRecord)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeRecordId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(e => e.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.GradeConfiguration)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeConfigurationId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ActionSource).HasMaxLength(40).IsRequired().HasDefaultValue("STEP5_REAL");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100).IsRequired().HasDefaultValue("SYSTEM");
+                entity.Property(e => e.ManualNote).HasMaxLength(255);
+                entity.Property(e => e.BreakdownSummary).HasMaxLength(500);
+                entity.Property(e => e.IpAddress).HasMaxLength(45);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.EnrollmentId, e.GradeConfigurationId, e.CreatedAt });
+                entity.HasIndex(e => e.GradeRecordId);
+                entity.HasIndex(e => e.CreatedAt);
             });
         }
 

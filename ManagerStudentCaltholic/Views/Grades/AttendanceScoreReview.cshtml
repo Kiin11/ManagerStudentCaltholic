@@ -1,0 +1,533 @@
+@model ManagerStudentCaltholic.Models.DTOs.AttendanceReviewPageViewModel
+@using ManagerStudentCaltholic.Extensions
+@{
+    ViewData["Title"] = $"Xem Xét Điểm Chuyên Cần - {Model.SelectedClassName}";
+    bool isMobile = Context.Request.IsMobileDevice();
+}
+@Html.AntiForgeryToken()
+
+<style>
+    .asr-page {
+        --asr-navy: #0f3562;
+        --asr-orange: #ea580c;
+        --asr-orange-soft: #fff7ed;
+        --asr-border: #e2e8f0;
+    }
+
+    .asr-dryrun-banner {
+        background: linear-gradient(90deg, #ea580c 0%, #f97316 100%);
+        color: #fff;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+    }
+
+    .asr-hero-header {
+        background: var(--asr-navy);
+        color: #fff;
+    }
+
+    .asr-step-card {
+        border: 1px solid var(--asr-border);
+        border-radius: 1rem;
+        background: #fff;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    .asr-step-title {
+        font-weight: 700;
+        color: var(--asr-navy);
+        font-size: 1rem;
+    }
+
+    .asr-criterion-box {
+        border: 1px solid #e2e8f0;
+        border-radius: 0.85rem;
+        background: #f8fafc;
+        padding: 0.85rem;
+    }
+
+    .asr-stat-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 0.85rem;
+        background: #f8fafc;
+        padding: 0.85rem;
+        height: 100%;
+    }
+
+    .asr-suggestion-box {
+        border: 2px solid #fdba74;
+        background: var(--asr-orange-soft);
+        border-radius: 1rem;
+    }
+
+    .asr-score-big {
+        font-size: 2rem;
+        font-weight: 800;
+        color: #0f172a;
+        line-height: 1.1;
+    }
+
+    .asr-btn-orange {
+        background: #ea580c;
+        border-color: #ea580c;
+        color: #fff;
+        font-weight: 700;
+    }
+
+    .asr-btn-orange:hover,
+    .asr-btn-orange:focus {
+        background: #c2410c;
+        border-color: #c2410c;
+        color: #fff;
+    }
+
+    .asr-btn-navy {
+        background: var(--asr-navy);
+        border-color: var(--asr-navy);
+        color: #fff;
+        font-weight: 700;
+    }
+
+    .asr-btn-navy:hover,
+    .asr-btn-navy:focus {
+        background: #0a2547;
+        border-color: #0a2547;
+        color: #fff;
+    }
+
+    .asr-touch-44 {
+        min-height: 44px;
+    }
+
+    .asr-mobile-sticky-cta {
+        position: sticky;
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+        z-index: 20;
+        background: #fff;
+        border-top: 1px solid #e2e8f0;
+        padding: 0.75rem;
+        border-radius: 1rem;
+        box-shadow: 0 -4px 14px rgba(15, 23, 42, 0.08);
+    }
+</style>
+
+<div id="asrRoot"
+     class="asr-page @(isMobile ? "px-2 py-2 pb-5" : "container-fluid py-3")"
+     data-academic-year-id="@Model.AcademicYearId"
+     data-class-id="@Model.SelectedClassId"
+     data-semester="@Model.SelectedSemester"
+     data-is-admin="@Model.IsAdmin.ToString().ToLowerInvariant()"
+     data-is-locked="@Model.IsGradeLocked.ToString().ToLowerInvariant()"
+     data-force-dryrun="@Model.ForceDryRunOnly.ToString().ToLowerInvariant()"
+     data-initial-dryrun="@Model.InitialDryRunMode.ToString().ToLowerInvariant()"
+     data-is-mobile="@isMobile.ToString().ToLowerInvariant()">
+
+    <!-- Thanh trạng thái Dry-run (hiển thị khi bật Dry-run) -->
+    <div id="asrDryRunBanner" class="asr-dryrun-banner rounded-top-4 px-3 py-2 text-center small @(Model.InitialDryRunMode ? "" : "d-none")">
+        <i class="bi bi-flask-fill me-1"></i>
+        @if (isMobile)
+        {
+            <span>CHẾ ĐỘ DRY-RUN (LƯU TẠM REDIS - TTL 12H)</span>
+        }
+        else
+        {
+            <span>ĐANG BẬT CHẾ ĐỘ DRY-RUN (CHẠY THỬ - KHÔNG LƯU DATABASE, LƯU TẠM REDIS TTL 12 GIỜ)</span>
+        }
+    </div>
+
+    <!-- Header chính -->
+    <div class="asr-hero-header @(Model.InitialDryRunMode ? "rounded-bottom-4" : "rounded-4") p-3 mb-3 shadow-sm">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+                <div class="small text-white-50 fw-semibold">
+                    HỆ THỐNG QUẢN LÝ THIẾU NHI - GIÁO XỨ • NIÊN KHÓA @Model.AcademicYearName
+                </div>
+                <h1 class="@(isMobile ? "h5" : "h4") fw-bold mb-0 mt-1">
+                    <i class="bi bi-clipboard-check-fill text-warning me-2"></i>
+                    @(isMobile ? "Điểm Chuyên Cần" : "XEM XÉT CHO ĐIỂM CHUYÊN CẦN")
+                </h1>
+                <div class="small text-white-50 mt-1">
+                    <span>@Model.CurrentUserFullName</span> •
+                    <span class="badge bg-success-subtle text-success-emphasis">@Model.CurrentUserRoleLabel</span>
+                    <span id="asrLockedBadge" class="badge bg-danger ms-1 @(Model.IsGradeLocked ? "" : "d-none")">
+                        <i class="bi bi-lock-fill me-1"></i>Sổ điểm đang khóa
+                    </span>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <!-- Chọn lớp chủ nhiệm -->
+                <select id="asrClassSelect" class="form-select form-select-sm fw-semibold bg-white text-dark asr-touch-44" style="min-width: 185px;">
+                    @foreach (var cls in Model.AllowedClasses)
+                    {
+                        <option value="@cls.ClassId" selected="@(cls.ClassId == Model.SelectedClassId)">
+                            @cls.ClassName (@cls.GradeLevel)@(cls.IsGradeLocked ? " [Khóa]" : "")
+                        </option>
+                    }
+                </select>
+
+                <!-- Switch Chấm thật / Dry-run -->
+                <div class="form-check form-switch bg-white bg-opacity-10 rounded-pill px-3 py-2 m-0 d-flex align-items-center gap-2">
+                    <input class="form-check-input m-0" type="checkbox" role="switch" id="asrDryRunToggle"
+                           @(Model.InitialDryRunMode ? "checked" : "")
+                           @(Model.ForceDryRunOnly ? "disabled" : "") />
+                    <label class="form-check-label small fw-semibold text-white mb-0" for="asrDryRunToggle">
+                        Dry-run Redis
+                    </label>
+                </div>
+
+                <a id="asrBackToGradesLink"
+                   href="/Grades/Index?classId=@Model.SelectedClassId&semester=@Model.SelectedSemester"
+                   class="btn btn-sm btn-outline-light rounded-pill px-3 asr-touch-44 d-inline-flex align-items-center">
+                    <i class="bi bi-arrow-left me-1"></i> Sổ điểm
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Thông báo trạng thái / Toast inline -->
+    <div id="asrAlertBox" class="alert d-none rounded-4 shadow-sm mb-3 py-2 px-3 small" role="alert"></div>
+
+    <!-- BƯỚC 1: KHUNG THỜI GIAN -->
+    <div class="asr-step-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div class="asr-step-title">
+                <span class="badge bg-primary-subtle text-primary me-2">Bước 1</span>Khung Thời Gian Học Kỳ (UTC+7)
+            </div>
+            <span id="asrWeightBadge" class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-2">
+                Đang kiểm tra hệ số cột Chuyên cần...
+            </span>
+        </div>
+
+        <div id="asrNoWindowWarn" class="alert alert-warning py-2 px-3 small rounded-3 mb-2 d-none">
+            <i class="bi bi-calendar-exclamation me-1"></i>
+            Học kỳ này chưa lưu khung thời gian mặc định. Hãy chọn khoảng ngày <strong>Từ ngày – Đến ngày</strong> và nhấn lưu.
+        </div>
+
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3 col-12">
+                <label class="form-label small fw-semibold mb-1">Học kỳ</label>
+                <div class="btn-group w-100" role="group">
+                    <button type="button" class="btn btn-sm asr-touch-44 @(Model.SelectedSemester == 1 ? "btn-primary" : "btn-outline-primary")"
+                            id="asrBtnSem1" data-semester="1">Học kì 1</button>
+                    <button type="button" class="btn btn-sm asr-touch-44 @(Model.SelectedSemester == 2 ? "btn-primary" : "btn-outline-primary")"
+                            id="asrBtnSem2" data-semester="2">Học kì 2</button>
+                </div>
+            </div>
+            <div class="col-md-3 col-6">
+                <label for="asrFromDate" class="form-label small fw-semibold mb-1">Từ ngày (From)</label>
+                <input type="date" id="asrFromDate" class="form-control form-control-sm asr-touch-44" />
+            </div>
+            <div class="col-md-3 col-6">
+                <label for="asrToDate" class="form-label small fw-semibold mb-1">Đến ngày (To)</label>
+                <input type="date" id="asrToDate" class="form-control form-control-sm asr-touch-44" />
+            </div>
+            <div class="col-md-3 col-12 d-flex gap-2">
+                <button type="button" id="asrBtnSaveWindow" class="btn btn-sm btn-primary rounded-pill flex-grow-1 asr-touch-44 fw-semibold">
+                    <i class="bi bi-save me-1"></i> Lưu khung thời gian
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- BƯỚC 2: CẤU HÌNH CÔNG THỨC KẾT HỢP -->
+    <div class="asr-step-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div class="asr-step-title">
+                <span class="badge bg-primary-subtle text-primary me-2">Bước 2</span>Cấu Hình Công Thức Tính Điểm Kết Hợp
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="input-group input-group-sm" style="width: 155px;">
+                    <span class="input-group-text fw-semibold">Điểm gốc</span>
+                    <input type="number" id="asrBaseScore" class="form-control" min="0" max="10" step="0.5" value="10.0" />
+                </div>
+                <div class="input-group input-group-sm" style="width: 170px;">
+                    <span class="input-group-text fw-semibold">Làm tròn</span>
+                    <select id="asrRoundingDecimals" class="form-select">
+                        <option value="1" selected>1 chữ số (0.1)</option>
+                        <option value="2">2 chữ số (0.25)</option>
+                    </select>
+                </div>
+                <button type="button" id="asrBtnSaveFormula" class="btn btn-sm btn-outline-primary rounded-pill px-3 asr-touch-44 fw-semibold">
+                    <i class="bi bi-sliders me-1"></i> Lưu công thức
+                </button>
+            </div>
+        </div>
+
+        <div class="small text-muted mb-2">
+            <i class="bi bi-shield-check text-success me-1"></i>
+            Hỗ trợ kết hợp <strong>Loại 1 (Theo từng buổi)</strong> + <strong>Loại 2 (Điều kiện <code>=</code>, <code>Từ-Đến</code>, <code>&gt;</code>, <code>&lt;</code>)</strong>. Điểm tối thiểu luôn được kẹp <strong>&ge; 0.0</strong> và tối đa <strong>&le; 10.0</strong>.
+        </div>
+
+        <div id="asrFormulaWarnings" class="alert alert-warning py-2 px-3 small rounded-3 d-none mb-2"></div>
+
+        <!-- Vùng render 3 tiêu chí (Desktop: 3 cột ngang, Mobile: Accordion xếp dọc) -->
+        <div id="asrCriteriaContainer" class="@(isMobile ? "accordion" : "row g-3")"></div>
+    </div>
+
+    <!-- BƯỚC 3: CHỌN HỌC SINH & XEM THỐNG KÊ CHUYÊN CẦN -->
+    <div class="asr-step-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="asr-step-title">
+                <span class="badge bg-primary-subtle text-primary me-2">Bước 3</span>Chọn Học Sinh &amp; Xem Thống Kê Chuyên Cần
+            </div>
+            <span id="asrProgressBadge" class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill px-3 py-2">
+                Đang tải danh sách lớp...
+            </span>
+        </div>
+
+        <div class="row g-3 align-items-stretch">
+            <!-- Cột chọn & tìm kiếm học sinh -->
+            <div class="col-lg-4 col-12">
+                <div class="d-flex flex-column gap-2 h-100">
+                    <div>
+                        <label for="asrStudentSearch" class="form-label small fw-semibold mb-1">Tìm kiếm (Tên hoặc Mã hiện tại/mã cũ)</label>
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+                            <input type="text" id="asrStudentSearch" class="form-control asr-touch-44"
+                                   placeholder="Gõ họ tên không dấu hoặc mã thiếu nhi..." autocomplete="off" />
+                        </div>
+                    </div>
+
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="asrOnlyMissingCheck" checked />
+                        <label class="form-check-label small fw-semibold" for="asrOnlyMissingCheck">
+                            Chỉ hiện học sinh chưa có điểm chuyên cần
+                        </label>
+                    </div>
+
+                    <div>
+                        <label for="asrStudentSelect" class="form-label small fw-semibold mb-1">Chọn thiếu nhi đang xem xét</label>
+                        <select id="asrStudentSelect" class="form-select form-select-sm fw-semibold asr-touch-44"></select>
+                    </div>
+
+                    <div id="asrStudentMetaNote" class="small text-muted"></div>
+                </div>
+            </div>
+
+            <!-- Cột 3 thẻ thống kê chuyên cần -->
+            <div class="col-lg-8 col-12">
+                @if (isMobile)
+                {
+                    <div class="asr-stat-card">
+                        <div class="small fw-bold text-primary mb-2">Thống kê chuyên cần trong học kỳ (gồm cả chuyển lớp):</div>
+                        <div class="small mb-1"><strong>Lễ Thứ 5:</strong> <span id="asrMobStatThu">--</span></div>
+                        <div class="small mb-1"><strong>Học Giáo lý CN:</strong> <span id="asrMobStatClass">--</span></div>
+                        <div class="small"><strong>Đi lễ Chúa Nhật:</strong> <span id="asrMobStatSunMass">--</span></div>
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-2 h-100">
+                        <div class="col-md-4">
+                            <div class="asr-stat-card d-flex flex-column justify-content-between">
+                                <div class="fw-bold text-dark mb-2"><i class="bi bi-calendar-heart text-primary me-1"></i>Đi lễ Thứ 5</div>
+                                <div class="d-flex align-items-center justify-content-between gap-2">
+                                    <div class="small">
+                                        <div>Có đi: <strong class="text-success" id="asrStatThuPresent">0</strong> buổi</div>
+                                        <div>Vắng: <strong class="text-danger" id="asrStatThuAbsent">0</strong> buổi</div>
+                                    </div>
+                                    <div id="asrThuDonut" style="width: 58px; height: 58px;"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="asr-stat-card">
+                                <div class="fw-bold text-dark mb-2"><i class="bi bi-book-half text-info me-1"></i>Học Giáo lý CN</div>
+                                <div class="small d-flex justify-content-between"><span>Có mặt:</span><strong class="text-success" id="asrStatClassPresent">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Đi trễ:</span><strong class="text-warning-emphasis" id="asrStatClassLate">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Vắng có phép:</span><strong class="text-secondary" id="asrStatClassExcused">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Vắng không phép:</span><strong class="text-danger" id="asrStatClassUnexcused">0</strong></div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="asr-stat-card">
+                                <div class="fw-bold text-dark mb-2"><i class="bi bi-sun-fill text-warning me-1"></i>Đi lễ Chúa Nhật</div>
+                                <div class="small d-flex justify-content-between"><span>Có mặt:</span><strong class="text-success" id="asrStatSunPresent">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Đi trễ:</span><strong class="text-warning-emphasis" id="asrStatSunLate">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Vắng có phép:</span><strong class="text-secondary" id="asrStatSunExcused">0</strong></div>
+                                <div class="small d-flex justify-content-between"><span>Vắng không phép:</span><strong class="text-danger" id="asrStatSunUnexcused">0</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- BƯỚC 4: GỢI Ý ĐIỂM & CHỐT LƯU TẠM (REDIS TTL 12H) -->
+    <div class="asr-step-card p-3 mb-3">
+        <div class="asr-step-title mb-2">
+            <span class="badge bg-primary-subtle text-primary me-2">Bước 4</span>Gợi Ý Điểm &amp; Chốt Lưu Tạm (Redis TTL 12h)
+        </div>
+
+        <div class="asr-suggestion-box p-3">
+            <div class="row g-3 align-items-center">
+                <div class="col-lg-7 col-12">
+                    <div class="small fw-bold text-uppercase text-muted">Điểm gợi ý chuyên cần</div>
+                    <div class="d-flex flex-wrap align-items-baseline gap-2 my-1">
+                        <span id="asrSuggestedScoreValue" class="asr-score-big">--</span>
+                        <span class="fw-bold text-muted">/ 10</span>
+                        <span id="asrClampBadge" class="badge bg-warning text-dark d-none">Đã làm tròn về 0.0 (chặn âm)</span>
+                    </div>
+                    <div class="fw-semibold text-primary small">
+                        ĐTB Học kỳ tạm tính: <strong id="asrPreviewSemesterAvg">--</strong> / 10
+                        <span class="text-muted">• Xếp loại dự kiến:</span> <strong id="asrPreviewRank">--</strong>
+                    </div>
+                    <div id="asrBreakdownText" class="small text-muted mt-1">Chưa chọn học sinh.</div>
+                </div>
+
+                <div class="col-lg-5 col-12 d-flex flex-column gap-2">
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" id="asrBtnSaveSingle" class="btn asr-btn-orange rounded-pill flex-grow-1 asr-touch-44">
+                            <i class="bi bi-cloud-arrow-up-fill me-1"></i>
+                            <span id="asrBtnSaveSingleLabel">Lưu điểm (Đưa vào Bước 5)</span>
+                        </button>
+                        <button type="button" id="asrBtnToggleManual" class="btn btn-outline-secondary rounded-pill px-3 asr-touch-44 fw-semibold">
+                            <i class="bi bi-pencil-square me-1"></i> Điều chỉnh tay
+                        </button>
+                    </div>
+
+                    <button type="button" id="asrBtnBatchCalc" class="btn btn-sm btn-outline-primary rounded-pill asr-touch-44 fw-semibold">
+                        <i class="bi bi-lightning-charge-fill me-1"></i> Tính nhanh toàn bộ lớp chưa có điểm vào Redis (TTL 12h)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Khung Sửa tay (ẩn mặc định) -->
+            <div id="asrManualOverridePanel" class="border-top border-warning-subtle mt-3 pt-3 d-none">
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-3 col-6">
+                        <label for="asrManualScoreInput" class="form-label small fw-semibold mb-1">Điểm điều chỉnh tay (0.0 – 10.0)</label>
+                        <input type="number" id="asrManualScoreInput" class="form-control form-control-sm asr-touch-44"
+                               min="0" max="10" step="0.1" />
+                    </div>
+                    <div class="col-md-6 col-6">
+                        <label for="asrManualNoteInput" class="form-label small fw-semibold mb-1">Lý do ngoại lệ (*)</label>
+                        <input type="text" id="asrManualNoteInput" class="form-control form-control-sm asr-touch-44"
+                               maxlength="255" placeholder="VD: Bị ốm có đơn xác nhận của phụ huynh..." />
+                    </div>
+                    <div class="col-md-3 col-12">
+                        <button type="button" id="asrBtnSaveManual" class="btn btn-sm btn-success rounded-pill w-100 asr-touch-44 fw-semibold">
+                            <i class="bi bi-check2-circle me-1"></i> Lưu điểm sửa tay
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BƯỚC 5: DANH SÁCH ĐÃ LƯU TẠM (REDIS) & CHỐT SỔ -->
+    <div class="asr-step-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="asr-step-title">
+                <span class="badge bg-primary-subtle text-primary me-2">Bước 5</span>Danh Sách Đã Lưu Tạm &amp; Chốt Sổ
+                <span id="asrQueueCountBadge" class="badge bg-dark rounded-pill ms-1">0 học sinh</span>
+            </div>
+            <span class="small text-muted">
+                <i class="bi bi-clock-history me-1"></i>Lưu bền vững trên Redis (TTL 12h — F5 không mất)
+            </span>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-lg-8 col-12">
+                @if (isMobile)
+                {
+                    <div id="asrQueueMobileList" class="d-flex flex-column gap-2"></div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered table-hover align-middle small mb-0">
+                            <thead class="table-light text-center">
+                                <tr>
+                                    <th style="width: 48px;">STT</th>
+                                    <th>Mã TN</th>
+                                    <th class="text-start">Tên Thánh &amp; Họ Tên</th>
+                                    <th>Điểm Chuyên cần</th>
+                                    <th>ĐTB HK Tạm</th>
+                                    <th>Xếp loại</th>
+                                    <th style="width: 130px;">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="asrQueueTableBody">
+                                <tr>
+                                    <td colspan="7" class="text-center text-muted py-4">Chưa có học sinh nào trong danh sách Bước 5.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+
+            <div class="col-lg-4 col-12">
+                <div class="@(isMobile ? "asr-mobile-sticky-cta" : "d-flex flex-column gap-2 p-3 bg-light rounded-4 border")">
+                    <button type="button" id="asrBtnCommitDb" class="btn asr-btn-navy rounded-pill w-100 asr-touch-44 d-none">
+                        <i class="bi bi-database-check me-1"></i>
+                        <span id="asrBtnCommitLabel">Lưu vào Sổ điểm (0 học sinh)</span>
+                    </button>
+
+                    <button type="button" id="asrBtnEndDryRun" class="btn btn-danger rounded-pill w-100 asr-touch-44 fw-bold d-none">
+                        <i class="bi bi-x-circle-fill me-1"></i> Kết thúc Dry-run (Không lưu)
+                    </button>
+
+                    <div id="asrAdminOnlyNotice" class="small text-muted text-center d-none">
+                        <i class="bi bi-shield-lock me-1"></i>Tài khoản Quản trị / Sổ điểm đang khóa chỉ chạy Dry-run trên Redis, không ghi xuống Database.
+                    </div>
+
+                    <div class="small text-muted text-center mt-1">
+                        *Cột điểm chuyên cần là bắt buộc để hệ thống tính <strong>Điểm Trung Bình Học Kỳ (ĐTB HK)</strong>.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL / BOTTOM SHEET TIỀN KIỂM HỆ SỐ CỘT CHUYÊN CẦN (Patch #2) -->
+<div class="modal fade" id="asrWeightPrecheckModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog @(isMobile ? "modal-dialog-centered modal-fullscreen-sm-down" : "modal-dialog-centered")">
+        <div class="modal-content rounded-4 border-0 shadow-lg">
+            <div class="modal-header bg-primary text-white rounded-top-4">
+                <h5 class="modal-title fw-bold mb-0">
+                    <i class="bi bi-sliders2 me-2"></i>Thiết Lập Hệ Số Cột Điểm Chuyên Cần
+                </h5>
+            </div>
+            <div class="modal-body p-4">
+                <p id="asrPrecheckDesc" class="small text-muted mb-3">
+                    Lớp/Học kỳ này chưa có cột điểm <strong>Chuyên cần</strong>. Vui lòng chọn <strong>Hệ số trọng số</strong> trước khi bắt đầu chấm điểm để tính chính xác Điểm Trung bình Học kỳ (ĐTB HK).
+                </p>
+
+                <div class="d-grid gap-2 mb-3">
+                    <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
+                        <input type="radio" name="asrPrecheckWeight" value="1" class="form-check-input me-2" checked />
+                        <strong>Hệ số 1</strong> <span class="text-muted small">(Khuyến nghị — tương đương cột 15 phút)</span>
+                    </label>
+                    <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
+                        <input type="radio" name="asrPrecheckWeight" value="2" class="form-check-input me-2" />
+                        <strong>Hệ số 2</strong> <span class="text-muted small">(Tương đương cột Kiểm tra 1 tiết)</span>
+                    </label>
+                    <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
+                        <input type="radio" name="asrPrecheckWeight" value="3" class="form-check-input me-2" />
+                        <strong>Hệ số 3</strong> <span class="text-muted small">(Tương đương cột Thi Học kỳ)</span>
+                    </label>
+                </div>
+
+                <div id="asrPrecheckDryRunNote" class="alert alert-warning py-2 px-3 small rounded-3 d-none mb-0">
+                    <i class="bi bi-flask me-1"></i>Đang ở chế độ <strong>Dry-run</strong>: Hệ số này được lưu làm <strong>Hệ số giả định</strong> trên Redis (TTL 12h), chưa ghi cột mới vào Database.
+                </div>
+            </div>
+            <div class="modal-footer border-0 px-4 pb-4">
+                <a href="/Grades/Index?classId=@Model.SelectedClassId&semester=@Model.SelectedSemester"
+                   class="btn btn-light rounded-pill px-3 asr-touch-44 d-inline-flex align-items-center">Quay lại Sổ điểm</a>
+                <button type="button" id="asrBtnConfirmWeight" class="btn btn-primary rounded-pill px-4 fw-bold asr-touch-44">
+                    <i class="bi bi-check-lg me-1"></i> Xác nhận &amp; Tiếp tục
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/attendance-score-review.js" asp-append-version="true"></script>
+}

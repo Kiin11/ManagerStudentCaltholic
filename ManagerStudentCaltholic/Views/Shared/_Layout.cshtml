@@ -1,8 +1,13 @@
 @using System.Security.Claims
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Interface.Services
+@inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
 @{
     var currentCtrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home";
     var currentAct = ViewContext.RouteData.Values["action"]?.ToString() ?? "Index";
+    bool canSeeAttendanceScoreReviewNav = User.Identity?.IsAuthenticated == true &&
+        (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.Teacher)) &&
+        await AttendanceScoreReviewNavService.CanAccessPageAsync(User);
     var activeMasterQuery = Context.Request.Query["master"].ToString().ToUpperInvariant();
 
     // Tự động xác định phân khu Master đang mở dựa theo ?master= hoặc theo Controller hiện tại
@@ -397,13 +402,24 @@
                                     </a>
                                 </li>
                                 <li class="yt-tree-item">
-                                    <a class="yt-tree-link yt-accent-amber @(isGradesActive ? "active" : "")"
+                                    <a class="yt-tree-link yt-accent-amber @(isGradesActive && currentAct != "AttendanceScoreReview" ? "active" : "")"
                                        asp-controller="Grades" asp-action="Index"
                                        title="Sổ Điểm">
                                         <span class="yt-nav-icon"><i class="bi bi-journal-check"></i></span>
                                         <span class="yt-nav-label">Sổ Điểm</span>
                                     </a>
                                 </li>
+                                @if (canSeeAttendanceScoreReviewNav)
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-amber @(isGradesActive && currentAct == "AttendanceScoreReview" ? "active" : "")"
+                                           asp-controller="Grades" asp-action="AttendanceScoreReview"
+                                           title="Điểm Chuyên Cần">
+                                            <span class="yt-nav-icon"><i class="bi bi-clipboard-check-fill"></i></span>
+                                            <span class="yt-nav-label">Điểm Chuyên Cần</span>
+                                        </a>
+                                    </li>
+                                }
                                 <li class="yt-tree-item">
                                     <a class="yt-tree-link yt-accent-cyan @(isFacilitiesActive ? "active" : "")"
                                        asp-controller="Facilities" asp-action="Index"

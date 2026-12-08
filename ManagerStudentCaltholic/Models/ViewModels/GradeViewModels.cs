@@ -52,6 +52,10 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         // FEAT-P4-02: Thông tin Nút Xét Duyệt Thông Minh theo loại lớp
         public ClassEvaluationActionDescriptor EvaluationAction { get; set; } = new();
 
+        // FEAT-P6-02: Quyền mở màn hình Xem xét điểm Chuyên cần (Chỉ GLV Chủ nhiệm HEAD & Admin)
+        public bool CanAccessAttendanceScoreReview { get; set; }
+        public bool HasAttendanceColumnInCurrentSemester { get; set; }
+
         public List<GradeConfiguration> Columns { get; set; } = new();
         public List<StudentGradeRowItem> Rows { get; set; } = new();
     }
@@ -70,6 +74,7 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public decimal? Semester2Average { get; set; }
         public decimal? SemesterAverage { get; set; }
         public decimal? YearAverage { get; set; }
+        public bool IsMissingAttendanceScore { get; set; }
         public double AttendanceRate { get; set; }
         public string AcademicRank { get; set; } = "Chưa xếp loại";
         public bool IsEligibleForSacrament { get; set; }

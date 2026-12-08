@@ -1,4 +1,4 @@
-{
+﻿{
     "database":  "PostgreSQL",
     "schemas":  [
                     {
@@ -1530,6 +1530,97 @@
                                                            "ExternalFileId",
                                                            "StorageProvider, SyncStatus",
                                                            "IsDeleted"
+                                                       ]
+                                       },
+                                       {
+                                           "tableName":  "AttendanceGradingConfigs",
+                                           "columns":  [
+                                                           "Id",
+                                                           "AcademicYearId",
+                                                           "ClassRoomId",
+                                                           "Semester",
+                                                           "FromDate",
+                                                           "ToDate",
+                                                           "FormulaJson",
+                                                           "UpdatedByUserId",
+                                                           "UpdatedBy",
+                                                           "CreatedAt",
+                                                           "UpdatedAt"
+                                                       ],
+                                           "primaryKeys":  [
+                                                               "Id"
+                                                           ],
+                                           "foreignKeys":  [
+                                                               {
+                                                                   "column":  "AcademicYearId",
+                                                                   "principalTable":  "AcademicYears",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "ClassRoomId",
+                                                                   "principalTable":  "Classes",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "UpdatedByUserId",
+                                                                   "principalTable":  "Users",
+                                                                   "principalColumn":  "Id"
+                                                               }
+                                                           ],
+                                           "indexes":  [
+                                                           "AcademicYearId, ClassRoomId, Semester",
+                                                           "ClassRoomId"
+                                                       ]
+                                       },
+                                       {
+                                           "tableName":  "AttendanceScoreAuditLogs",
+                                           "columns":  [
+                                                           "Id",
+                                                           "GradeRecordId",
+                                                           "EnrollmentId",
+                                                           "GradeConfigurationId",
+                                                           "OldScore",
+                                                           "SuggestedScore",
+                                                           "FinalScore",
+                                                           "IsManualOverride",
+                                                           "ManualNote",
+                                                           "BreakdownSummary",
+                                                           "FormulaSnapshotJson",
+                                                           "ActionSource",
+                                                           "UpdatedByUserId",
+                                                           "UpdatedBy",
+                                                           "IpAddress",
+                                                           "CreatedAt"
+                                                       ],
+                                           "primaryKeys":  [
+                                                               "Id"
+                                                           ],
+                                           "foreignKeys":  [
+                                                               {
+                                                                   "column":  "GradeRecordId",
+                                                                   "principalTable":  "GradeRecords",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "EnrollmentId",
+                                                                   "principalTable":  "Enrollments",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "GradeConfigurationId",
+                                                                   "principalTable":  "GradeConfigurations",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "UpdatedByUserId",
+                                                                   "principalTable":  "Users",
+                                                                   "principalColumn":  "Id"
+                                                               }
+                                                           ],
+                                           "indexes":  [
+                                                           "EnrollmentId, GradeConfigurationId, CreatedAt",
+                                                           "GradeRecordId",
+                                                           "CreatedAt"
                                                        ]
                                        }
                                    ]

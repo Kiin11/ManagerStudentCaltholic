@@ -2,6 +2,35 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Hoàn tất triển khai `FEAT-P6-02` — Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (`TASK-ATT-01` ➔ `TASK-ATT-07`)
+- **Thời gian cập nhật:** `2026-12-08T09:57:00+07:00`
+- **Mục tiêu:** Triển khai đầy đủ 7 sub-tasks (`TASK-ATT-01` ➔ `TASK-ATT-07`) của tính năng Xem xét, Gợi ý & Chốt điểm Chuyên cần vào Bảng điểm Học kỳ trên cả Web App (Desktop) và Web Mobile (Mobile-First).
+- **Danh sách mã nguồn đã tạo mới / cập nhật:**
+  - Entities & DbContext: `Models/Entities/AttendanceGradingConfig.cs` *(NEW)*, `Models/Entities/GradeAuditLog.cs` *(NEW)*, `Models/Entities/GradeConfiguration.cs` (`ScoreTypeAttendance = "ATTENDANCE"`), `Data/ParishDbContext.cs` (`46 DbSets`).
+  - DTOs & ViewModels: `Models/DTOs/AttendanceScoreReviewDtos.cs` *(NEW)*, `Models/ViewModels/GradeViewModels.cs`.
+  - Services & DI: `Services/AttendanceHybridFormulaEngine.cs` *(NEW)*, `Interface/Services/IRedisAttendanceReviewService.cs` *(NEW)*, `Services/RedisAttendanceReviewService.cs` *(NEW — `dryrun:*` & `draft:attendance_score:*`, TTL 12h, `SCAN` + `DEL`, cô lập hoàn toàn khỏi `ATT:*`)*, `Interface/Services/IAttendanceScoreReviewService.cs` *(NEW)*, `Services/AttendanceScoreReviewService.cs` *(NEW)*, `Interface/Services/IGradeCalculationService.cs` & `Services/GradeCalculationService.cs` (Patch #7: bắt buộc cột & điểm `ATTENDANCE` mới tính ĐTB HK), `Services/FeatureNavigationService.cs` (`ACD_ATTENDANCE_SCORE_REVIEW` chỉ hiện cho `Admin` & `Teacher` giữ `HEAD`), `Extensions/ServiceCollectionExtensions.cs`.
+  - **Controller & Views (Desktop + Mobile):** `Controllers/GradesController.cs` (10 action `FEAT-P6-02`, chặn xóa cột `ATTENDANCE`, chặn nhập inline trực tiếp vào cột `ATTENDANCE` tại `SaveSingleCell` bắt buộc chuyển sang `/Grades/AttendanceScoreReview`, tự kế thừa cột Chuyên cần khi sửa điểm thành phần khác), `Views/Grades/Index.cshtml` (cột Chuyên cần chỉ đọc trên cả Desktop & Mobile, bấm chuyển thẳng sang màn hình Xem xét điểm Chuyên cần đúng `studentId`), `Views/Grades/AttendanceScoreReview.cshtml` *(NEW)*, `wwwroot/js/attendance-score-review.js` *(NEW)*, `Views/Shared/_Layout.cshtml`, `Views/Shared/_LayoutMobileHeader.cshtml`.
+  - Unit Tests: `tests/ManagerStudentCaltholic.Tests/AttendanceScoreReviewTests.cs` *(NEW — 7 bộ test)*.
+- **Kiểm định:** `dotnet test tests/ManagerStudentCaltholic.Tests/ManagerStudentCaltholic.Tests.csproj --no-restore` $\rightarrow$ **`0 Warning(s)`, `0 Error(s)`, `48/48` tests PASS**.
+- **Tài liệu `AI-Knowledge` đã đồng bộ:** `05-FEATURES/FEAT-P6-02-ATTENDANCE-SCORE-COLUMN-AND-REVIEW.md`, `02-DATABASE/DATABASE-OVERVIEW.md`, `02-DATABASE/TABLE-INDEX.json`, `06-UPDATE-LOG/PENDING-UPDATES.md`, `06-UPDATE-LOG/UPDATE-LOG.md`.
+
+---
+
+### Phiên cập nhật: Tạo tài liệu đặc tả & SQL Script pgAdmin cho Cột điểm Chuyên cần theo Học kỳ (`FEAT-P6-02`)
+- **Thời gian cập nhật:** `2026-12-08T09:35:00+07:00`
+- **Mục tiêu:** Biên soạn tài liệu đặc tả tính năng **Xem xét, Gợi ý & Chốt Điểm Chuyên Cần vào Bảng điểm Học kỳ** (`FEAT-P6-02`, trạng thái `PLANNED / DESIGN SPECIFICATION`) đối chiếu trực tiếp với mã nguồn thực tế, kèm SQL script PostgreSQL (chuẩn pgAdmin, idempotent) tạo cột điểm Chuyên cần theo Học kỳ 1 & Học kỳ 2.
+- **Nội dung chính đã ghi nhận & tạo mới:**
+  1. **Đặc tả nghiệp vụ & đối chiếu Source Code (`FEAT-P6-02`):** Ánh xạ chính xác các yêu cầu 5 bước (Patch #1–#7) vào codebase hiện hành: cặp bảng `GradeConfigurations` (`ScoreType = 'ATTENDANCE'`, `IsRequired = true`) + `GradeRecords`, vai trò Chủ nhiệm `ClassTeachers.RoleInClass = 'HEAD'` (chặn `MEMBER`/`DEPUTY`/`ProbationaryTeacher`), khóa sổ `Classes.IsGradeLocked`, múi giờ `UTC+7` qua `VietnamTimeHelper`, Redis TTL 12h (`dryrun:*` & `draft:attendance_score:*`) cô lập hoàn toàn khỏi `ATT:*`, quy tắc bắt buộc cột Chuyên cần khi tính ĐTB HK, Hybrid Formula Schema và Responsive Desktop/Mobile (`FEAT-P5-02`).
+  2. **SQL Script PostgreSQL / pgAdmin (`script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql`):** Tạo Partial Unique Index chống trùng cột `ATTENDANCE`, khối `DO $$` idempotent khởi tạo cột `"Chuyên cần"` theo HK1 & HK2 (hỗ trợ `PER_CLASS` và `GLOBAL_ALL`, cấu hình `WeightFactor` 1–3), tạo bảng `AttendanceGradingConfigs` & `AttendanceScoreAuditLogs`, đồng bộ nút `ACD_ATTENDANCE_SCORE_REVIEW` trong `FeaturePermissionRules` và truy vấn kiểm chứng cuối script.
+- **Danh sách tệp tạo mới / cập nhật:**
+  - `AI-Knowledge/05-FEATURES/FEAT-P6-02-ATTENDANCE-SCORE-COLUMN-AND-REVIEW.md` *(NEW FILE)*
+  - `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql` *(NEW FILE)*
+  - `AI-Knowledge/AI-KNOWLEDGE-STRUCTURE.md` *(Modified)*
+  - `AI-Knowledge/06-UPDATE-LOG/PENDING-UPDATES.md` *(Modified)*
+  - `AI-Knowledge/06-UPDATE-LOG/UPDATE-LOG.md` *(Modified)*
+
+---
+
 ### Phiên cập nhật: Đồng bộ Bảo mật, Đồng thời, Múi giờ, Hiệu năng (`Fix-Sec-Inf` / PR `#99`) & OAuth2 Drive (`37a30f3`)
 - **Thời gian cập nhật:** `2026-11-24T12:32:00+07:00`
 - **Commit nguồn (`main`):** `37a30f3` (`feat(storage): add OAuth2 Refresh Token auth mode for personal Google Drive quota`), nối tiếp `e147f88` (`Merge pull request #99 from Kiin11/Fix-Sec-Inf`), `997507f` và nhánh `Fix-Sec-Inf` (`9eeafed` ➔ `dbd1571`).

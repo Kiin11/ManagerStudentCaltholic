@@ -46,11 +46,12 @@ namespace ManagerStudentCaltholic.Services
 
                 // 3. Phân khu ACADEMIC (Học vụ & Bảng điểm)
                 new() { FeatureCode = "ACD_GRADEBOOK", MasterCode = "ACADEMIC", DisplayName = "Sổ Điểm Giáo Lý & Xét Duyệt Cuối Năm", Description = "Nhập điểm HK1, HK2 và bấm Xét Lên Lớp / Xét Bí Tích / Xét Tuyên Hứa", IconClass = "bi-journal-check", TargetUrl = "/Grades/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
-                new() { FeatureCode = "ACD_ATTENDANCE_DIRECT", MasterCode = "ACADEMIC", DisplayName = "Điểm Danh Lớp", Description = "Mở trực tiếp Sổ điểm danh lớp học được phân công", IconClass = "bi-calendar2-check-fill", TargetUrl = "/Attendance/Index?classId={class_id}", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 2 },
-                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
-                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
-                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
-                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
+                new() { FeatureCode = "ACD_ATTENDANCE_SCORE_REVIEW", MasterCode = "ACADEMIC", DisplayName = "Xem Xét Điểm Chuyên Cần", Description = "Tổng hợp chuyên cần học kỳ, gợi ý công thức kết hợp, chạy thử Dry-run Redis và chốt điểm vào Sổ điểm", IconClass = "bi-clipboard-check-fill", TargetUrl = "/Grades/AttendanceScoreReview", BadgeColor = "warning", AllowedRolesCsv = "Admin,Teacher", SortOrder = 2 },
+                new() { FeatureCode = "ACD_ATTENDANCE_DIRECT", MasterCode = "ACADEMIC", DisplayName = "Điểm Danh Lớp", Description = "Mở trực tiếp Sổ điểm danh lớp học được phân công", IconClass = "bi-calendar2-check-fill", TargetUrl = "/Attendance/Index?classId={class_id}", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
+                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
+                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
+                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
+                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 7 },
 
                 // 4. Phân khu SACRAMENT (Bí tích & Kết chuyển)
                 new() { FeatureCode = "SAC_REGISTRY", MasterCode = "SACRAMENT", DisplayName = "Sổ Bộ Bí Tích Điện Tử", Description = "Quản lý sổ bộ Rửa Tội, Rước Lễ Lần Đầu, Thêm Sức, Tuyên Hứa Bao Đồng", IconClass = "bi-journal-bookmark-fill", TargetUrl = "/Sacraments/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
@@ -78,7 +79,9 @@ namespace ManagerStudentCaltholic.Services
                 else
                 {
                     // TASK-02.2: Đồng bộ quyền mặc định từ Teacher sang ProbationaryTeacher nếu chưa cấu hình thủ công
-                    if (string.IsNullOrEmpty(existing.UpdatedBy))
+                    // FEAT-P6-02 (Patch #3): Loại trừ ACD_ATTENDANCE_SCORE_REVIEW (chỉ Admin & GLV Chủ nhiệm HEAD)
+                    if (string.IsNullOrEmpty(existing.UpdatedBy) &&
+                        !string.Equals(rule.FeatureCode, "ACD_ATTENDANCE_SCORE_REVIEW", StringComparison.OrdinalIgnoreCase))
                     {
                         var existingTokens = existing.AllowedRolesCsv
                             .Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -97,10 +100,10 @@ namespace ManagerStudentCaltholic.Services
 
                     if (rule.FeatureCode == "ACD_ATTENDANCE_DIRECT")
                     {
-                        if (existing.TargetUrl != rule.TargetUrl || existing.SortOrder != 2 || !existing.IsEnabled)
+                        if (existing.TargetUrl != rule.TargetUrl || existing.SortOrder != 3 || !existing.IsEnabled)
                         {
                             existing.TargetUrl = rule.TargetUrl;
-                            existing.SortOrder = 2;
+                            existing.SortOrder = 3;
                             existing.IsEnabled = true;
                             changed = true;
                         }
@@ -152,6 +155,7 @@ namespace ManagerStudentCaltholic.Services
             long currentUserId = 0;
             var userClassIds = new HashSet<int>();
             bool hasSacramentClass = false;
+            bool hasHomeroomHeadClass = false;
 
             if (vm.IsAuthenticated && user != null)
             {
@@ -206,15 +210,19 @@ namespace ManagerStudentCaltholic.Services
                         }
 
                         var assignedClasses = await assignedClassesQuery
-                            .Select(ct => ct.ClassRoom!)
+                            .Select(ct => new { ClassRoom = ct.ClassRoom!, ct.RoleInClass })
                             .ToListAsync();
 
-                        foreach (var cls in assignedClasses)
+                        foreach (var item in assignedClasses)
                         {
+                            var cls = item.ClassRoom;
                             userClassIds.Add(cls.Id);
                             vm.AssignedClassNames.Add(cls.Name);
                             if (IsSacramentClassName(cls.Name, cls.GradeLevel))
                                 hasSacramentClass = true;
+                            if (currentRole == UserRole.Teacher &&
+                                string.Equals(item.RoleInClass, AttendanceScoreReviewService.HomeroomRoleInClass, StringComparison.OrdinalIgnoreCase))
+                                hasHomeroomHeadClass = true;
                         }
                     }
                 }
@@ -262,7 +270,7 @@ namespace ManagerStudentCaltholic.Services
 
                 foreach (var rule in rulesInMaster)
                 {
-                    if (!IsRuleVisibleForUser(rule, vm.IsAuthenticated, currentRole, isFullAccessRole, hasSacramentClass, userClassIds))
+                    if (!IsRuleVisibleForUser(rule, vm.IsAuthenticated, currentRole, isFullAccessRole, hasSacramentClass, hasHomeroomHeadClass, userClassIds))
                         continue;
 
                     // Thay thế tham số {class_id} động theo quyền lớp của tài khoản đang đăng nhập
@@ -375,8 +383,17 @@ namespace ManagerStudentCaltholic.Services
             string currentRole,
             bool isFullAccessRole,
             bool hasSacramentClass,
+            bool hasHomeroomHeadClass,
             HashSet<int> userClassIds)
         {
+            // FEAT-P6-02 (Patch #3): Chỉ Admin và GLV Chủ nhiệm (Teacher có RoleInClass = HEAD) thấy nút Xem xét điểm Chuyên cần
+            if (string.Equals(rule.FeatureCode, "ACD_ATTENDANCE_SCORE_REVIEW", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!isAuthenticated) return false;
+                if (currentRole == UserRole.Admin) return true;
+                return currentRole == UserRole.Teacher && hasHomeroomHeadClass;
+            }
+
             var allowedRoles = rule.AllowedRolesCsv
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Trim())

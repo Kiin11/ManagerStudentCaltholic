@@ -25,8 +25,33 @@ namespace ManagerStudentCaltholic.Services
 
         // 1. Tính ĐTB Học Kỳ: Tổng(Điểm * Hệ số) / Tổng Hệ số
         public decimal? CalculateSemesterAverage(Dictionary<int, decimal?> scores, List<GradeConfiguration> configs)
+            => CalculateSemesterAverage(scores, configs, requireAttendanceColumn: false);
+
+        public decimal? CalculateSemesterAverage(
+            Dictionary<int, decimal?> scores,
+            List<GradeConfiguration> configs,
+            bool requireAttendanceColumn)
         {
             if (scores == null || configs == null || !configs.Any()) return null;
+
+            // FEAT-P6-02 (Patch #7): Bắt buộc có cột điểm Chuyên cần & giá trị không NULL mới tính ĐTB Học kỳ
+            var attendanceCols = configs
+                .Where(c => string.Equals(c.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (requireAttendanceColumn && attendanceCols.Count == 0)
+            {
+                return null;
+            }
+
+            if (attendanceCols.Count > 0)
+            {
+                bool hasAttendanceScore = attendanceCols.Any(col => scores.TryGetValue(col.Id, out var sc) && sc.HasValue);
+                if (!hasAttendanceScore)
+                {
+                    return null;
+                }
+            }
 
             decimal totalWeightedScore = 0;
             int totalWeight = 0;
@@ -50,6 +75,17 @@ namespace ManagerStudentCaltholic.Services
 
             if (totalWeight <= 0 || countValid == 0) return null;
             return Math.Round(totalWeightedScore / totalWeight, 2, MidpointRounding.AwayFromZero);
+        }
+
+        public bool HasAttendanceScorePresent(Dictionary<int, decimal?> scores, List<GradeConfiguration> configs)
+        {
+            if (scores == null || configs == null || !configs.Any()) return false;
+            var attendanceCols = configs
+                .Where(c => string.Equals(c.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (attendanceCols.Count == 0) return false;
+            return attendanceCols.Any(col => scores.TryGetValue(col.Id, out var sc) && sc.HasValue);
         }
 
         // 2. Tính ĐTB Cả Năm: (ĐTB_HK1 * 1 + ĐTB_HK2 * 2) / 3 (hoặc theo hệ số cấu hình)
