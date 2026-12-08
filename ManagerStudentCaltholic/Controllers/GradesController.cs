@@ -1,6 +1,7 @@
 ﻿using System.Security.Claims;
 using ManagerStudentCaltholic.Data;
 using ManagerStudentCaltholic.Interface.Services;
+using ManagerStudentCaltholic.Models.DTOs;
 using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
@@ -18,19 +19,22 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly ILogger<GradesController> _logger;
         private readonly ICacheService _cacheService;
         private readonly IClassEvaluationService _classEvaluationService;
+        private readonly IAttendanceScoreReviewService _attendanceReviewService;
 
         public GradesController(
             ParishDbContext context,
             IGradeCalculationService gradeService,
             ILogger<GradesController> logger,
             ICacheService cacheService,
-            IClassEvaluationService classEvaluationService)
+            IClassEvaluationService classEvaluationService,
+            IAttendanceScoreReviewService attendanceReviewService)
         {
             _context = context;
             _gradeService = gradeService;
             _logger = logger;
             _cacheService = cacheService;
             _classEvaluationService = classEvaluationService;
+            _attendanceReviewService = attendanceReviewService;
         }
 
         private long CurrentUserId
@@ -237,9 +241,16 @@ namespace ManagerStudentCaltholic.Controllers
                     ? Math.Min(100.0, Math.Round((presentCount / (double)totalSessions) * 100.0, 1))
                     : 100.0;
 
-                var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Dict, hk1Configs);
-                var sem2Avg = _gradeService.CalculateSemesterAverage(hk2Dict, hk2Configs);
+                var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Dict, hk1Configs, requireAttendanceColumn: true);
+                var sem2Avg = _gradeService.CalculateSemesterAverage(hk2Dict, hk2Configs, requireAttendanceColumn: true);
                 var yearAvg = _gradeService.CalculateYearAverage(sem1Avg, sem2Avg);
+
+                bool isMissingAttendance = semester switch
+                {
+                    1 => !_gradeService.HasAttendanceScorePresent(hk1Dict, hk1Configs),
+                    2 => !_gradeService.HasAttendanceScorePresent(hk2Dict, hk2Configs),
+                    _ => !_gradeService.HasAttendanceScorePresent(hk1Dict, hk1Configs) && !_gradeService.HasAttendanceScorePresent(hk2Dict, hk2Configs)
+                };
 
                 decimal? activeAvg = semester switch
                 {
@@ -249,7 +260,10 @@ namespace ManagerStudentCaltholic.Controllers
                 };
 
                 var (rank, eligible) = _gradeService.EvaluateStudent(activeAvg, attRate, targetClass.GradeLevel, semester);
-                
+                if (isMissingAttendance && !activeAvg.HasValue)
+                {
+                    rank = "Chưa đủ cột (Thiếu Chuyên cần)";
+                }
 
                 return new StudentGradeRowItem
                 {
@@ -263,20 +277,28 @@ namespace ManagerStudentCaltholic.Controllers
                     Semester2Average = sem2Avg,
                     SemesterAverage = activeAvg,
                     YearAverage = yearAvg,
+                    IsMissingAttendanceScore = isMissingAttendance,
                     AttendanceRate = attRate,
                     AcademicRank = rank,
                     IsEligibleForSacrament = eligible
                 };
             }).ToList();
 
+            bool canAccessAttendanceReview = await _attendanceReviewService.CanAccessClassAsync(User, targetClass.Id, currentYear.Id);
+            bool hasAttColumnCurrentSem = (semester == 0 ? allYearConfigs : displayColumns)
+                .Any(c => string.Equals(c.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase));
+
             var viewModel = new ClassGradeMatrixViewModel
             {
                 ClassId = targetClass.Id,
                 ClassName = targetClass.Name,
                 GradeLevel = targetClass.GradeLevel,
+                AcademicYearId = currentYear.Id,
                 AcademicYearName = currentYear.Name,
                 CurrentSemester = semester,
                 IsLocked = targetClass.IsGradeLocked,
+                CanAccessAttendanceScoreReview = canAccessAttendanceReview,
+                HasAttendanceColumnInCurrentSemester = hasAttColumnCurrentSem,
                 Columns = displayColumns,
                 Rows = rows,
                 EvaluationAction = await _classEvaluationService.GetClassEvaluationHeaderAsync(targetClassId)
@@ -441,13 +463,16 @@ namespace ManagerStudentCaltholic.Controllers
                 .Where(r => r.EnrollmentId == dto.EnrollmentId && semConfigIds.Contains(r.GradeConfigurationId))
                 .ToDictionaryAsync(r => r.GradeConfigurationId, r => r.Score);
 
-            var newAvg = _gradeService.CalculateSemesterAverage(studentScores, semConfigs);
+            // FEAT-P6-02 (Patch #7): Tính lại ĐTB Học kỳ tức thì (tự kế thừa cột Chuyên cần đã lưu; thiếu cột/điểm Chuyên cần -> null)
+            var newAvg = _gradeService.CalculateSemesterAverage(studentScores, semConfigs, requireAttendanceColumn: true);
+            bool missingAttendance = !_gradeService.HasAttendanceScorePresent(studentScores, semConfigs);
 
             return Json(new
             {
                 success = true,
                 score = normalizedScore,
-                semesterAverage = newAvg.HasValue ? newAvg.Value.ToString("0.00") : "--"
+                semesterAverage = newAvg.HasValue ? newAvg.Value.ToString("0.00") : "---",
+                missingAttendance
             });
         }
 
@@ -598,6 +623,12 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
+                if (string.Equals(config.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
+                {
+                    earlyResult = BadRequest(new { success = false, message = "Không thể xóa cột điểm Chuyên cần bắt buộc của học kỳ." });
+                    return;
+                }
+
                 var targetClass = await _context.Classes
                     .Include(c => c.AcademicYear)
                     .FirstOrDefaultAsync(c => c.Id == config.ClassRoomId.Value);
@@ -686,6 +717,211 @@ namespace ManagerStudentCaltholic.Controllers
                 success = true,
                 message,
                 batchId
+            });
+        }
+
+        #endregion
+
+        #region FEAT-P6-02: Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (5 Bước + Redis Dry-run/Draft TTL 12h)
+
+        /// <summary>
+        /// GET: /Grades/AttendanceScoreReview?classId=...&semester=1
+        /// Chỉ cho phép Admin (chế độ Dry-run) và GLV Chủ nhiệm (UserRole = Teacher + ClassTeachers.RoleInClass = 'HEAD').
+        /// </summary>
+        [HttpGet]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        public async Task<IActionResult> AttendanceScoreReview(int? classId, int semester = 1)
+        {
+            var (success, error, model) = await _attendanceReviewService.BuildPageViewModelAsync(User, classId, semester);
+            if (!success || model == null)
+            {
+                return Forbid();
+            }
+
+            return View(model);
+        }
+
+        [HttpGet]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        public async Task<IActionResult> GetAttendanceReviewInit(int classId, int semester = 1, bool? dryRun = null)
+        {
+            var (success, statusCode, error, data) = await _attendanceReviewService.GetInitialStateAsync(User, classId, semester, dryRun);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message = error ?? "Không thể tải trạng thái chấm điểm chuyên cần." });
+            }
+
+            return Ok(new { success = true, data });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> EnsureAttendanceScoreColumn([FromBody] EnsureAttendanceColumnRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Thông tin thiết lập hệ số cột Chuyên cần không hợp lệ." });
+            }
+
+            var (success, statusCode, message, colId, weight, isAssumed) = await _attendanceReviewService.EnsureAttendanceColumnAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new
+            {
+                success = true,
+                message,
+                data = new
+                {
+                    attendanceColumnId = colId,
+                    weightFactor = weight,
+                    isAssumedWeight = isAssumed
+                }
+            });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveAttendanceGradingConfig([FromBody] SaveTimeWindowAndFormulaRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu khung thời gian và công thức không hợp lệ." });
+            }
+
+            var (success, statusCode, message, warnings) = await _attendanceReviewService.SaveTimeWindowAndFormulaAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message, warnings });
+            }
+
+            return Ok(new { success = true, message, warnings });
+        }
+
+        [HttpGet]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        public async Task<IActionResult> GetAttendanceReviewStudents(
+            int classId,
+            int semester,
+            DateTime fromDate,
+            DateTime toDate,
+            string? searchTerm = null,
+            bool onlyMissing = true,
+            bool isDryRun = false)
+        {
+            var (success, statusCode, error, data) = await _attendanceReviewService.GetStudentsWithStatsAsync(
+                User, classId, semester, fromDate, toDate, searchTerm, onlyMissing, isDryRun);
+
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message = error ?? "Không thể tải thống kê chuyên cần." });
+            }
+
+            return Ok(new { success = true, data });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveAttendanceReviewItemToRedis([FromBody] SaveReviewItemToRedisRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu lưu điểm tạm không hợp lệ (Điểm phải từ 0.0 đến 10.0)." });
+            }
+
+            var (success, statusCode, message, savedItem) = await _attendanceReviewService.SaveSingleItemToQueueAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message, data = savedItem });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> BatchDryRunAttendanceScoresToRedis([FromBody] BatchDryRunToRedisRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu tính nhanh toàn lớp không hợp lệ." });
+            }
+
+            var (success, statusCode, message, savedItems) = await _attendanceReviewService.BatchCalculateToQueueAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message, data = savedItems });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RemoveAttendanceReviewItemFromRedis([FromBody] RemoveReviewItemRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Thông tin xóa không hợp lệ." });
+            }
+
+            var (success, statusCode, message) = await _attendanceReviewService.RemoveItemFromQueueAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> EndAttendanceDryRun([FromBody] EndDryRunRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Thông tin kết thúc Dry-run không hợp lệ." });
+            }
+
+            var (success, statusCode, message) = await _attendanceReviewService.EndDryRunAsync(User, request);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = UserRole.Teacher)]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveAttendanceScoresToGradebook([FromBody] CommitAttendanceScoresRequestDto request)
+        {
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Yêu cầu chốt điểm vào Sổ điểm không hợp lệ." });
+            }
+
+            var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+            var (success, statusCode, message, committedCount) = await _attendanceReviewService.CommitQueueToGradebookAsync(User, request, ip);
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new
+            {
+                success = true,
+                message,
+                data = new { committedCount }
             });
         }
 

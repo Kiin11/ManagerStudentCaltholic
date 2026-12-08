@@ -7,6 +7,8 @@ namespace ManagerStudentCaltholic.Models.Entities
     /// </summary>
     public class GradeConfiguration
     {
+        public const string ScoreTypeAttendance = "ATTENDANCE";
+
         public int Id { get; set; }
 
         public int AcademicYearId { get; set; }
