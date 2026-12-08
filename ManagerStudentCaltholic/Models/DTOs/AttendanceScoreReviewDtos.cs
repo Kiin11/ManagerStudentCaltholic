@@ -163,6 +163,7 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public int SundayClassAbsentUnexcused { get; set; }
 
         // Đi lễ Chúa Nhật
+        public int SundayMassLinedUp { get; set; }
         public int SundayMassPresent { get; set; }
         public int SundayMassLate { get; set; }
         public int SundayMassAbsentExcused { get; set; }

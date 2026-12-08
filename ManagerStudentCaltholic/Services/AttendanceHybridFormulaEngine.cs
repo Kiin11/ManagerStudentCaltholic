@@ -247,7 +247,8 @@ namespace ManagerStudentCaltholic.Services
                 },
                 "sunday_mass" => status switch
                 {
-                    "PRESENT" or "LINED_UP" => counters.SundayMassPresent,
+                    "LINED_UP" => counters.SundayMassLinedUp,
+                    "PRESENT" => counters.SundayMassPresent,
                     "LATE" => counters.SundayMassLate,
                     "ABSENT_EXCUSED" or "ABSENT_PERMITTED" => counters.SundayMassAbsentExcused,
                     "ABSENT_UNEXCUSED" or "ABSENT_UNPERMITTED" => counters.SundayMassAbsentUnexcused,

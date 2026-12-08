@@ -421,4 +421,48 @@ public class AttendanceScoreReviewTests
         Assert.IsType<BadRequestObjectResult>(result);
         Assert.Empty(await db.GradeRecords.ToListAsync());
     }
+
+    [Fact]
+    public void HybridFormulaEngine_SundayMassLinedUp_IsEvaluatedSeparatelyFromPresent()
+    {
+        var formula = new AttendanceHybridFormulaDto
+        {
+            BaseScore = 8.0m,
+            RoundingDecimals = 1,
+            Criteria = new List<AttendanceFormulaCriterionDto>
+            {
+                new()
+                {
+                    Id = "sunday_mass",
+                    Label = "Đi lễ Chúa Nhật",
+                    Enabled = true,
+                    PerSessionRules = new List<AttendancePerSessionRuleDto>
+                    {
+                        new() { Enabled = true, TargetStatus = "LINED_UP", Operation = "ADD", PointsPerSession = 0.2m },
+                        new() { Enabled = true, TargetStatus = "PRESENT", Operation = "ADD", PointsPerSession = 0.1m }
+                    },
+                    ConditionalRules = new AttendanceConditionalRuleGroupDto
+                    {
+                        Enabled = true,
+                        TargetStatus = "LINED_UP",
+                        MatchMode = AttendanceFormulaMatchModes.BestSingleMatch,
+                        Conditions = new List<AttendanceConditionItemDto>
+                        {
+                            new() { Operator = "GREATER_THAN", Value = 4, Operation = "ADD", Points = 0.5m }
+                        }
+                    }
+                }
+            }
+        };
+
+        // 5 buổi Xếp hàng -> +1.0 (theo buổi) + 0.5 (điều kiện > 4) = +1.5; 2 buổi Có mặt -> +0.2 => 8.0 + 1.7 = 9.7
+        var counters = new StudentAttendanceCountersDto
+        {
+            SundayMassLinedUp = 5,
+            SundayMassPresent = 2
+        };
+
+        var calc = AttendanceHybridFormulaEngine.Calculate(counters, formula);
+        Assert.Equal(9.7m, calc.SuggestedScore);
+    }
 }
