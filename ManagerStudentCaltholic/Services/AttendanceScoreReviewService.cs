@@ -1297,8 +1297,12 @@ namespace ManagerStudentCaltholic.Services
                         }
                         else if (a.DayOfWeek == DayOfWeek.Sunday)
                         {
-                            // Lễ Chúa Nhật
-                            if (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp)
+                            // Lễ Chúa Nhật (tách riêng Xếp hàng LINED_UP và Có mặt PRESENT)
+                            if (a.MassStatus == AttendanceStatus.LinedUp)
+                            {
+                                counters.SundayMassLinedUp++;
+                            }
+                            else if (a.MassStatus == AttendanceStatus.Present)
                             {
                                 counters.SundayMassPresent++;
                             }

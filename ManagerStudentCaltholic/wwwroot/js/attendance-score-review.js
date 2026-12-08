@@ -16,6 +16,7 @@
             { value: 'ABSENT_UNEXCUSED', label: 'Vắng không phép' }
         ],
         sunday_mass: [
+            { value: 'LINED_UP', label: 'Xếp hàng' },
             { value: 'PRESENT', label: 'Có mặt' },
             { value: 'LATE', label: 'Đi trễ' },
             { value: 'ABSENT_EXCUSED', label: 'Vắng có phép' },
@@ -169,6 +170,7 @@
             return stats.sundayClassAbsentUnexcused || 0;
         }
         if (criterionId === 'sunday_mass') {
+            if (s === 'LINED_UP') return stats.sundayMassLinedUp || 0;
             if (s === 'PRESENT') return stats.sundayMassPresent || 0;
             if (s === 'LATE') return stats.sundayMassLate || 0;
             if (s === 'ABSENT_EXCUSED') return stats.sundayMassAbsentExcused || 0;
@@ -590,7 +592,7 @@
             const sm = document.getElementById('asrMobStatSunMass');
             if (t) t.textContent = `${s.thursdayMassPresent || 0} Có / ${s.thursdayMassAbsent || 0} Không`;
             if (cl) cl.textContent = `${s.sundayClassPresent || 0} Có - ${s.sundayClassLate || 0} Trễ - ${s.sundayClassAbsentExcused || 0} VCP - ${s.sundayClassAbsentUnexcused || 0} VKP`;
-            if (sm) sm.textContent = `${s.sundayMassPresent || 0} Có - ${s.sundayMassLate || 0} Trễ - ${s.sundayMassAbsentExcused || 0} VCP - ${s.sundayMassAbsentUnexcused || 0} VKP`;
+            if (sm) sm.textContent = `${s.sundayMassLinedUp || 0} Xếp hàng - ${s.sundayMassPresent || 0} Có - ${s.sundayMassLate || 0} Trễ - ${s.sundayMassAbsentExcused || 0} VCP - ${s.sundayMassAbsentUnexcused || 0} VKP`;
         } else {
             const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v || 0); };
             setTxt('asrStatThuPresent', s.thursdayMassPresent);
@@ -599,6 +601,7 @@
             setTxt('asrStatClassLate', s.sundayClassLate);
             setTxt('asrStatClassExcused', s.sundayClassAbsentExcused);
             setTxt('asrStatClassUnexcused', s.sundayClassAbsentUnexcused);
+            setTxt('asrStatSunLinedUp', s.sundayMassLinedUp);
             setTxt('asrStatSunPresent', s.sundayMassPresent);
             setTxt('asrStatSunLate', s.sundayMassLate);
             setTxt('asrStatSunExcused', s.sundayMassAbsentExcused);
