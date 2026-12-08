@@ -1,6 +1,6 @@
 # FEATURE SPECIFICATION: XEM XÉT, GỢI Ý & CHỐT ĐIỂM CHUYÊN CẦN VÀO BẢNG ĐIỂM HỌC KỲ (`FEAT-P6-02`)
 
-> **Trạng thái:** `PLANNED / DESIGN SPECIFICATION` *(Chưa triển khai mã nguồn C#; đã chuẩn bị sẵn SQL Script pgAdmin cho cột điểm Chuyên cần theo học kỳ và các bảng hỗ trợ)*  
+> **Trạng thái:** `COMPLETED (7/7 Sub-tasks — 0 Warning(s), 0 Error(s) — 47/47 xUnit Tests Pass)`  
 > **Phân hệ:** Học vụ & Sổ điểm (`Grades` / `Attendance`)  
 > **Nền tảng hỗ trợ:** Web App (Desktop) & Web Mobile (Mobile-First — kế thừa nhánh `@if (isMobile)` của `FEAT-P5-02`)  
 > **Quy mô:** `7 Sub-tasks` (`TASK-ATT-01` ➔ `TASK-ATT-07`)  

@@ -16,6 +16,6 @@
    * Xác nhận `SEC-INF-01` (quét `gitleaks`, xoay vòng secret và `git filter-repo` hoặc chuyển Private), `SEC-INF-03` (`SSL Mode=VerifyCA`/`VerifyFull`), `SEC-INF-04` (Redis `--requirepass`), và `SEC-APP-05` (dải IP `parish_nginx` khớp `ReverseProxy:KnownNetworks`).
 4. **Dọn Service Chưa có Caller Trực tiếp (`IGradePermissionService`, `ILessonPlanImportService`):**
    * Xác nhận xem `IGradePermissionService` (chỉ đăng ký DI) và `ILessonPlanImportService` (chỉ inject vào `FacilitiesController` nhưng chưa gọi method) có tiếp tục giữ dự phòng hay cần tích hợp/gỡ bỏ.
-5. **Triển khai mã nguồn & đồng bộ Knowledge cho `FEAT-P6-02` (Xem xét, Gợi ý & Chốt Điểm Chuyên Cần — `TASK-ATT-01` ➔ `TASK-ATT-07`):**
-   * Đã hoàn tất tài liệu thiết kế tại `AI-Knowledge/05-FEATURES/FEAT-P6-02-ATTENDANCE-SCORE-COLUMN-AND-REVIEW.md` và SQL script pgAdmin tại `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql`.
-   * Sau khi triển khai mã nguồn C# (`AttendanceGradingConfig`, `GradeAuditLog`, `IRedisAttendanceReviewService`, `GradesController`, `GradeCalculationService`, Razor View 5 bước Desktop/Mobile), cần đồng bộ lại `02-DATABASE/` (`DATABASE-OVERVIEW.md`, `TABLE-INDEX.json`, `TABLE-RELATIONSHIPS.md`) và `03-CODE-INDEX/*.jsonl`.
+5. **Đồng bộ `03-CODE-INDEX/*.jsonl` & chạy SQL script pgAdmin cho `FEAT-P6-02` (`TASK-ATT-01` ➔ `TASK-ATT-07` — `COMPLETED`):**
+   * Mã nguồn C#, Razor View Desktop/Mobile và 6 bộ unit test xUnit (`47/47` pass, `0 Warning(s)`, `0 Error(s)`) đã hoàn tất; `02-DATABASE/` (`DATABASE-OVERVIEW.md`, `TABLE-INDEX.json`) và `05-FEATURES/FEAT-P6-02-...md` đã cập nhật.
+   * Cần chạy `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql` trên PostgreSQL (pgAdmin) trước khi sử dụng trên môi trường đích và cập nhật `03-CODE-INDEX/*.jsonl` sau khi chốt commit.

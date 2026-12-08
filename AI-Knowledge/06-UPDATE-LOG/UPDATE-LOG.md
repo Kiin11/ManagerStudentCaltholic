@@ -2,6 +2,20 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Hoàn tất triển khai `FEAT-P6-02` — Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (`TASK-ATT-01` ➔ `TASK-ATT-07`)
+- **Thời gian cập nhật:** `2026-12-08T09:57:00+07:00`
+- **Mục tiêu:** Triển khai đầy đủ 7 sub-tasks (`TASK-ATT-01` ➔ `TASK-ATT-07`) của tính năng Xem xét, Gợi ý & Chốt điểm Chuyên cần vào Bảng điểm Học kỳ trên cả Web App (Desktop) và Web Mobile (Mobile-First).
+- **Danh sách mã nguồn đã tạo mới / cập nhật:**
+  - Entities & DbContext: `Models/Entities/AttendanceGradingConfig.cs` *(NEW)*, `Models/Entities/GradeAuditLog.cs` *(NEW)*, `Models/Entities/GradeConfiguration.cs` (`ScoreTypeAttendance = "ATTENDANCE"`), `Data/ParishDbContext.cs` (`46 DbSets`).
+  - DTOs & ViewModels: `Models/DTOs/AttendanceScoreReviewDtos.cs` *(NEW)*, `Models/ViewModels/GradeViewModels.cs`.
+  - Services & DI: `Services/AttendanceHybridFormulaEngine.cs` *(NEW)*, `Interface/Services/IRedisAttendanceReviewService.cs` *(NEW)*, `Services/RedisAttendanceReviewService.cs` *(NEW — `dryrun:*` & `draft:attendance_score:*`, TTL 12h, `SCAN` + `DEL`, cô lập hoàn toàn khỏi `ATT:*`)*, `Interface/Services/IAttendanceScoreReviewService.cs` *(NEW)*, `Services/AttendanceScoreReviewService.cs` *(NEW)*, `Interface/Services/IGradeCalculationService.cs` & `Services/GradeCalculationService.cs` (Patch #7: bắt buộc cột & điểm `ATTENDANCE` mới tính ĐTB HK), `Services/FeatureNavigationService.cs` (`ACD_ATTENDANCE_SCORE_REVIEW` chỉ hiện cho `Admin` & `Teacher` giữ `HEAD`), `Extensions/ServiceCollectionExtensions.cs`.
+  - Controller & Views (Desktop + Mobile): `Controllers/GradesController.cs` (10 action `FEAT-P6-02`, chặn xóa cột `ATTENDANCE`, tự kế thừa cột Chuyên cần khi sửa điểm inline), `Views/Grades/Index.cshtml`, `Views/Grades/AttendanceScoreReview.cshtml` *(NEW)*, `wwwroot/js/attendance-score-review.js` *(NEW)*, `Views/Shared/_Layout.cshtml`, `Views/Shared/_LayoutMobileHeader.cshtml`.
+  - Unit Tests: `tests/ManagerStudentCaltholic.Tests/AttendanceScoreReviewTests.cs` *(NEW — 6 bộ test)*.
+- **Kiểm định:** `dotnet test tests/ManagerStudentCaltholic.Tests/ManagerStudentCaltholic.Tests.csproj --no-restore` $\rightarrow$ **`0 Warning(s)`, `0 Error(s)`, `47/47` tests PASS**.
+- **Tài liệu `AI-Knowledge` đã đồng bộ:** `05-FEATURES/FEAT-P6-02-ATTENDANCE-SCORE-COLUMN-AND-REVIEW.md`, `02-DATABASE/DATABASE-OVERVIEW.md`, `02-DATABASE/TABLE-INDEX.json`, `06-UPDATE-LOG/PENDING-UPDATES.md`, `06-UPDATE-LOG/UPDATE-LOG.md`.
+
+---
+
 ### Phiên cập nhật: Tạo tài liệu đặc tả & SQL Script pgAdmin cho Cột điểm Chuyên cần theo Học kỳ (`FEAT-P6-02`)
 - **Thời gian cập nhật:** `2026-12-08T09:35:00+07:00`
 - **Mục tiêu:** Biên soạn tài liệu đặc tả tính năng **Xem xét, Gợi ý & Chốt Điểm Chuyên Cần vào Bảng điểm Học kỳ** (`FEAT-P6-02`, trạng thái `PLANNED / DESIGN SPECIFICATION`) đối chiếu trực tiếp với mã nguồn thực tế, kèm SQL script PostgreSQL (chuẩn pgAdmin, idempotent) tạo cột điểm Chuyên cần theo Học kỳ 1 & Học kỳ 2.
