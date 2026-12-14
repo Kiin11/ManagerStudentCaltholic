@@ -50,6 +50,9 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public bool IsDriveEnabled { get; set; }
         public bool IsServiceAccountKeyFound { get; set; }
         public bool IsRootFolderConfigured { get; set; }
+        public string AuthMode { get; set; } = "None";
+        public bool IsSharedDriveConfigured { get; set; }
+        public string? ConfigurationWarning { get; set; }
         public string? RootFolderName { get; set; }
         public int TotalFilesCount { get; set; }
         public int DriveSyncedCount { get; set; }

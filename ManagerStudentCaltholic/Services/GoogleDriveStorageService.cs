@@ -661,15 +661,35 @@ namespace ManagerStudentCaltholic.Services
 
             var resolvedKeyPath = ResolveConfiguredPath(_options.ServiceAccountKeyPath, string.Empty);
             bool isOAuthConfigured = HasOAuthCredentials();
-            bool isKeyFound = isOAuthConfigured || (!string.IsNullOrWhiteSpace(resolvedKeyPath) && File.Exists(resolvedKeyPath));
+            bool isServiceAccountKeyExists = !string.IsNullOrWhiteSpace(resolvedKeyPath) && File.Exists(resolvedKeyPath);
+            bool isKeyFound = isOAuthConfigured || isServiceAccountKeyExists;
+            bool isSharedDriveConfigured = !string.IsNullOrWhiteSpace(_options.SharedDriveId);
             bool isRootConfigured = !string.IsNullOrWhiteSpace(_options.RootFolderId)
-                || !string.IsNullOrWhiteSpace(_options.SharedDriveId);
+                || isSharedDriveConfigured;
+
+            string authMode = isOAuthConfigured
+                ? "OAuth2"
+                : isServiceAccountKeyExists
+                    ? "ServiceAccount"
+                    : "None";
+
+            string? configurationWarning = null;
+            if (_options.Enabled && authMode == "ServiceAccount" && !isSharedDriveConfigured)
+            {
+                configurationWarning =
+                    "Đang xác thực bằng Service Account nhưng chưa cấu hình SharedDriveId. " +
+                    "Upload tệp lên My Drive cá nhân sẽ bị Google từ chối (403 storageQuotaExceeded); " +
+                    "hãy cấu hình OAuth2 Refresh Token (OAuthClientId/OAuthClientSecret/OAuthRefreshToken) hoặc dùng Google Workspace Shared Drive.";
+            }
 
             return new CloudStorageHealthDto
             {
                 IsDriveEnabled = _options.Enabled,
                 IsServiceAccountKeyFound = isKeyFound,
                 IsRootFolderConfigured = isRootConfigured,
+                AuthMode = authMode,
+                IsSharedDriveConfigured = isSharedDriveConfigured,
+                ConfigurationWarning = configurationWarning,
                 RootFolderName = _options.RootFolderName,
                 TotalFilesCount = totalFiles,
                 DriveSyncedCount = driveSynced,
@@ -1028,11 +1048,14 @@ namespace ManagerStudentCaltholic.Services
             int maxAttempts = Math.Max(1, _options.MaxRetryAttempts);
             int chunkSize = ResolveValidChunkSizeBytes();
             string? lastError = null;
+            int attemptsMade = 0;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
+                attemptsMade = attempt;
 
+                Exception? failureException = null;
                 try
                 {
                     await using var fileStream = new FileStream(
@@ -1061,9 +1084,13 @@ namespace ManagerStudentCaltholic.Services
                         return (true, uploadRequest.ResponseBody.Id, attempt - 1, null);
                     }
 
-                    lastError = progress.Exception?.Message ?? $"Google Drive upload trả về trạng thái {progress.Status}.";
+                    failureException = progress.Exception;
+                    lastError = FormatDriveUploadError(
+                        failureException,
+                        $"Google Drive upload trả về trạng thái {progress.Status}.");
+
                     _logger.LogWarning(
-                        progress.Exception,
+                        failureException,
                         "Upload Google Drive lần {Attempt}/{Max} thất bại cho {FileName}: {Error}",
                         attempt,
                         maxAttempts,
@@ -1076,13 +1103,20 @@ namespace ManagerStudentCaltholic.Services
                 }
                 catch (Exception ex)
                 {
-                    lastError = ex.Message;
+                    failureException = ex;
+                    lastError = FormatDriveUploadError(ex, ex.Message);
                     _logger.LogWarning(
                         ex,
-                        "Upload Google Drive lần {Attempt}/{Max} gặp ngoại lệ cho {FileName}.",
+                        "Upload Google Drive lần {Attempt}/{Max} gặp ngoại lệ cho {FileName}: {Error}",
                         attempt,
                         maxAttempts,
-                        storedFileName);
+                        storedFileName,
+                        lastError);
+                }
+
+                if (IsNonRetryableDriveException(failureException))
+                {
+                    break;
                 }
 
                 if (attempt < maxAttempts)
@@ -1092,7 +1126,69 @@ namespace ManagerStudentCaltholic.Services
                 }
             }
 
-            return (false, null, maxAttempts, lastError);
+            return (false, null, attemptsMade, lastError);
+        }
+
+        public static bool IsNonRetryableDriveException(Exception? ex)
+        {
+            if (ex is not GoogleApiException apiEx)
+            {
+                return false;
+            }
+
+            if (IsServiceAccountStorageQuotaExceeded(apiEx))
+            {
+                return true;
+            }
+
+            // Rate-limit 403/429 responses are transient and safe to retry with backoff.
+            if (IsRateLimitError(apiEx))
+            {
+                return false;
+            }
+
+            return apiEx.HttpStatusCode is HttpStatusCode.BadRequest
+                or HttpStatusCode.Unauthorized
+                or HttpStatusCode.Forbidden
+                or HttpStatusCode.NotFound;
+        }
+
+        public static bool IsServiceAccountStorageQuotaExceeded(GoogleApiException apiEx)
+        {
+            if (apiEx.HttpStatusCode != HttpStatusCode.Forbidden)
+            {
+                return false;
+            }
+
+            bool hasQuotaReason = apiEx.Error?.Errors?.Any(e =>
+                string.Equals(e.Reason, "storageQuotaExceeded", StringComparison.OrdinalIgnoreCase)) == true;
+
+            return hasQuotaReason
+                || apiEx.Message.Contains("Service Accounts do not have storage quota", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsRateLimitError(GoogleApiException apiEx)
+        {
+            if ((int)apiEx.HttpStatusCode == 429)
+            {
+                return true;
+            }
+
+            return apiEx.Error?.Errors?.Any(e =>
+                string.Equals(e.Reason, "rateLimitExceeded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.Reason, "userRateLimitExceeded", StringComparison.OrdinalIgnoreCase)) == true;
+        }
+
+        private static string FormatDriveUploadError(Exception? ex, string fallbackMessage)
+        {
+            if (ex is GoogleApiException apiEx && IsServiceAccountStorageQuotaExceeded(apiEx))
+            {
+                return "Service Account không có dung lượng lưu trữ trên Google Drive cá nhân (403 storageQuotaExceeded). " +
+                       "Hãy cấu hình OAuth2 Refresh Token (GoogleDrive:OAuthClientId, OAuthClientSecret, OAuthRefreshToken) " +
+                       "hoặc chuyển sang Google Workspace Shared Drive (GoogleDrive:SharedDriveId).";
+            }
+
+            return ex?.Message ?? fallbackMessage;
         }
 
         private int ResolveValidChunkSizeBytes()

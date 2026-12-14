@@ -154,6 +154,8 @@ namespace ManagerStudentCaltholic.Controllers
             return RedirectToAction(nameof(Index), new { master = "COMMON" });
         }
 
+        [HttpGet]
+        [AllowAnonymous]
         public IActionResult Privacy()
         {
             return View();
