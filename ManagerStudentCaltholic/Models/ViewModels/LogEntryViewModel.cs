@@ -35,16 +35,43 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public long RedisLatencyMs { get; set; }
         public string RedisStatusText => IsRedisUp ? $"Hoạt động ({RedisLatencyMs} ms)" : "Fallback MemoryCache";
 
-        // 3. Tài nguyên Máy chủ & Tiến trình
+        // 3. Tài nguyên Máy chủ & Tiến trình (RAM)
         public double MemoryUsageMb { get; set; }
+        public double GcHeapMemoryMb { get; set; }
+        public double TotalAvailableMemoryMb { get; set; }
+        public double MemoryUsagePercent { get; set; }
         public string UptimeDisplay { get; set; } = string.Empty;
         public double RequestsPerMinute { get; set; }
         public double AverageResponseMs { get; set; }
         public long TotalRequestsSinceStart { get; set; }
+        public string CapturedAtVietnam { get; set; } = string.Empty;
 
-        // 4. Dung lượng thư mục Logs
+        // 4. Bộ nhớ Lưu trữ (Ổ đĩa: Có / Đã sử dụng / Còn lại)
+        public bool IsDiskInfoAvailable { get; set; }
+        public string DiskDriveName { get; set; } = "--";
+        public double DiskTotalGb { get; set; }
+        public double DiskUsedGb { get; set; }
+        public double DiskFreeGb { get; set; }
+        public double DiskUsedPercent { get; set; }
+
+        // 5. Dung lượng thư mục Logs cục bộ & Log giải nén tạm từ Drive
         public int TotalLogFilesCount { get; set; }
         public double TotalLogsSizeMb { get; set; }
+        public int RestoredTempLogsCount { get; set; }
+        public double RestoredTempLogsSizeMb { get; set; }
+    }
+
+    public class RestoredDriveLogItemDto
+    {
+        public long CloudMediaFileId { get; set; }
+        public string OriginalArchiveName { get; set; } = string.Empty;
+        public string RestoredFileName { get; set; } = string.Empty;
+        public long FileSizeBytes { get; set; }
+        public double FileSizeKb => Math.Round(FileSizeBytes / 1024.0, 1);
+        public DateTime RestoredAtUtc { get; set; }
+        public DateTime ExpiresAtUtc { get; set; }
+        public int RemainingSeconds => Math.Max(0, (int)Math.Ceiling((ExpiresAtUtc - DateTime.UtcNow).TotalSeconds));
+        public string? RestoredBy { get; set; }
     }
 
     public class HourlyLogStatPointDto
@@ -61,6 +88,8 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         // Bộ lọc tìm kiếm
         public List<string> AvailableLogFiles { get; set; } = new();
         public string SelectedFile { get; set; } = string.Empty;
+        public string SelectedSource { get; set; } = "local"; // "local" | "restored"
+        public RestoredDriveLogItemDto? ActiveRestoredLog { get; set; }
         public string LevelFilter { get; set; } = "ALL";
         public string ModuleFilter { get; set; } = "ALL";
         public string? SearchKeyword { get; set; }
@@ -92,6 +121,7 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         // FEAT-P5-08: Lưu trữ Google Drive, Backjob Log & Đồng bộ Dữ liệu cũ
         public CloudStorageHealthDto? CloudStorageHealth { get; set; }
         public List<CloudMediaSummaryDto> DriveLogUploads { get; set; } = new();
+        public List<RestoredDriveLogItemDto> RestoredDriveLogs { get; set; } = new();
         public string DriveLogCronSchedule { get; set; } = "0 2 * * *";
         public bool DriveLogEnabled { get; set; }
     }

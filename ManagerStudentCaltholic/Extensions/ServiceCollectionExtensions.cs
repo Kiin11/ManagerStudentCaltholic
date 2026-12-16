@@ -162,6 +162,8 @@ namespace ManagerStudentCaltholic.Extensions
 
             services.AddScoped<IDriveLogUploadService, DriveLogUploadService>();
             services.AddHostedService<DriveLogUploadBackgroundService>();
+            services.AddSingleton<IRestoredDriveLogService, RestoredDriveLogService>();
+            services.AddHostedService<RestoredLogCleanupBackgroundService>();
             services.AddScoped<ILocalMediaMigrationService, LocalMediaMigrationService>();
 
             return services.AddApplicationServices();

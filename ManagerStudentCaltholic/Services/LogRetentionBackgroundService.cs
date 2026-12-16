@@ -82,6 +82,14 @@ namespace ManagerStudentCaltholic.Services
                 "*",
                 info => info.LastWriteTimeUtc < tempCutoffUtc,
                 "[Hangfire Maintenance] Đã dọn dẹp {Count} file tạm quá 2h trong PrivateUploads/cloud_tmp.");
+
+            // 4. Lưới an toàn dọn dẹp tệp log giải nén tạm từ Google Drive quá 10 phút trong PrivateUploads/restored_logs
+            var restoredLogCutoffUtc = DateTime.UtcNow.AddMinutes(-10);
+            CleanDirectory(
+                Path.Combine(_env.ContentRootPath, "PrivateUploads", "restored_logs"),
+                "*",
+                info => info.LastWriteTimeUtc < restoredLogCutoffUtc,
+                "[Hangfire Maintenance] Đã dọn dẹp {Count} file log giải nén tạm quá 10 phút trong PrivateUploads/restored_logs.");
         }
 
         private void CleanDirectory(

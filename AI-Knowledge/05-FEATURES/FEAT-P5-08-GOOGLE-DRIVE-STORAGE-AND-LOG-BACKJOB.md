@@ -38,10 +38,13 @@ Khi vận hành ứng dụng trên Docker Alpine container có giới hạn RAM/
 | **Interface** | `Interface/Services/IGoogleDriveStorageService.cs` | `IGoogleDriveStorageService` | Hợp đồng upload, download streaming, delete, tạo folder, retry fallback, health & entity mapping |
 | **Interface** | `Interface/Services/IImageOptimizationService.cs` | `IImageOptimizationService` | Hợp đồng kiểm tra phần mở rộng ảnh và tối ưu sang WebP |
 | **Interface** | `Interface/Services/IDriveLogUploadService.cs` | `IDriveLogUploadService` | Hợp đồng chạy chu kỳ upload log và lấy lịch sử upload log |
+| **Interface** | `Interface/Services/IRestoredDriveLogService.cs` | `IRestoredDriveLogService` | Hợp đồng tải lại log từ Drive, giải nén streaming vào `PrivateUploads/restored_logs` và tự xóa sau 10 phút |
 | **Interface** | `Interface/Services/ILocalMediaMigrationService.cs` | `ILocalMediaMigrationService` | Hợp đồng chạy di chuyển dữ liệu cục bộ cũ lên Drive (`DryRun` / thật) |
 | **Service** | `Services/GoogleDriveStorageService.cs` | `GoogleDriveStorageService` | Quản lý `DriveService` theo mtime key, cache thư mục 30p, Resumable Upload, `LOCAL_FALLBACK`, download/delete |
 | **Service** | `Services/ImageOptimizationService.cs` | `ImageOptimizationService` | Kiểm tra magic bytes + `Image.IdentifyAsync`, resize, xóa EXIF/IPTC/XMP, mã hóa WebP |
 | **Service** | `Services/DriveLogUploadService.cs` | `DriveLogUploadService` | Quét `logs/*.log`, bảo vệ log đang ghi, nén GZip streaming, upload lên Drive và dọn log cũ |
+| **Service / Worker** | `Services/RestoredDriveLogService.cs` | `RestoredDriveLogService`, `RestoredLogCleanupBackgroundService` | Tải & giải nén `.log.gz` từ Drive (cap 200 MB), quản lý TTL 10 phút và quét xóa tự động mỗi 30 giây |
+| **Service** | `Services/SystemMetricsCollector.cs` | `GetDetailedMemoryMetrics`, `GetDiskStorageMetrics` | Đo RAM tiến trình/GC Heap/giới hạn container và bộ nhớ ổ đĩa (Có / Đã sử dụng / Còn lại) |
 | **Worker** | `Services/DriveLogUploadBackgroundService.cs` | `DriveLogUploadBackgroundService`, `CronScheduleCalculator` | `BackgroundService` chạy định kỳ theo Cron 5 trường múi giờ Việt Nam hoặc `IntervalMinutes` |
 | **Service** | `Services/LocalMediaMigrationService.cs` | `LocalMediaMigrationService` | Di chuyển 4 bước (`Step A..D`) fallback, giáo án, phiên bản kế hoạch lớp và tệp mồ côi |
 | **Service** | `Services/ClassCurriculumService.cs`, `ProfileHistoryService.cs` | `SaveCurriculumAsync`, `GetVersionFileAsync`, `BuildCompositeViewModelAsync` | Tích hợp lưu/tải Excel phiên bản qua Drive và ưu tiên URL avatar `/CloudMedia/File/{id}` |
@@ -136,12 +139,16 @@ Khi vận hành ứng dụng trên Docker Alpine container có giới hạn RAM/
 - Dùng `DelayUntilUtcAsync` chia nhỏ sleep tối đa 12 giờ/lần tránh giới hạn `Task.Delay` dài ngày; khi gặp ngoại lệ bất ngờ trong chu kỳ, log lỗi và delay 1 phút rồi tiếp tục vòng lặp.
 
 ### 3.8. `TASK-P5-08.7`: Giao diện & API Quản trị Drive Storage trên `/Admin/Logs`
-- `LogsController` (`[Authorize(Roles = UserRole.Admin)]`) bổ sung `PopulateDriveStorageSectionAsync` nạp `CloudStorageHealth`, `DriveLogUploads` (30 bản ghi `SYSTEM_LOG` gần nhất), `DriveLogCronSchedule` và `DriveLogEnabled` vào `SystemLogsViewModel`; đồng thời `ParseLogFileEntriesAsync` giới hạn đọc tối đa `5 MB` cuối file / `5.000` dòng / `64 KB` stack trace bằng `StringBuilder` để tránh OOM trên container 450m RAM.
-- `Views/Logs/Index.cshtml` hiển thị card **Lưu trữ Google Drive, Backjob Log & Đồng bộ Dữ liệu cũ (FEAT-P5-08)** với các badge trạng thái (`IsDriveEnabled`, `IsServiceAccountKeyFound`, `IsRootFolderConfigured`, tổng file, đã lên Drive, chờ fallback, lỗi, lịch Cron), 4 nút thao tác (`Chạy Upload Log Ngay`, `Đồng bộ lại File Fallback`, `Quét Kiểm Tra (Dry-Run)`, `Di Chuyển Dữ Liệu Cũ lên Drive` kèm checkbox cảnh báo xóa file gốc), vùng log phản hồi và bảng lịch sử 30 lượt nén/upload log gần nhất có link tải qua `/CloudMedia/File/{id}?download=true`.
+- `LogsController` (`[Authorize(Roles = UserRole.Admin)]`) bổ sung `PopulateDriveStorageSectionAsync` nạp `CloudStorageHealth`, `DriveLogUploads` (30 bản ghi `SYSTEM_LOG` gần nhất), `RestoredDriveLogs`, `DriveLogCronSchedule` và `DriveLogEnabled` vào `SystemLogsViewModel`; đồng thời `ParseLogFileEntriesAsync` giới hạn đọc tối đa `5 MB` cuối file / `5.000` dòng / `64 KB` stack trace bằng `StringBuilder` để tránh OOM trên container 450m RAM.
+- `Views/Logs/Index.cshtml` hiển thị:
+  - Cụm widget sức khỏe nâng cấp gồm: Kết nối CSDL/Cache, Lưu lượng & Sự cố, **RAM đang sử dụng** (WorkingSet, GC Heap, giới hạn RAM container/máy chủ, thanh tiến trình và **nút Refresh live** qua `GET /Admin/Logs/HealthStats`), và **Bộ nhớ Ổ đĩa** (hiển thị **Có (Tổng)** / **Đã sử dụng** / **Còn lại**, dung lượng log cục bộ và **nút Refresh live**).
+  - Card **Lưu trữ Google Drive, Backjob Log & Đồng bộ Dữ liệu cũ (FEAT-P5-08)** với các badge trạng thái, 4 nút thao tác (`Chạy Upload Log Ngay`, `Đồng bộ lại File Fallback`, `Kiểm tra File cũ (Dry-Run)`, `Di chuyển File cũ lên Drive`), bảng **Log Đã Tải & Giải Nén Tạm Từ Google Drive (Tự Động Xóa Sau 10 Phút)** có đồng hồ đếm ngược live, nút Xem/Tải `.log`/Xóa ngay, và nút **Lấy lại & Giải nén** trực tiếp trên từng dòng lịch sử `SYSTEM_LOG`.
 - Endpoints `POST` có `[ValidateAntiForgeryToken]`:
   - `/Admin/Logs/TriggerDriveLogUpload`
   - `/Admin/Logs/RetryFallbackSync`
   - `/Admin/Logs/RunLocalMediaMigration`
+  - `/Admin/Logs/RestoreDriveLog`
+  - `/Admin/Logs/DeleteRestoredLog`
 
 ### 3.9. `TASK-P5-08.8`: Công cụ Di chuyển Dữ liệu Cục bộ cũ (`LocalMediaMigrationService`)
 - Bảo vệ chống chạy trùng bằng `SemaphoreSlim(1, 1)` (`MigrationLock.WaitAsync(0, ct)`).
@@ -222,6 +229,8 @@ flowchart TD
 | `/Admin/Logs/TriggerDriveLogUpload` | `POST` | `Admin` | Kích hoạt thủ công nén & upload các file `.log` cũ lên Drive |
 | `/Admin/Logs/RetryFallbackSync` | `POST` | `Admin` | Đồng bộ lại toàn bộ bản ghi `LOCAL_FALLBACK` (`RETRY`/`PENDING_SYNC`) |
 | `/Admin/Logs/RunLocalMediaMigration` | `POST` | `Admin` | Chạy `Dry-Run` hoặc di chuyển thật tệp cục bộ cũ (Step A..D) |
+| `/Admin/Logs/RestoreDriveLog` | `POST` | `Admin` | Tải lại tệp `.log.gz` từ Google Drive, giải nén vào `PrivateUploads/restored_logs` và tự xóa sau 10 phút |
+| `/Admin/Logs/DeleteRestoredLog` | `POST` | `Admin` | Xóa thủ công tệp log giải nén tạm từ Google Drive trước thời hạn 10 phút |
 | `/LessonPlans/UploadDocument` | `POST` | `Admin, ExecutiveBoard, BranchHead, Teacher` | Tải giáo án (tối đa 25 MB) lên Drive và gắn `CloudFileId` |
 | `/LessonPlans/DownloadDocument/{id:long}` | `GET` | `RequireStaff` (đúng lớp/khối) | Tải/xem giáo án ưu tiên từ Drive, fallback đĩa cũ |
 | `/LessonPlans/DeleteDocument` | `POST` | `Admin, ExecutiveBoard, BranchHead` | Xóa tài liệu giáo án trên DB, Drive và đĩa cục bộ |

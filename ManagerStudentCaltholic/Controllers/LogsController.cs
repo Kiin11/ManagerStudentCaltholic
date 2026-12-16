@@ -23,6 +23,7 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly SystemMetricsCollector? _metricsCollector;
         private readonly IGoogleDriveStorageService? _driveStorageService;
         private readonly IDriveLogUploadService? _driveLogUploadService;
+        private readonly IRestoredDriveLogService? _restoredDriveLogService;
         private readonly ILocalMediaMigrationService? _localMediaMigrationService;
         private readonly DriveLogUploadOptions _driveLogOptions;
         private readonly ILogger<LogsController> _logger;
@@ -57,6 +58,7 @@ namespace ManagerStudentCaltholic.Controllers
             SystemMetricsCollector? metricsCollector = null,
             IGoogleDriveStorageService? driveStorageService = null,
             IDriveLogUploadService? driveLogUploadService = null,
+            IRestoredDriveLogService? restoredDriveLogService = null,
             ILocalMediaMigrationService? localMediaMigrationService = null,
             IOptions<DriveLogUploadOptions>? driveLogOptions = null)
         {
@@ -67,6 +69,7 @@ namespace ManagerStudentCaltholic.Controllers
             _metricsCollector = metricsCollector;
             _driveStorageService = driveStorageService;
             _driveLogUploadService = driveLogUploadService;
+            _restoredDriveLogService = restoredDriveLogService;
             _localMediaMigrationService = localMediaMigrationService;
             _driveLogOptions = driveLogOptions?.Value ?? new DriveLogUploadOptions();
         }
@@ -116,6 +119,7 @@ namespace ManagerStudentCaltholic.Controllers
         [Route("Logs")]
         public async Task<IActionResult> Index(
             string? fileName,
+            string? source,
             string? level,
             string? module,
             string? search,
@@ -140,10 +144,13 @@ namespace ManagerStudentCaltholic.Controllers
 
             var files = logFileInfos.Select(f => f.Name).ToList();
             double totalLogsMb = Math.Round(logFileInfos.Sum(f => f.Length) / (1024.0 * 1024.0), 2);
+            var activeRestoredLogs = _restoredDriveLogService?.GetActiveRestoredLogs() ?? new List<RestoredDriveLogItemDto>();
 
             var model = new SystemLogsViewModel
             {
                 AvailableLogFiles = files,
+                RestoredDriveLogs = activeRestoredLogs,
+                SelectedSource = "local",
                 LevelFilter = string.IsNullOrWhiteSpace(level) ? "ALL" : level.Trim().ToUpperInvariant(),
                 ModuleFilter = string.IsNullOrWhiteSpace(module) ? "ALL" : module.Trim().ToUpperInvariant(),
                 SearchKeyword = search,
@@ -160,18 +167,45 @@ namespace ManagerStudentCaltholic.Controllers
             var hourlyMap = Enumerable.Range(0, 24)
                 .ToDictionary(h => h, h => new HourlyLogStatPointDto { Hour = h });
 
-            var requestedFile = string.IsNullOrEmpty(fileName) ? files.FirstOrDefault() : fileName;
-            if (string.IsNullOrEmpty(requestedFile))
+            string fullPath = string.Empty;
+            string safeFileName = string.Empty;
+            bool isRestoredRequest = string.Equals(source, "restored", StringComparison.OrdinalIgnoreCase);
+
+            if (isRestoredRequest && !string.IsNullOrWhiteSpace(fileName))
             {
-                model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
-                return View(model);
+                if (_restoredDriveLogService != null
+                    && _restoredDriveLogService.TryGetRestoredLogPath(fileName, out var restoredFullPath, out var restoredMeta)
+                    && restoredMeta != null)
+                {
+                    fullPath = restoredFullPath;
+                    safeFileName = restoredMeta.RestoredFileName;
+                    model.SelectedSource = "restored";
+                    model.ActiveRestoredLog = restoredMeta;
+                }
+                else
+                {
+                    TempData["ErrorMessage"] = "Tệp log giải nén tạm từ Google Drive đã hết hạn (tự động xóa sau 10 phút) hoặc không tồn tại. Vui lòng bấm 'Lấy lại & Giải nén' nếu cần xem tiếp.";
+                }
             }
 
-            if (!TryGetSafeLogPath(requestedFile, out var fullPath, out var safeFileName))
+            if (string.IsNullOrEmpty(fullPath))
             {
-                _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
-                    fileName, User.Identity?.Name);
-                return BadRequest("Tên tệp nhật ký không hợp lệ.");
+                var requestedFile = (!isRestoredRequest && !string.IsNullOrEmpty(fileName))
+                    ? fileName
+                    : files.FirstOrDefault();
+
+                if (string.IsNullOrEmpty(requestedFile))
+                {
+                    model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
+                    return View(model);
+                }
+
+                if (!TryGetSafeLogPath(requestedFile, out fullPath, out safeFileName))
+                {
+                    _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
+                        fileName, User.Identity?.Name);
+                    return BadRequest("Tên tệp nhật ký không hợp lệ.");
+                }
             }
 
             model.SelectedFile = safeFileName;
@@ -313,12 +347,25 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         /// <summary>
-        /// 3. GET: /Admin/Logs/Download (Tải tệp log gốc về máy)
+        /// 3. GET: /Admin/Logs/Download (Tải tệp log gốc hoặc tệp log đã giải nén tạm từ Drive về máy)
         /// </summary>
         [HttpGet]
         [Route("Admin/Logs/Download")]
-        public IActionResult Download(string fileName)
+        public IActionResult Download(string fileName, string? source = null)
         {
+            if (string.Equals(source, "restored", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_restoredDriveLogService == null
+                    || !_restoredDriveLogService.TryGetRestoredLogPath(fileName, out var restoredPath, out var restoredItem)
+                    || restoredItem == null)
+                {
+                    return NotFound("Tệp log giải nén tạm đã hết hạn (sau 10 phút) hoặc không tồn tại.");
+                }
+
+                var restoredStream = new FileStream(restoredPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                return File(restoredStream, "text/plain", restoredItem.RestoredFileName);
+            }
+
             if (!TryGetSafeLogPath(fileName, out var fullPath, out var safeFileName))
             {
                 _logger.LogWarning("Cảnh báo bảo mật: Phát hiện tải file log trái phép '{FileName}' bởi {User}",
@@ -328,6 +375,71 @@ namespace ManagerStudentCaltholic.Controllers
 
             var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             return File(fileStream, "text/plain", safeFileName);
+        }
+
+        /// <summary>
+        /// 3.1. POST: /Admin/Logs/RestoreDriveLog (Tải lại tệp log nén từ Google Drive, giải nén tạm và tự xóa sau 10 phút)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/RestoreDriveLog")]
+        public async Task<IActionResult> RestoreDriveLog([FromForm] long cloudMediaFileId, CancellationToken ct = default)
+        {
+            if (_restoredDriveLogService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ lấy lại & giải nén log từ Google Drive chưa được đăng ký." });
+            }
+
+            var (success, message, item) = await _restoredDriveLogService.RestoreFromDriveAsync(
+                cloudMediaFileId,
+                User.Identity?.Name ?? "Admin",
+                ct);
+
+            var activeList = _restoredDriveLogService.GetActiveRestoredLogs();
+            return Json(new
+            {
+                success,
+                message,
+                data = new
+                {
+                    item,
+                    activeRestoredLogs = activeList,
+                    viewUrl = item != null
+                        ? $"/Admin/Logs?fileName={Uri.EscapeDataString(item.RestoredFileName)}&source=restored"
+                        : null
+                }
+            });
+        }
+
+        /// <summary>
+        /// 3.2. POST: /Admin/Logs/DeleteRestoredLog (Xóa thủ công tệp log giải nén tạm trước thời hạn 10 phút)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/DeleteRestoredLog")]
+        public IActionResult DeleteRestoredLog([FromForm] string fileName)
+        {
+            if (_restoredDriveLogService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ quản lý log tạm chưa được đăng ký." });
+            }
+
+            bool deleted = _restoredDriveLogService.DeleteRestoredLog(fileName);
+            _logger.LogInformation(
+                "AUDIT DRIVE_LOG_RESTORE_DELETE: User={User}, FileName={FileName}, Deleted={Deleted}",
+                User.Identity?.Name,
+                fileName,
+                deleted);
+
+            var activeList = _restoredDriveLogService.GetActiveRestoredLogs();
+            return Json(new
+            {
+                success = deleted,
+                message = deleted
+                    ? $"Đã xóa ngay tệp log giải nén tạm '{fileName}'."
+                    : "Tệp log tạm không tồn tại hoặc đã được tự động xóa trước đó.",
+                data = new { activeRestoredLogs = activeList }
+            });
         }
 
         /// <summary>
@@ -718,10 +830,25 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            // 3. Lấy thông số RAM, Uptime và Lưu lượng từ SystemMetricsCollector
+            // 3. Lấy thông số RAM, Bộ nhớ Đĩa, Uptime và Lưu lượng từ SystemMetricsCollector
+            health.CapturedAtVietnam = VietnamTimeHelper.Now.ToString("HH:mm:ss dd/MM/yyyy");
+
             if (_metricsCollector != null)
             {
-                health.MemoryUsageMb = _metricsCollector.GetProcessMemoryMb();
+                var (workingSetMb, gcHeapMb, totalAvailMb, ramPercent) = _metricsCollector.GetDetailedMemoryMetrics();
+                health.MemoryUsageMb = workingSetMb;
+                health.GcHeapMemoryMb = gcHeapMb;
+                health.TotalAvailableMemoryMb = totalAvailMb;
+                health.MemoryUsagePercent = ramPercent;
+
+                var (diskOk, driveName, totalGb, usedGb, freeGb, diskPct) = _metricsCollector.GetDiskStorageMetrics(_env.ContentRootPath);
+                health.IsDiskInfoAvailable = diskOk;
+                health.DiskDriveName = driveName;
+                health.DiskTotalGb = totalGb;
+                health.DiskUsedGb = usedGb;
+                health.DiskFreeGb = freeGb;
+                health.DiskUsedPercent = diskPct;
+
                 health.RequestsPerMinute = _metricsCollector.GetCurrentRequestsPerMinute();
                 health.AverageResponseMs = _metricsCollector.AverageResponseTimeMs;
                 health.TotalRequestsSinceStart = _metricsCollector.TotalRequests;
@@ -735,7 +862,22 @@ namespace ManagerStudentCaltholic.Controllers
             {
                 using var proc = Process.GetCurrentProcess();
                 health.MemoryUsageMb = Math.Round(proc.WorkingSet64 / (1024.0 * 1024.0), 1);
+                health.GcHeapMemoryMb = Math.Round(GC.GetTotalMemory(false) / (1024.0 * 1024.0), 1);
+                var gcInfo = GC.GetGCMemoryInfo();
+                health.TotalAvailableMemoryMb = gcInfo.TotalAvailableMemoryBytes > 0
+                    ? Math.Round(gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0), 1)
+                    : 0;
+                health.MemoryUsagePercent = health.TotalAvailableMemoryMb > 0
+                    ? Math.Min(100.0, Math.Round((health.MemoryUsageMb / health.TotalAvailableMemoryMb) * 100.0, 1))
+                    : 0;
                 health.UptimeDisplay = "Đang hoạt động";
+            }
+
+            if (_restoredDriveLogService != null)
+            {
+                var (restoredCount, restoredMb) = _restoredDriveLogService.GetStorageSummary();
+                health.RestoredTempLogsCount = restoredCount;
+                health.RestoredTempLogsSizeMb = restoredMb;
             }
 
             return health;

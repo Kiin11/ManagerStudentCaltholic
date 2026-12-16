@@ -80,6 +80,7 @@ RUN mkdir -p \
         /app/PrivateUploads/cloud_fallback \
         /app/PrivateUploads/cloud_tmp \
         /app/PrivateUploads/tmp_logs \
+        /app/PrivateUploads/restored_logs \
     && chown -R $APP_UID:$APP_UID /app
 
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
