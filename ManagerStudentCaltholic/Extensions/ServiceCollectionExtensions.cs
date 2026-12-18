@@ -226,6 +226,9 @@ namespace ManagerStudentCaltholic.Extensions
             services.AddSingleton<IRedisAttendanceReviewService, RedisAttendanceReviewService>();
             services.AddScoped<IAttendanceScoreReviewService, AttendanceScoreReviewService>();
 
+            // FEAT-EVT-POPUP: Dịch vụ In-App Popup Banner & Đổi Ảnh Nền theo Tuần/Mùa (UTC+7 + Redis Cache)
+            services.AddScoped<IInAppPopupService, InAppPopupService>();
+
             return services;
         }
 

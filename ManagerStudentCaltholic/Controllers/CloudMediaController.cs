@@ -36,7 +36,9 @@ namespace ManagerStudentCaltholic.Controllers
             _logger = logger;
         }
 
+        [AllowAnonymous]
         [HttpGet("CloudMedia/File/{id:long}")]
+        [HttpGet("media/{id:long}")]
         public async Task<IActionResult> File(long id, [FromQuery] bool download = false, CancellationToken ct = default)
         {
             if (id <= 0)
@@ -44,28 +46,38 @@ namespace ManagerStudentCaltholic.Controllers
                 return NotFound();
             }
 
-            if (!long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var currentUserId) || currentUserId <= 0)
-            {
-                return Unauthorized();
-            }
-
             var media = await _context.CloudMediaFiles
                 .AsNoTracking()
                 .FirstOrDefaultAsync(f => f.Id == id, ct);
 
+            bool isBannerBg = media != null && string.Equals(media.Category, CloudMediaCategory.BannerBg, StringComparison.OrdinalIgnoreCase);
+
+            if (!isBannerBg)
+            {
+                if (!long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var currentUserId) || currentUserId <= 0)
+                {
+                    return Unauthorized();
+                }
+
+                if (media == null)
+                {
+                    return NotFound();
+                }
+
+                if (!await CanAccessMediaAsync(media, currentUserId, ct))
+                {
+                    _logger.LogWarning(
+                        "Từ chối truy cập CloudMediaFile Id={MediaId} Category={Category} từ UserId={UserId}",
+                        media.Id,
+                        media.Category,
+                        currentUserId);
+                    return Forbid();
+                }
+            }
+
             if (media == null)
             {
                 return NotFound();
-            }
-
-            if (!await CanAccessMediaAsync(media, currentUserId, ct))
-            {
-                _logger.LogWarning(
-                    "Từ chối truy cập CloudMediaFile Id={MediaId} Category={Category} từ UserId={UserId}",
-                    media.Id,
-                    media.Category,
-                    currentUserId);
-                return Forbid();
             }
 
             var downloadResult = await _storageService.DownloadAsync(id, ct);
@@ -107,6 +119,11 @@ namespace ManagerStudentCaltholic.Controllers
                 || string.Equals(category, CloudMediaCategory.SacramentDoc, StringComparison.OrdinalIgnoreCase))
             {
                 return "no-store, no-cache, must-revalidate";
+            }
+
+            if (string.Equals(category, CloudMediaCategory.BannerBg, StringComparison.OrdinalIgnoreCase))
+            {
+                return "public, max-age=86400";
             }
 
             if (string.Equals(category, CloudMediaCategory.IncidentImage, StringComparison.OrdinalIgnoreCase)
