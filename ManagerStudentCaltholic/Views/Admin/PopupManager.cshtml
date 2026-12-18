@@ -1,0 +1,797 @@
+@model ManagerStudentCaltholic.Models.ViewModels.PopupManagerViewModel
+@using System.Text.Json
+@using ManagerStudentCaltholic.Models.Entities
+@{
+    ViewData["Title"] = "Quản Trị Popup & Banner Sự Kiện";
+    var vnNow = Model.CurrentVietnamNow;
+    var jsonOptions = new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+}
+
+<div class="container-fluid py-3 py-lg-4">
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm rounded-4 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm rounded-4 mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>@TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+        </div>
+    }
+
+    <!-- HEADER TỔNG QUAN -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
+        <div class="card-body p-3 p-md-4 bg-white">
+            <div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
+                <div>
+                    <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-primary-subtle text-primary small fw-semibold mb-2">
+                        <i class="bi bi-clock-history"></i>
+                        <span>Giờ VN (UTC+7): @vnNow.ToString("dd/MM/yyyy HH:mm") • Tuần ISO @Model.CurrentIsoWeek</span>
+                    </div>
+                    <h4 class="fw-bold text-dark mb-1">
+                        <i class="bi bi-window-stack text-primary me-2"></i>Quản Trị In-App Popup &amp; Lịch Ảnh Nền Mùa/Tuần
+                    </h4>
+                    <p class="text-muted small mb-0">
+                        Thứ tự ưu tiên hiển thị ảnh nền (UTC+7):
+                        <span class="fw-semibold text-dark">(1) Tuần ISO / Xoay vòng tuần</span> &rarr;
+                        <span class="fw-semibold text-dark">(2) Mùa (khoảng ngày)</span> &rarr;
+                        <span class="fw-semibold text-dark">(3) Ảnh mặc định</span>.
+                        Mọi thay đổi tự động làm mới Redis Cache <code>system:active_popup_config</code>.
+                    </p>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button"
+                            class="btn btn-outline-primary rounded-pill px-3 fw-semibold touch-target-44"
+                            data-bs-toggle="modal"
+                            data-bs-target="#bannerGalleryUploadModal">
+                        <i class="bi bi-cloud-arrow-up-fill me-1"></i> Tải Bộ Ảnh Nền
+                    </button>
+                    <button type="button"
+                            class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44"
+                            onclick="openPopupEditorModal()">
+                        <i class="bi bi-plus-lg me-1"></i> Tạo Popup Sự Kiện
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- DANH SÁCH CHIẾN DỊCH POPUP -->
+    @if (Model.Popups.Count == 0)
+    {
+        <div class="card border-0 shadow-sm rounded-4 text-center py-5">
+            <div class="card-body">
+                <i class="bi bi-window-plus display-4 text-primary opacity-50 d-block mb-3"></i>
+                <h5 class="fw-bold text-dark">Chưa có chiến dịch In-App Popup nào</h5>
+                <p class="text-muted small mb-3">Tạo popup đầu tiên cho Mùa Vọng, Giáng Sinh, Phục Sinh hoặc thông báo Khai giảng Giáo lý.</p>
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-semibold" onclick="openPopupEditorModal()">
+                    <i class="bi bi-plus-lg me-1"></i> Tạo Popup Ngay
+                </button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="row g-3 g-lg-4">
+            @foreach (var item in Model.Popups)
+            {
+                var itemJson = JsonSerializer.Serialize(item, jsonOptions);
+                var previewUrl = item.CurrentPreview.BackgroundUrl;
+                var ruleBadge = item.CurrentPreview.MatchedRuleType switch
+                {
+                    "WEEKLY" => "Tuần ISO",
+                    "ROTATE_WEEKLY" => "Xoay vòng tuần",
+                    "SEASONAL" => "Theo mùa",
+                    "DEFAULT" => "Mặc định",
+                    _ => "Chưa có ảnh"
+                };
+
+                <div class="col-12 col-xl-6" id="popup-card-@item.Id">
+                    <div class="card border-0 shadow-sm rounded-4 h-100 overflow-hidden">
+                        <div class="row g-0 h-100">
+                            <!-- KHUNG XEM TRƯỚC ẢNH NỀN ĐANG HIỆU LỰC -->
+                            <div class="col-md-5 position-relative bg-dark text-white d-flex flex-column justify-content-between"
+                                 style="min-height: 220px; background: @(string.IsNullOrEmpty(previewUrl) ? "linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%)" : $"url('{previewUrl}') center/cover no-repeat");">
+                                <div style="position:absolute; inset:0; background:linear-gradient(180deg, rgba(15,23,42,0.45) 0%, rgba(15,23,42,0.75) 100%);"></div>
+
+                                <div class="position-relative p-3 d-flex justify-content-between align-items-start gap-2">
+                                    <span class="badge rounded-pill @(item.IsActive ? "bg-success" : "bg-secondary") shadow-sm">
+                                        @(item.IsActive ? "Đang bật" : "Đang tắt")
+                                    </span>
+                                    <span class="badge rounded-pill bg-dark bg-opacity-75 border border-light border-opacity-25">
+                                        v@item.Version
+                                    </span>
+                                </div>
+
+                                <div class="position-relative p-3">
+                                    <div class="small text-white-50 mb-1">
+                                        <i class="bi bi-image me-1"></i>Đang chọn: <strong class="text-white">@ruleBadge</strong>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(item.CurrentPreview.BadgeLabel))
+                                    {
+                                        <span class="badge bg-warning text-dark rounded-pill">@item.CurrentPreview.BadgeLabel</span>
+                                    }
+                                </div>
+                            </div>
+
+                            <!-- THÔNG TIN & HÀNH ĐỘNG -->
+                            <div class="col-md-7 d-flex flex-column">
+                                <div class="card-body p-3 p-lg-4 flex-grow-1">
+                                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                        <h5 class="fw-bold text-dark mb-0">@item.Title</h5>
+                                        <div class="form-check form-switch m-0 flex-shrink-0">
+                                            <input class="form-check-input" type="checkbox" role="switch"
+                                                   id="toggleActive_@item.Id"
+                                                   @(item.IsActive ? "checked" : "")
+                                                   onchange="togglePopupActive(@item.Id, this)"
+                                                   title="Bật / Tắt Popup">
+                                        </div>
+                                    </div>
+
+                                    <div class="d-flex flex-wrap gap-1 mb-2">
+                                        <span class="badge bg-primary-subtle text-primary rounded-pill">
+                                            @(item.TargetAudience switch
+                                            {
+                                                PopupTargetAudience.InternalOnly => "Chỉ Nội bộ (GLV/BĐH)",
+                                                PopupTargetAudience.PublicTraCuu => "Cổng Phụ huynh / Tra cứu",
+                                                _ => "Tất cả người dùng"
+                                            })
+                                        </span>
+                                        <span class="badge bg-info-subtle text-info-emphasis rounded-pill">
+                                            @(item.DismissPolicy switch
+                                            {
+                                                PopupDismissPolicy.OncePerWeek => "Tắt theo tuần",
+                                                PopupDismissPolicy.OncePerCampaign => "Tắt cả chiến dịch",
+                                                _ => "Tắt theo ngày"
+                                            })
+                                        </span>
+                                        <span class="badge bg-light text-dark border rounded-pill">
+                                            Mode: @item.BgScheduleMode
+                                        </span>
+                                    </div>
+
+                                    <div class="small text-muted mb-2">
+                                        <i class="bi bi-calendar-range me-1"></i>
+                                        @(item.StartDate.HasValue ? item.StartDate.Value.ToString("dd/MM/yyyy") : "Không giới hạn")
+                                        &rarr;
+                                        @(item.EndDate.HasValue ? item.EndDate.Value.ToString("dd/MM/yyyy") : "Không giới hạn")
+                                    </div>
+
+                                    @if (!string.IsNullOrWhiteSpace(item.CtaText))
+                                    {
+                                        <div class="small text-muted text-truncate mb-2">
+                                            <i class="bi bi-link-45deg me-1"></i>CTA: <strong>@item.CtaText</strong> (@item.CtaUrl)
+                                        </div>
+                                    }
+
+                                    <div class="small text-muted">
+                                        <i class="bi bi-images me-1"></i>
+                                        <strong>@item.Schedules.Count</strong> lịch ảnh nền
+                                        (Tuần: @item.Schedules.Count(s => s.ScheduleType == PopupScheduleType.Weekly),
+                                        Mùa: @item.Schedules.Count(s => s.ScheduleType == PopupScheduleType.Seasonal))
+                                    </div>
+                                </div>
+
+                                <div class="card-footer bg-light border-top px-3 py-2 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill fw-semibold"
+                                                onclick='openPopupEditorModal(@Html.Raw(itemJson))'>
+                                            <i class="bi bi-pencil-square me-1"></i>Sửa
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-primary rounded-pill fw-semibold"
+                                                onclick='openScheduleManagerModal(@Html.Raw(itemJson))'>
+                                            <i class="bi bi-calendar2-week me-1"></i>Lịch Ảnh (@item.Schedules.Count)
+                                        </button>
+                                    </div>
+                                    <div class="d-flex gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-warning text-dark rounded-pill"
+                                                onclick="bumpPopupVersion(@item.Id)" title="Tăng Version để ép hiện lại popup">
+                                            <i class="bi bi-arrow-clockwise"></i> v+1
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill"
+                                                onclick="deletePopup(@item.Id, '@Html.Raw(item.Title.Replace("'", "\\'"))')" title="Xóa mềm Popup">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- THƯ VIỆN ẢNH NỀN ĐÃ UPLOAD (BANNER_BG) -->
+    <div class="card border-0 shadow-sm rounded-4 mt-4">
+        <div class="card-header bg-white border-bottom py-3 px-3 px-md-4 d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="bi bi-collection-fill text-primary me-2"></i>Thư Viện Ảnh Nền Sự Kiện (Google Drive • BANNER_BG)
+            </h6>
+            <span class="badge bg-light text-dark border">@Model.BannerGallery.Count ảnh gần nhất</span>
+        </div>
+        <div class="card-body p-3 p-md-4">
+            @if (Model.BannerGallery.Count == 0)
+            {
+                <div class="text-muted small text-center py-3">
+                    Chưa có ảnh nền nào trong thư viện. Nhấn <strong>"Tải Bộ Ảnh Nền"</strong> để upload lên Google Drive.
+                </div>
+            }
+            else
+            {
+                <div class="row g-2 g-md-3" id="bannerGalleryGrid">
+                    @foreach (var media in Model.BannerGallery)
+                    {
+                        <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+                            <div class="border rounded-3 overflow-hidden bg-light h-100 d-flex flex-column">
+                                <img src="@media.ProxyUrl" alt="@media.OriginalFileName" loading="lazy"
+                                     class="w-100 object-fit-cover" style="height: 96px;" />
+                                <div class="p-2 small lh-sm">
+                                    <div class="fw-semibold text-truncate" title="@media.OriginalFileName">@media.OriginalFileName</div>
+                                    <div class="text-muted" style="font-size: 0.72rem;">ID #@media.Id • @((media.FileSize / 1024.0).ToString("0.#")) KB</div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 1: TẠO / SỬA POPUP -->
+<div class="modal fade" id="popupEditorModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form asp-controller="PopupAdmin" asp-action="Save" method="post" enctype="multipart/form-data">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="Id" id="popupFormId" value="" />
+
+                <div class="modal-header bg-primary text-white border-0 py-3">
+                    <h5 class="modal-title fw-bold" id="popupEditorModalTitle">
+                        <i class="bi bi-window-plus me-2"></i>Tạo Popup Sự Kiện Mới
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+
+                <div class="modal-body p-3 p-md-4">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label fw-semibold">Tiêu đề Popup <span class="text-danger">*</span></label>
+                            <input type="text" name="Title" id="popupFormTitle" class="form-control" maxlength="200" required
+                                   placeholder="VD: Chúc Mừng Mùa Vọng &amp; Giáng Sinh 2026" />
+                        </div>
+
+                        <div class="col-12">
+                            <label class="form-label fw-semibold">Nội dung thông báo / Lời chúc (Hỗ trợ HTML cơ bản) <span class="text-danger">*</span></label>
+                            <textarea name="ContentHtml" id="popupFormContentHtml" class="form-control" rows="4" required
+                                      placeholder="<p>Chúc quý Phụ huynh và các em Thiếu nhi một mùa Vọng sốt sắng...</p>"></textarea>
+                            <div class="form-text">Thẻ <code>&lt;script&gt;</code> và sự kiện inline sẽ tự động bị lọc bỏ để đảm bảo an toàn XSS.</div>
+                        </div>
+
+                        <div class="col-md-5">
+                            <label class="form-label fw-semibold">Nhãn nút hành động (CTA)</label>
+                            <input type="text" name="CtaText" id="popupFormCtaText" class="form-control" maxlength="100"
+                                   placeholder="VD: Xem lịch Thánh Lễ" />
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label fw-semibold">Đường dẫn CTA (URL)</label>
+                            <input type="text" name="CtaUrl" id="popupFormCtaUrl" class="form-control" maxlength="500"
+                                   placeholder="VD: /TraCuu hoặc https://..." />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Đối tượng hiển thị</label>
+                            <select name="TargetAudience" id="popupFormAudience" class="form-select">
+                                <option value="ALL">Tất cả người dùng (ALL)</option>
+                                <option value="INTERNAL_ONLY">Chỉ nội bộ GLV/BĐH</option>
+                                <option value="PUBLIC_TRACUU">Trang Tra cứu / Phụ huynh</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Chính sách bấm tắt</label>
+                            <select name="DismissPolicy" id="popupFormDismissPolicy" class="form-select">
+                                <option value="ONCE_PER_DAY">1 lần / ngày (ONCE_PER_DAY)</option>
+                                <option value="ONCE_PER_WEEK">1 lần / tuần ISO (ONCE_PER_WEEK)</option>
+                                <option value="ONCE_PER_CAMPAIGN">1 lần / cả chiến dịch</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Chế độ chọn ảnh nền</label>
+                            <select name="BgScheduleMode" id="popupFormBgMode" class="form-select">
+                                <option value="AUTO">Tự động (Tuần &gt; Mùa &gt; Mặc định)</option>
+                                <option value="ROTATE_WEEKLY">Xoay vòng ảnh theo tuần</option>
+                                <option value="WEEKLY">Chỉ theo Tuần ISO</option>
+                                <option value="SEASONAL">Chỉ theo Mùa</option>
+                                <option value="DEFAULT_ONLY">Chỉ dùng ảnh mặc định</option>
+                            </select>
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Ngày bắt đầu chiến dịch (UTC+7)</label>
+                            <input type="date" name="StartDate" id="popupFormStartDate" class="form-control" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Ngày kết thúc chiến dịch (UTC+7)</label>
+                            <input type="date" name="EndDate" id="popupFormEndDate" class="form-control" />
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Ảnh nền mặc định (Chọn từ thư viện)</label>
+                            <select name="DefaultBgCloudFileId" id="popupFormDefaultBgId" class="form-select">
+                                <option value="">-- Không chọn / Dùng gradient mặc định --</option>
+                                @foreach (var media in Model.BannerGallery)
+                                {
+                                    <option value="@media.Id">#@media.Id - @media.OriginalFileName</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Hoặc tải ảnh nền mặc định mới</label>
+                            <input type="file" name="defaultBgFile" class="form-control" accept=".jpg,.jpeg,.png,.webp,.gif" />
+                        </div>
+
+                        <div class="col-12 d-flex flex-wrap gap-4 pt-2">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" name="IsActive" value="true" id="popupFormIsActive" checked />
+                                <label class="form-check-label fw-semibold" for="popupFormIsActive">Kích hoạt hiển thị Popup ngay</label>
+                            </div>
+                            <div class="form-check" id="popupFormIncrementVersionWrap" style="display:none;">
+                                <input class="form-check-input" type="checkbox" name="IncrementVersion" value="true" id="popupFormIncrementVersion" />
+                                <label class="form-check-label fw-semibold text-warning-emphasis" for="popupFormIncrementVersion">
+                                    Tăng Version (+1) để hiện lại cho người đã bấm tắt
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top bg-light">
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Hủy</button>
+                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                        <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 2: UPLOAD NHIỀU ẢNH NỀN LÊN GOOGLE DRIVE -->
+<div class="modal fade" id="bannerGalleryUploadModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-dark text-white border-0">
+                <h5 class="modal-title fw-bold">
+                    <i class="bi bi-cloud-arrow-up me-2"></i>Tải Bộ Ảnh Nền Lên Google Drive
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="small text-muted">
+                    Ảnh tải lên sẽ tự động tối ưu WebP, lưu vào thư mục <code>BannerPopups</code> trên Google Drive (<code>Category = BANNER_BG</code>) và sẵn sàng gắn vào lịch Mùa/Tuần.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Chọn nhiều ảnh (JPG, PNG, WebP, GIF - tối đa 10 MB/ảnh)</label>
+                    <input type="file" id="bulkBannerFilesInput" class="form-control" multiple accept=".jpg,.jpeg,.png,.webp,.gif" />
+                </div>
+                <div id="bulkUploadResultBox" class="small"></div>
+            </div>
+            <div class="modal-footer border-top bg-light">
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Đóng</button>
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-semibold" id="btnRunBulkUpload" onclick="uploadBulkBannerImages()">
+                    <i class="bi bi-upload me-1"></i>Tải Lên Ngay
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL 3: QUẢN LÝ LỊCH BACKGROUND MÙA / TUẦN -->
+<div class="modal fade" id="scheduleManagerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-dark text-white border-0">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="scheduleModalTitle">
+                        <i class="bi bi-calendar2-week me-2"></i>Lịch Ảnh Nền Mùa / Tuần
+                    </h5>
+                    <small class="text-white-50" id="scheduleModalSubTitle"></small>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body p-3 p-md-4">
+                <input type="hidden" id="schedulePopupId" value="" />
+
+                <!-- CÔNG CỤ TEST PREVIEW THEO NGÀY -->
+                <div class="p-3 bg-light rounded-4 border mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
+                    <div class="small">
+                        <strong class="text-dark"><i class="bi bi-eye me-1 text-primary"></i>Kiểm thử chọn ảnh theo ngày (UTC+7):</strong>
+                        <span id="schedulePreviewOutput" class="text-muted ms-1">Chọn ngày để xem hệ thống sẽ hiển thị ảnh nào.</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <input type="date" id="schedulePreviewDate" class="form-control form-control-sm" value="@vnNow.ToString("yyyy-MM-dd")" />
+                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 text-nowrap" onclick="previewScheduleByDate()">
+                            Xem trước
+                        </button>
+                    </div>
+                </div>
+
+                <!-- FORM THÊM LỊCH ẢNH NỀN -->
+                <div class="card border rounded-4 mb-4">
+                    <div class="card-header bg-white fw-bold py-2 px-3">
+                        <i class="bi bi-plus-circle text-primary me-1"></i>Thêm Mốc Lịch Ảnh Nền Mới
+                    </div>
+                    <div class="card-body p-3">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold mb-1">Loại lịch</label>
+                                <select id="schedTypeInput" class="form-select form-select-sm" onchange="toggleScheduleTypeFields()">
+                                    <option value="WEEKLY">Theo Tuần (WEEKLY)</option>
+                                    <option value="SEASONAL">Theo Mùa (SEASONAL)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small fw-semibold mb-1">Nhãn hiển thị (Badge)</label>
+                                <input type="text" id="schedLabelInput" class="form-control form-control-sm" placeholder="VD: Tuần I Mùa Vọng" />
+                            </div>
+                            <div class="col-md-2" id="schedIsoWeekWrap">
+                                <label class="form-label small fw-semibold mb-1">Tuần ISO (1-53)</label>
+                                <input type="number" id="schedIsoWeekInput" class="form-control form-control-sm" min="1" max="53" placeholder="VD: 51" />
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold mb-1">Từ ngày</label>
+                                <input type="date" id="schedStartInput" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold mb-1">Đến ngày</label>
+                                <input type="date" id="schedEndInput" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-md-1">
+                                <label class="form-label small fw-semibold mb-1">Thứ tự</label>
+                                <input type="number" id="schedSortInput" class="form-control form-control-sm" value="0" />
+                            </div>
+
+                            <div class="col-md-5 mt-2">
+                                <label class="form-label small fw-semibold mb-1">Chọn ảnh từ thư viện</label>
+                                <select id="schedCloudFileSelect" class="form-select form-select-sm">
+                                    <option value="">-- Chọn ảnh từ thư viện BANNER_BG --</option>
+                                    @foreach (var media in Model.BannerGallery)
+                                    {
+                                        <option value="@media.Id">#@media.Id - @media.OriginalFileName</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-5 mt-2">
+                                <label class="form-label small fw-semibold mb-1">Hoặc tải ảnh mới trực tiếp</label>
+                                <input type="file" id="schedImageFileInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.gif" />
+                            </div>
+                            <div class="col-md-2 mt-2">
+                                <button type="button" class="btn btn-sm btn-primary w-100 rounded-pill fw-semibold" onclick="savePopupSchedule()">
+                                    <i class="bi bi-plus-lg me-1"></i>Thêm Lịch
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BẢNG DANH SÁCH LỊCH HIỆN CÓ -->
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 96px;">Ảnh</th>
+                                <th>Loại</th>
+                                <th>Nhãn (Badge)</th>
+                                <th>Tuần ISO / Khoảng Ngày</th>
+                                <th>Thứ tự</th>
+                                <th class="text-end">Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody id="scheduleTableBody">
+                            <tr><td colspan="6" class="text-center text-muted py-3">Đang tải...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer border-top bg-light">
+                <button type="button" class="btn btn-secondary rounded-pill px-4" onclick="location.reload()">Đóng &amp; Cập Nhật</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    function getCsrfToken() {
+        return document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+    }
+
+    function openPopupEditorModal(item) {
+        const modalEl = document.getElementById('popupEditorModal');
+        const titleEl = document.getElementById('popupEditorModalTitle');
+        const incWrap = document.getElementById('popupFormIncrementVersionWrap');
+
+        if (!item) {
+            titleEl.innerHTML = '<i class="bi bi-window-plus me-2"></i>Tạo Popup Sự Kiện Mới';
+            document.getElementById('popupFormId').value = '';
+            document.getElementById('popupFormTitle').value = '';
+            document.getElementById('popupFormContentHtml').value = '';
+            document.getElementById('popupFormCtaText').value = '';
+            document.getElementById('popupFormCtaUrl').value = '';
+            document.getElementById('popupFormAudience').value = 'ALL';
+            document.getElementById('popupFormDismissPolicy').value = 'ONCE_PER_DAY';
+            document.getElementById('popupFormBgMode').value = 'AUTO';
+            document.getElementById('popupFormStartDate').value = '';
+            document.getElementById('popupFormEndDate').value = '';
+            document.getElementById('popupFormDefaultBgId').value = '';
+            document.getElementById('popupFormIsActive').checked = true;
+            document.getElementById('popupFormIncrementVersion').checked = false;
+            incWrap.style.display = 'none';
+        } else {
+            titleEl.innerHTML = `<i class="bi bi-pencil-square me-2"></i>Chỉnh Sửa Popup #${item.id} (v${item.version})`;
+            document.getElementById('popupFormId').value = item.id;
+            document.getElementById('popupFormTitle').value = item.title || '';
+            document.getElementById('popupFormContentHtml').value = item.contentHtml || '';
+            document.getElementById('popupFormCtaText').value = item.ctaText || '';
+            document.getElementById('popupFormCtaUrl').value = item.ctaUrl || '';
+            document.getElementById('popupFormAudience').value = item.targetAudience || 'ALL';
+            document.getElementById('popupFormDismissPolicy').value = item.dismissPolicy || 'ONCE_PER_DAY';
+            document.getElementById('popupFormBgMode').value = item.bgScheduleMode || 'AUTO';
+            document.getElementById('popupFormStartDate').value = item.startDate ? item.startDate.substring(0, 10) : '';
+            document.getElementById('popupFormEndDate').value = item.endDate ? item.endDate.substring(0, 10) : '';
+            document.getElementById('popupFormDefaultBgId').value = item.defaultBgCloudFileId || '';
+            document.getElementById('popupFormIsActive').checked = !!item.isActive;
+            document.getElementById('popupFormIncrementVersion').checked = false;
+            incWrap.style.display = 'block';
+        }
+
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    async function togglePopupActive(id, checkboxEl) {
+        try {
+            const res = await fetch(`/Admin/Popups/ToggleActive/${id}`, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                checkboxEl.checked = !checkboxEl.checked;
+                alert(data.message || 'Không thể cập nhật trạng thái.');
+                return;
+            }
+            location.reload();
+        } catch (err) {
+            checkboxEl.checked = !checkboxEl.checked;
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
+
+    async function bumpPopupVersion(id) {
+        if (!confirm('Tăng Version sẽ khiến popup tự động hiển thị lại cho cả những người dùng đã bấm tắt trước đó. Tiếp tục?')) {
+            return;
+        }
+        try {
+            const res = await fetch(`/Admin/Popups/BumpVersion/${id}`, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alert(data.message || 'Không thể tăng Version.');
+                return;
+            }
+            location.reload();
+        } catch (err) {
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
+
+    async function deletePopup(id, title) {
+        if (!confirm(`Bạn có chắc chắn muốn xóa chiến dịch Popup "${title}"?`)) {
+            return;
+        }
+        try {
+            const res = await fetch(`/Admin/Popups/Delete/${id}`, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alert(data.message || 'Xóa thất bại.');
+                return;
+            }
+            location.reload();
+        } catch (err) {
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
+
+    async function uploadBulkBannerImages() {
+        const input = document.getElementById('bulkBannerFilesInput');
+        const box = document.getElementById('bulkUploadResultBox');
+        const btn = document.getElementById('btnRunBulkUpload');
+
+        if (!input.files || input.files.length === 0) {
+            box.innerHTML = '<div class="alert alert-warning py-2">Vui lòng chọn ít nhất 1 tệp ảnh.</div>';
+            return;
+        }
+
+        const formData = new FormData();
+        for (const f of input.files) {
+            formData.append('files', f);
+        }
+
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang tải...';
+        box.innerHTML = '';
+
+        try {
+            const res = await fetch('/Admin/Popups/UploadBackground', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() },
+                body: formData
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                box.innerHTML = `<div class="alert alert-success py-2">${data.message}</div>`;
+                setTimeout(() => location.reload(), 900);
+            } else {
+                box.innerHTML = `<div class="alert alert-danger py-2">${data.message || 'Upload thất bại.'}</div>`;
+            }
+        } catch (err) {
+            box.innerHTML = `<div class="alert alert-danger py-2">Lỗi kết nối: ${err.message}</div>`;
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-upload me-1"></i>Tải Lên Ngay';
+        }
+    }
+
+    let currentPopupSchedules = [];
+
+    function openScheduleManagerModal(item) {
+        document.getElementById('schedulePopupId').value = item.id;
+        document.getElementById('scheduleModalTitle').innerHTML = `<i class="bi bi-calendar2-week me-2"></i>Lịch Ảnh Nền: ${item.title}`;
+        document.getElementById('scheduleModalSubTitle').textContent = `Chế độ: ${item.bgScheduleMode} | Mặc định: ${item.defaultBgCloudFileId ? '#' + item.defaultBgCloudFileId : 'Chưa gán'}`;
+        document.getElementById('schedulePreviewOutput').textContent = 'Chọn ngày để kiểm tra engine chọn ảnh.';
+        currentPopupSchedules = item.schedules || [];
+        renderScheduleTable();
+        toggleScheduleTypeFields();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('scheduleManagerModal')).show();
+    }
+
+    function toggleScheduleTypeFields() {
+        const type = document.getElementById('schedTypeInput').value;
+        document.getElementById('schedIsoWeekWrap').style.display = type === 'WEEKLY' ? 'block' : 'none';
+    }
+
+    function renderScheduleTable() {
+        const tbody = document.getElementById('scheduleTableBody');
+        if (!currentPopupSchedules || currentPopupSchedules.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Chưa có mốc lịch ảnh nền nào cho popup này.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = currentPopupSchedules.map(s => {
+            const typeBadge = s.scheduleType === 'WEEKLY'
+                ? '<span class="badge bg-primary-subtle text-primary">Tuần (WEEKLY)</span>'
+                : '<span class="badge bg-success-subtle text-success">Mùa (SEASONAL)</span>';
+
+            const windowInfo = [
+                s.isoWeekNumber ? `Tuần ISO <strong>${s.isoWeekNumber}</strong>` : '',
+                (s.startDate || s.endDate) ? `${s.startDate ? s.startDate.substring(0, 10) : '...'} &rarr; ${s.endDate ? s.endDate.substring(0, 10) : '...'}` : ''
+            ].filter(Boolean).join(' • ') || '<span class="text-muted">Xoay vòng tuần</span>';
+
+            return `
+                <tr id="sched-row-${s.id}">
+                    <td><img src="${s.imageUrl}" alt="bg" class="rounded-2 object-fit-cover border" style="width:84px;height:52px;" /></td>
+                    <td>${typeBadge}</td>
+                    <td class="fw-semibold">${s.label || '<span class="text-muted">Không nhãn</span>'}</td>
+                    <td class="small">${windowInfo}</td>
+                    <td><span class="badge bg-light text-dark border">${s.sortOrder}</span></td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill" onclick="deletePopupSchedule(${s.id})">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    async function savePopupSchedule() {
+        const popupId = document.getElementById('schedulePopupId').value;
+        const scheduleType = document.getElementById('schedTypeInput').value;
+        const label = document.getElementById('schedLabelInput').value;
+        const isoWeek = document.getElementById('schedIsoWeekInput').value;
+        const startDate = document.getElementById('schedStartInput').value;
+        const endDate = document.getElementById('schedEndInput').value;
+        const sortOrder = document.getElementById('schedSortInput').value || '0';
+        const cloudFileId = document.getElementById('schedCloudFileSelect').value;
+        const fileInput = document.getElementById('schedImageFileInput');
+
+        const formData = new FormData();
+        formData.append('PopupId', popupId);
+        formData.append('ScheduleType', scheduleType);
+        formData.append('Label', label);
+        if (isoWeek && scheduleType === 'WEEKLY') formData.append('IsoWeekNumber', isoWeek);
+        if (startDate) formData.append('StartDate', startDate);
+        if (endDate) formData.append('EndDate', endDate);
+        formData.append('SortOrder', sortOrder);
+        if (cloudFileId) formData.append('CloudFileId', cloudFileId);
+        if (fileInput.files && fileInput.files.length > 0) {
+            formData.append('imageFile', fileInput.files[0]);
+        }
+
+        try {
+            const res = await fetch('/Admin/Popups/SaveSchedule', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() },
+                body: formData
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alert(data.message || 'Không thể lưu lịch ảnh.');
+                return;
+            }
+            currentPopupSchedules.push(data.data);
+            renderScheduleTable();
+            document.getElementById('schedLabelInput').value = '';
+            document.getElementById('schedIsoWeekInput').value = '';
+            document.getElementById('schedImageFileInput').value = '';
+        } catch (err) {
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
+
+    async function deletePopupSchedule(scheduleId) {
+        if (!confirm('Xóa mốc lịch ảnh nền này?')) return;
+        try {
+            const res = await fetch(`/Admin/Popups/DeleteSchedule/${scheduleId}`, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrfToken() }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alert(data.message || 'Không thể xóa lịch ảnh.');
+                return;
+            }
+            currentPopupSchedules = currentPopupSchedules.filter(s => s.id !== scheduleId);
+            renderScheduleTable();
+        } catch (err) {
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
+
+    async function previewScheduleByDate() {
+        const popupId = document.getElementById('schedulePopupId').value;
+        const dateVal = document.getElementById('schedulePreviewDate').value;
+        const output = document.getElementById('schedulePreviewOutput');
+
+        try {
+            const res = await fetch(`/Admin/Popups/Preview/${popupId}?date=${encodeURIComponent(dateVal)}`);
+            const payload = await res.json();
+            if (!res.ok || !payload.success) {
+                output.textContent = payload.message || 'Không thể xem trước.';
+                return;
+            }
+            const d = payload.data;
+            if (d.backgroundUrl) {
+                output.innerHTML = `<span class="badge bg-success me-1">${d.matchedRuleType}</span> Tuần ISO ${d.isoWeek} &rarr; Ảnh <code>#${d.cloudFileId}</code> ${d.badgeLabel ? `(${d.badgeLabel})` : ''}`;
+            } else {
+                output.innerHTML = `<span class="badge bg-secondary me-1">NONE</span> Tuần ISO ${d.isoWeek} chưa khớp lịch và chưa có ảnh mặc định.`;
+            }
+        } catch (err) {
+            output.textContent = 'Lỗi kết nối: ' + err.message;
+        }
+    }
+</script>
+}

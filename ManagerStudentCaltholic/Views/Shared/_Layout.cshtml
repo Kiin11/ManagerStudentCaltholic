@@ -18,7 +18,7 @@
             "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
             "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
             "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
-            "Dashboard" or "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" => "GOVERNANCE",
+            "Dashboard" or "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" or "PopupAdmin" => "GOVERNANCE",
             _ => "COMMON"
         };
 
@@ -243,7 +243,7 @@
         bool isLookupNavActive = currentCtrl == "Lookup";
         bool isAttendanceGroupActive = currentCtrl == "Attendance" || currentCtrl == "Absence" || currentCtrl == "MassCampaigns";
         bool isAcademicGroupActive = currentCtrl == "Students" || currentCtrl == "Grades" || currentCtrl == "Facilities" || currentCtrl == "Classes" || currentCtrl == "Enrollments" || currentCtrl == "LessonPlans" || currentCtrl == "PrintReports";
-        bool isSystemGroupActive = currentCtrl == "AcademicYears" || currentCtrl == "StudentRegistrations" || currentCtrl == "Users" || currentCtrl == "FeaturePermissions" || currentCtrl == "Promotion" || currentCtrl == "Governance";
+        bool isSystemGroupActive = currentCtrl == "AcademicYears" || currentCtrl == "StudentRegistrations" || currentCtrl == "Users" || currentCtrl == "FeaturePermissions" || currentCtrl == "Promotion" || currentCtrl == "Governance" || currentCtrl == "PopupAdmin";
         bool isMoreGroupActive = currentCtrl == "Dashboard" || currentCtrl == "Sacraments" || currentCtrl == "PublicRegistration";
 
         bool openAttendanceDefault = isAttendanceGroupActive || isAuthenticated;
@@ -440,6 +440,7 @@
                     var isStudentRegActive = currentCtrl == "StudentRegistrations";
                     var isUsersActive = currentCtrl == "Users";
                     var isFeaturePermActive = currentCtrl == "FeaturePermissions";
+                    var isPopupAdminActive = currentCtrl == "PopupAdmin";
                     var isPromotionActive = currentCtrl == "Promotion";
                     var isGovernanceActive = currentCtrl == "Governance";
                     <li class="yt-nav-group yt-accent-violet">
@@ -494,6 +495,14 @@
                                            title="Phân Quyền Nút (UI)">
                                             <span class="yt-nav-icon"><i class="bi bi-sliders2-vertical"></i></span>
                                             <span class="yt-nav-label">Phân Quyền Nút (UI)</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-cyan @(isPopupAdminActive ? "active" : "")"
+                                           asp-controller="PopupAdmin" asp-action="Index"
+                                           title="Popup &amp; Banner Sự Kiện">
+                                            <span class="yt-nav-icon"><i class="bi bi-window-stack"></i></span>
+                                            <span class="yt-nav-label">Popup &amp; Banner Sự Kiện</span>
                                         </a>
                                     </li>
                                 }
