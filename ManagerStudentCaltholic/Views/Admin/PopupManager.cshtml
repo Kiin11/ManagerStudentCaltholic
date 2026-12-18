@@ -250,7 +250,7 @@
 <!-- MODAL 1: TẠO / SỬA POPUP -->
 <div class="modal fade" id="popupEditorModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <form asp-controller="PopupAdmin" asp-action="Save" method="post" enctype="multipart/form-data" class="modal-content border-0 shadow-lg rounded-4">
+        <form asp-controller="PopupAdmin" asp-action="Save" method="post" enctype="multipart/form-data" id="popupEditorForm" class="modal-content border-0 shadow-lg rounded-4">
             @Html.AntiForgeryToken()
                 <input type="hidden" name="Id" id="popupFormId" value="" />
 
@@ -335,7 +335,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Hoặc tải ảnh nền mặc định mới</label>
-                            <input type="file" name="defaultBgFile" class="form-control" accept=".jpg,.jpeg,.png,.webp,.gif" />
+                            <input type="file" name="defaultBgFile" id="popupFormDefaultBgFile" class="form-control" accept=".jpg,.jpeg,.png,.webp,.gif" />
                         </div>
 
                         <div class="col-12 d-flex flex-wrap gap-4 pt-2">
@@ -355,7 +355,7 @@
 
                 <div class="modal-footer border-top bg-light">
                     <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Hủy</button>
-                <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                <button type="submit" id="btnSavePopupCampaign" class="btn btn-primary rounded-pill px-4 fw-semibold">
                     <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
                 </button>
             </div>
@@ -473,7 +473,7 @@
                                 <input type="file" id="schedImageFileInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.gif" />
                             </div>
                             <div class="col-md-2 mt-2">
-                                <button type="button" class="btn btn-sm btn-primary w-100 rounded-pill fw-semibold" onclick="savePopupSchedule()">
+                                <button type="button" id="btnSavePopupSchedule" class="btn btn-sm btn-primary w-100 rounded-pill fw-semibold" onclick="savePopupSchedule()">
                                     <i class="bi bi-plus-lg me-1"></i>Thêm Lịch
                                 </button>
                             </div>
@@ -507,8 +507,100 @@
     </div>
 </div>
 
+<!-- MÀN HÌNH LOADING CHỐNG CLICK ĐÚP KHI LƯU / UPLOAD ẢNH LÊN DRIVE -->
+<div id="popupUploadLoadingOverlay"
+     class="d-none position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
+     style="z-index: 2000; background: rgba(15, 23, 42, 0.58);"
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="popupLoadingTitle">
+    <div class="card border-0 shadow-lg rounded-4 p-4 text-center" style="max-width: 360px; width: 100%;">
+        <div class="d-flex justify-content-center mb-3">
+            <div class="spinner-border text-primary" role="status" style="width: 2.75rem; height: 2.75rem;">
+                <span class="visually-hidden">Đang xử lý...</span>
+            </div>
+        </div>
+        <div id="popupLoadingTitle" class="fw-bold text-dark mb-1">Đang xử lý...</div>
+        <div id="popupLoadingDesc" class="small text-muted">Vui lòng chờ, không đóng trang hoặc bấm lưu lại.</div>
+    </div>
+</div>
+
 @section Scripts {
 <script>
+    let isSubmittingPopupForm = false;
+    let isUploadingBulkBanners = false;
+    let isSavingSchedule = false;
+
+    function showPopupLoadingOverlay(title, desc) {
+        const overlay = document.getElementById('popupUploadLoadingOverlay');
+        if (!overlay) return;
+        const titleEl = document.getElementById('popupLoadingTitle');
+        const descEl = document.getElementById('popupLoadingDesc');
+        if (titleEl && title) titleEl.textContent = title;
+        if (descEl && desc) descEl.textContent = desc;
+        overlay.classList.remove('d-none');
+    }
+
+    function hidePopupLoadingOverlay() {
+        document.getElementById('popupUploadLoadingOverlay')?.classList.add('d-none');
+    }
+
+    function resetPopupEditorSubmitState() {
+        isSubmittingPopupForm = false;
+        const btn = document.getElementById('btnSavePopupCampaign');
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch';
+        }
+        document.querySelectorAll('#popupEditorModal button[data-bs-dismiss="modal"]').forEach(b => {
+            b.disabled = false;
+        });
+        hidePopupLoadingOverlay();
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        const editorForm = document.getElementById('popupEditorForm');
+        if (editorForm) {
+            editorForm.addEventListener('submit', function (e) {
+                if (isSubmittingPopupForm) {
+                    e.preventDefault();
+                    return;
+                }
+                if (typeof editorForm.checkValidity === 'function' && !editorForm.checkValidity()) {
+                    return;
+                }
+
+                isSubmittingPopupForm = true;
+                const saveBtn = document.getElementById('btnSavePopupCampaign');
+                if (saveBtn) {
+                    saveBtn.disabled = true;
+                    saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang lưu...';
+                }
+                document.querySelectorAll('#popupEditorModal button[data-bs-dismiss="modal"]').forEach(b => {
+                    b.disabled = true;
+                });
+
+                const fileInput = document.getElementById('popupFormDefaultBgFile');
+                const hasFile = fileInput && fileInput.files && fileInput.files.length > 0;
+                if (hasFile) {
+                    showPopupLoadingOverlay(
+                        'Đang tải ảnh lên Google Drive...',
+                        'Hệ thống đang tối ưu ảnh và lưu chiến dịch. Vui lòng không bấm lại.'
+                    );
+                } else {
+                    showPopupLoadingOverlay(
+                        'Đang lưu chiến dịch Popup...',
+                        'Vui lòng chờ trong giây lát.'
+                    );
+                }
+            });
+        }
+    });
+
+    window.addEventListener('pageshow', function () {
+        resetPopupEditorSubmitState();
+    });
+
     function getCsrfToken() {
         return document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
     }
@@ -552,6 +644,9 @@
             incWrap.style.display = 'block';
         }
 
+        const fileInput = document.getElementById('popupFormDefaultBgFile');
+        if (fileInput) fileInput.value = '';
+        resetPopupEditorSubmitState();
         bootstrap.Modal.getOrCreateInstance(modalEl).show();
     }
 
@@ -615,6 +710,8 @@
     }
 
     async function uploadBulkBannerImages() {
+        if (isUploadingBulkBanners) return;
+
         const input = document.getElementById('bulkBannerFilesInput');
         const box = document.getElementById('bulkUploadResultBox');
         const btn = document.getElementById('btnRunBulkUpload');
@@ -629,10 +726,16 @@
             formData.append('files', f);
         }
 
+        isUploadingBulkBanners = true;
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang tải...';
         box.innerHTML = '';
+        showPopupLoadingOverlay(
+            `Đang tải ${input.files.length} ảnh lên Google Drive...`,
+            'Hệ thống đang tối ưu ảnh WebP và đồng bộ. Vui lòng không đóng hoặc bấm lại.'
+        );
 
+        let reloadScheduled = false;
         try {
             const res = await fetch('/Admin/Popups/UploadBackground', {
                 method: 'POST',
@@ -642,6 +745,7 @@
             const data = await res.json();
             if (res.ok && data.success) {
                 box.innerHTML = `<div class="alert alert-success py-2">${data.message}</div>`;
+                reloadScheduled = true;
                 setTimeout(() => location.reload(), 900);
             } else {
                 box.innerHTML = `<div class="alert alert-danger py-2">${data.message || 'Upload thất bại.'}</div>`;
@@ -649,8 +753,12 @@
         } catch (err) {
             box.innerHTML = `<div class="alert alert-danger py-2">Lỗi kết nối: ${err.message}</div>`;
         } finally {
+            isUploadingBulkBanners = false;
             btn.disabled = false;
             btn.innerHTML = '<i class="bi bi-upload me-1"></i>Tải Lên Ngay';
+            if (!reloadScheduled) {
+                hidePopupLoadingOverlay();
+            }
         }
     }
 
@@ -706,6 +814,8 @@
     }
 
     async function savePopupSchedule() {
+        if (isSavingSchedule) return;
+
         const popupId = document.getElementById('schedulePopupId').value;
         const scheduleType = document.getElementById('schedTypeInput').value;
         const label = document.getElementById('schedLabelInput').value;
@@ -715,6 +825,7 @@
         const sortOrder = document.getElementById('schedSortInput').value || '0';
         const cloudFileId = document.getElementById('schedCloudFileSelect').value;
         const fileInput = document.getElementById('schedImageFileInput');
+        const btn = document.getElementById('btnSavePopupSchedule');
 
         const formData = new FormData();
         formData.append('PopupId', popupId);
@@ -725,9 +836,21 @@
         if (endDate) formData.append('EndDate', endDate);
         formData.append('SortOrder', sortOrder);
         if (cloudFileId) formData.append('CloudFileId', cloudFileId);
-        if (fileInput.files && fileInput.files.length > 0) {
+
+        const hasFile = fileInput.files && fileInput.files.length > 0;
+        if (hasFile) {
             formData.append('imageFile', fileInput.files[0]);
         }
+
+        isSavingSchedule = true;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang lưu...';
+        }
+        showPopupLoadingOverlay(
+            hasFile ? 'Đang tải ảnh lịch lên Google Drive...' : 'Đang lưu mốc lịch ảnh nền...',
+            'Vui lòng chờ, không bấm lưu lại trong khi hệ thống đang xử lý.'
+        );
 
         try {
             const res = await fetch('/Admin/Popups/SaveSchedule', {
@@ -747,6 +870,13 @@
             document.getElementById('schedImageFileInput').value = '';
         } catch (err) {
             alert('Lỗi kết nối: ' + err.message);
+        } finally {
+            isSavingSchedule = false;
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-plus-lg me-1"></i>Thêm Lịch';
+            }
+            hidePopupLoadingOverlay();
         }
     }
 
