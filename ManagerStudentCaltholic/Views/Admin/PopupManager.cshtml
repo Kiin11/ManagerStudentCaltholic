@@ -250,9 +250,8 @@
 <!-- MODAL 1: TẠO / SỬA POPUP -->
 <div class="modal fade" id="popupEditorModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <div class="modal-content border-0 shadow-lg rounded-4">
-            <form asp-controller="PopupAdmin" asp-action="Save" method="post" enctype="multipart/form-data">
-                @Html.AntiForgeryToken()
+        <form asp-controller="PopupAdmin" asp-action="Save" method="post" enctype="multipart/form-data" class="modal-content border-0 shadow-lg rounded-4">
+            @Html.AntiForgeryToken()
                 <input type="hidden" name="Id" id="popupFormId" value="" />
 
                 <div class="modal-header bg-primary text-white border-0 py-3">
@@ -356,12 +355,11 @@
 
                 <div class="modal-footer border-top bg-light">
                     <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Hủy</button>
-                    <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
-                        <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
-                    </button>
-                </div>
-            </form>
-        </div>
+                <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                    <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
+                </button>
+            </div>
+        </form>
     </div>
 </div>
 
