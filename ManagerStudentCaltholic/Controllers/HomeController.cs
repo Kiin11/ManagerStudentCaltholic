@@ -13,17 +13,20 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly IDeviceStudentRecognitionService _deviceRecognitionService;
         private readonly IStaffStudentLookupService _lookupService;
         private readonly ICacheService _cacheService;
+        private readonly IInAppPopupService _popupService;
 
         public HomeController(
             IFeatureNavigationService navService,
             IDeviceStudentRecognitionService deviceRecognitionService,
             IStaffStudentLookupService lookupService,
-            ICacheService cacheService)
+            ICacheService cacheService,
+            IInAppPopupService popupService)
         {
             _navService = navService;
             _deviceRecognitionService = deviceRecognitionService;
             _lookupService = lookupService;
             _cacheService = cacheService;
+            _popupService = popupService;
         }
 
         [HttpGet]
@@ -152,6 +155,15 @@ namespace ManagerStudentCaltholic.Controllers
                 : $"Đã gỡ ghi nhớ mã thiếu nhi {studentCode} khỏi thiết bị.";
 
             return RedirectToAction(nameof(Index), new { master = "COMMON" });
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<IActionResult> ActivePopup(bool isLookupPage = false, CancellationToken ct = default)
+        {
+            bool isInternalStaff = User.Identity?.IsAuthenticated == true && !User.IsInRole(UserRole.Parent);
+            var popup = await _popupService.GetActivePopupForRequestAsync(isInternalStaff, isLookupPage, ct);
+            return Json(new { success = true, data = popup });
         }
 
         [HttpGet]
