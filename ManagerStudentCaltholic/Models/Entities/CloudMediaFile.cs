@@ -13,6 +13,7 @@ namespace ManagerStudentCaltholic.Models.Entities
         public const string AnnouncementDoc = "ANNOUNCEMENT_DOC";
         public const string AbsenceDoc = "ABSENCE_DOC";
         public const string SystemLog = "SYSTEM_LOG";
+        public const string BannerBg = "BANNER_BG";
     }
 
     public static class CloudStorageProvider

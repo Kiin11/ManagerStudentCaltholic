@@ -157,5 +157,10 @@ namespace ManagerStudentCaltholic.Services
         {
             await RemoveAsync(CacheKeys.GradeConfigsByClass(academicYearId, gradeLevel, classId), cancellationToken);
         }
+
+        public async Task InvalidateActivePopupCacheAsync(CancellationToken cancellationToken = default)
+        {
+            await RemoveAsync(CacheKeys.ActivePopupConfig, cancellationToken);
+        }
     }
 }

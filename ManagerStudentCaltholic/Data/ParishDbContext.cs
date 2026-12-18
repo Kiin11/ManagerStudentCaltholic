@@ -77,6 +77,10 @@ namespace ManagerStudentCaltholic.Data
         public DbSet<AttendanceGradingConfig> AttendanceGradingConfigs => Set<AttendanceGradingConfig>();
         public DbSet<GradeAuditLog> GradeAuditLogs => Set<GradeAuditLog>();
 
+        // --- In-App Event Popup Banner & Auto Background (FEAT-EVT-POPUP) ---
+        public DbSet<InAppPopup> InAppPopups => Set<InAppPopup>();
+        public DbSet<InAppPopupBackgroundSchedule> InAppPopupBackgroundSchedules => Set<InAppPopupBackgroundSchedule>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -981,6 +985,59 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(e => new { e.EnrollmentId, e.GradeConfigurationId, e.CreatedAt });
                 entity.HasIndex(e => e.GradeRecordId);
                 entity.HasIndex(e => e.CreatedAt);
+            });
+
+            // FEAT-EVT-POPUP (TASK-EVT-01): Cấu hình In-App Popup & Lịch Background Mùa/Tuần
+            modelBuilder.Entity<InAppPopup>(entity =>
+            {
+                entity.HasQueryFilter(e => !e.IsDeleted);
+
+                entity.HasOne(e => e.DefaultBgCloudFile)
+                      .WithMany()
+                      .HasForeignKey(e => e.DefaultBgCloudFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.ContentHtml).IsRequired();
+                entity.Property(e => e.CtaText).HasMaxLength(100);
+                entity.Property(e => e.CtaUrl).HasMaxLength(500);
+                entity.Property(e => e.TargetAudience).HasMaxLength(30).IsRequired().HasDefaultValue(PopupTargetAudience.All);
+                entity.Property(e => e.DismissPolicy).HasMaxLength(30).IsRequired().HasDefaultValue(PopupDismissPolicy.OncePerDay);
+                entity.Property(e => e.BgScheduleMode).HasMaxLength(30).IsRequired().HasDefaultValue(PopupBgScheduleMode.Auto);
+                entity.Property(e => e.Version).HasDefaultValue(1);
+                entity.Property(e => e.IsActive).HasDefaultValue(false);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.IsDeleted).HasDefaultValue(false);
+
+                entity.HasIndex(e => e.IsDeleted);
+                entity.HasIndex(e => e.IsActive);
+                entity.HasIndex(e => new { e.IsActive, e.StartDate, e.EndDate });
+                entity.HasIndex(e => e.DefaultBgCloudFileId);
+            });
+
+            modelBuilder.Entity<InAppPopupBackgroundSchedule>(entity =>
+            {
+                entity.HasQueryFilter(s => !s.Popup.IsDeleted);
+
+                entity.HasOne(s => s.Popup)
+                      .WithMany(p => p.BackgroundSchedules)
+                      .HasForeignKey(s => s.PopupId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(s => s.CloudFile)
+                      .WithMany()
+                      .HasForeignKey(s => s.CloudFileId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.Property(s => s.ScheduleType).HasMaxLength(20).IsRequired().HasDefaultValue(PopupScheduleType.Seasonal);
+                entity.Property(s => s.Label).HasMaxLength(120);
+                entity.Property(s => s.SortOrder).HasDefaultValue(0);
+                entity.Property(s => s.CreatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(s => new { s.PopupId, s.ScheduleType, s.SortOrder });
+                entity.HasIndex(s => s.IsoWeekNumber);
+                entity.HasIndex(s => s.CloudFileId);
             });
         }
 

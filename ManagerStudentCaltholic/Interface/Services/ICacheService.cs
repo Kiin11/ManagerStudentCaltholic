@@ -17,6 +17,8 @@
 
         public static string UserPrincipalState(long userId) =>
             $"auth:user_state:{userId}";
+
+        public const string ActivePopupConfig = "system:active_popup_config";
     }
 
     public interface ICacheService
@@ -44,5 +46,7 @@
         Task InvalidateClassesCacheAsync(int academicYearId, CancellationToken cancellationToken = default);
 
         Task InvalidateGradeConfigsCacheAsync(int academicYearId, string gradeLevel, int classId, CancellationToken cancellationToken = default);
+
+        Task InvalidateActivePopupCacheAsync(CancellationToken cancellationToken = default);
     }
 }
