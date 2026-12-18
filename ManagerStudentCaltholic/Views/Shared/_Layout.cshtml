@@ -67,6 +67,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-192x192.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192x192.png" />
     <link rel="stylesheet" href="~/css/mobile-layout.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 
     <style>
         html {
@@ -1120,8 +1121,11 @@
         updateNetworkStatus();
     </script>
 
+    @await Html.PartialAsync("_InAppPopupModal")
+
     <script src="~/js/pwa-installer.js" asp-append-version="true"></script>
     <script src="~/js/offline-attendance.js" asp-append-version="true"></script>
+    <script src="~/js/popup-banner.js" asp-append-version="true"></script>
 
     @await RenderSectionAsync("Scripts", required: false)
 </body>

@@ -1,0 +1,94 @@
+@using ManagerStudentCaltholic.Interface.Services
+@using ManagerStudentCaltholic.Models.Entities
+@inject IInAppPopupService InAppPopupService
+@{
+    var popupCtrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? string.Empty;
+    bool shouldEvaluatePopup =
+        string.Equals(popupCtrl, "Home", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(popupCtrl, "Lookup", StringComparison.OrdinalIgnoreCase);
+
+    ManagerStudentCaltholic.Models.DTOs.ActivePopupViewDto? activePopup = null;
+    if (shouldEvaluatePopup)
+    {
+        bool isInternalStaff = User.Identity?.IsAuthenticated == true && !User.IsInRole(UserRole.Parent);
+        bool isLookupPage = string.Equals(popupCtrl, "Lookup", StringComparison.OrdinalIgnoreCase);
+        activePopup = await InAppPopupService.GetActivePopupForRequestAsync(isInternalStaff, isLookupPage);
+    }
+}
+
+@if (activePopup != null)
+{
+    var hasBgImage = !string.IsNullOrWhiteSpace(activePopup.ResolvedBgUrl);
+    <div class="modal fade inapp-popup-modal"
+         id="inAppEventPopupModal"
+         tabindex="-1"
+         aria-labelledby="inAppEventPopupTitle"
+         aria-hidden="true"
+         data-popup-id="@activePopup.PopupId"
+         data-popup-version="@activePopup.Version"
+         data-dismiss-policy="@activePopup.DismissPolicy"
+         data-vn-date="@activePopup.CurrentVietnamDate"
+         data-iso-week="@activePopup.CurrentIsoWeekKey">
+        <div class="modal-dialog modal-dialog-centered inapp-popup-dialog">
+            <div class="modal-content inapp-popup-card border-0 shadow-lg overflow-hidden">
+                <div class="inapp-popup-hero @(hasBgImage ? "has-bg-image" : "no-bg-image")"
+                     @if (hasBgImage)
+                     {
+                         <text>style="background-image: url('@activePopup.ResolvedBgUrl');"</text>
+                     }>
+                    <div class="inapp-popup-hero-overlay"></div>
+
+                    <div class="inapp-popup-hero-top">
+                        @if (!string.IsNullOrWhiteSpace(activePopup.ActiveBadgeLabel))
+                        {
+                            <span class="inapp-popup-badge">
+                                <i class="bi bi-stars me-1"></i>@activePopup.ActiveBadgeLabel
+                            </span>
+                        }
+                        else
+                        {
+                            <span></span>
+                        }
+
+                        <button type="button"
+                                class="inapp-popup-close-btn touch-target-44"
+                                data-bs-dismiss="modal"
+                                data-popup-dismiss="true"
+                                aria-label="Đóng thông báo">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
+                    </div>
+
+                    <div class="inapp-popup-hero-title-wrap">
+                        <h4 class="inapp-popup-title mb-0" id="inAppEventPopupTitle">@activePopup.Title</h4>
+                    </div>
+                </div>
+
+                <div class="modal-body inapp-popup-body">
+                    <div class="inapp-popup-html-content">
+                        @Html.Raw(activePopup.ContentHtml)
+                    </div>
+                </div>
+
+                <div class="modal-footer inapp-popup-footer border-0">
+                    <button type="button"
+                            class="btn btn-outline-secondary rounded-pill px-3 fw-semibold touch-target-44"
+                            data-bs-dismiss="modal"
+                            data-popup-dismiss="true">
+                        Để sau
+                    </button>
+
+                    @if (!string.IsNullOrWhiteSpace(activePopup.CtaText) && !string.IsNullOrWhiteSpace(activePopup.CtaUrl))
+                    {
+                        <a href="@activePopup.CtaUrl"
+                           class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44"
+                           data-popup-dismiss="true">
+                            <span>@activePopup.CtaText</span>
+                            <i class="bi bi-arrow-right ms-1"></i>
+                        </a>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
