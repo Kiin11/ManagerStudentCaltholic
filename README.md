@@ -70,6 +70,59 @@ Chạy tại thư mục `parish-infra-config` trên máy chủ Azure (tên servi
 # docker compose pull dotnet_app && docker compose up -d --no-deps dotnet_app
 ```
 
+### Publish & Triển khai bản vá lỗi (Hotfix)
+
+1. **Build & Push Docker Image Hotfix lên GHCR:**
+   - **Cách 1 (GitHub Actions):** Vào tab **Actions** -> workflow **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow**, nhập `phase` (vd: `5`), `hotfix` (vd: `hf1`), và `number` (vd: `2`) để tạo tag `parish-app-v1.26.5-hf1.2`.
+   - **Cách 2 (Local Script):**
+     ```powershell
+     # Windows PowerShell: kiểm tra trước (Dry-Run) rồi Build & Push
+     powershell -File scripts/build-push.ps1 -Phase 5 -Hotfix hf1 -Number 2 -DryRun
+     powershell -File scripts/build-push.ps1 -Phase 5 -Hotfix hf1 -Number 2 -Push
+     ```
+     ```bash
+     # Linux / macOS / WSL
+     ./scripts/build-push.sh --phase 5 --hotfix hf1 --number 2 --push
+     ```
+
+2. **Deploy Hotfix lên máy chủ Azure VM (`parish-infra-config`):**
+   ```bash
+   ./scripts/deploy.sh parish-app-v1.26.5-hf1.2
+
+   # Hoặc cập nhật APP_IMAGE_TAG=parish-app-v1.26.5-hf1.2 trong .env rồi chạy:
+   docker compose pull dotnet_app && docker compose up -d --no-deps dotnet_app
+
+   # Kiểm tra trạng thái container và log sau khi khởi động
+   docker compose ps dotnet_app
+   docker compose logs --tail=50 dotnet_app
+   ```
+
+### Dọn dẹp Docker Image cũ đã hết sử dụng
+
+Thực hiện trên máy chủ Production (hoặc máy local) **sau khi đã kiểm tra bản mới chạy ổn định**:
+
+```bash
+# 1. Xem danh sách image hiện có và dung lượng Docker đang chiếm dụng
+docker images ghcr.io/kiin11/parish-app
+docker system df
+
+# 2. Xóa các dangling image (tag <none>) không còn gắn với container nào
+docker image prune -f
+
+# 3. Xóa toàn bộ image cũ không còn được container nào sử dụng
+docker image prune -a -f
+# Hoặc giữ lại các image gần đây để dự phòng rollback (chỉ xóa image tạo quá 7 ngày = 168h):
+# docker image prune -a --filter "until=168h" -f
+
+# 4. Xóa thủ công một tag image cũ cụ thể
+docker rmi ghcr.io/kiin11/parish-app:<OLD_TAG>
+
+# 5. (Tùy chọn) Xóa build cache dư thừa trên máy build local
+docker builder prune -f
+```
+
+> **Lưu ý an toàn:** Tuyệt đối **không** chạy `docker system prune --volumes` trên Production để tránh xóa nhầm volume dữ liệu bền vững (`/app/PrivateUploads`, PostgreSQL, Redis...).
+
 ### Yêu cầu Bảo mật & Lưu trữ Bền vững Production (`parish-infra-config`)
 
 - **Tên service Compose chuẩn:** Luôn sử dụng `dotnet_app` trong mọi lệnh `docker compose` (không dùng `app`).
