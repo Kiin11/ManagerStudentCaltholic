@@ -530,6 +530,74 @@ namespace ManagerStudentCaltholic.Controllers
             });
         }
 
+        [HttpPost("DeleteBanner/{id:long}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeleteBanner(
+            long id,
+            [FromServices] IPopupBannerCacheService bannerCacheService,
+            CancellationToken ct = default)
+        {
+            var media = await _context.CloudMediaFiles
+                .FirstOrDefaultAsync(f => f.Id == id && f.Category == CloudMediaCategory.BannerBg, ct);
+
+            if (media == null)
+            {
+                return NotFound(new { success = false, message = "Không tìm thấy ảnh banner cần xóa." });
+            }
+
+            // Chặn xóa nếu ảnh đang được dùng làm ảnh mặc định hoặc trong lịch của bất kỳ Popup chưa xóa nào
+            var defaultUsers = await _context.InAppPopups
+                .AsNoTracking()
+                .Where(p => p.DefaultBgCloudFileId == id)
+                .Select(p => p.Title)
+                .ToListAsync(ct);
+
+            var scheduleUsers = await _context.InAppPopupBackgroundSchedules
+                .AsNoTracking()
+                .Where(s => s.CloudFileId == id)
+                .Select(s => s.Popup.Title)
+                .Distinct()
+                .ToListAsync(ct);
+
+            var referencingTitles = defaultUsers
+                .Concat(scheduleUsers)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (referencingTitles.Count > 0)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Không thể xóa ảnh #{id} vì đang được sử dụng bởi chiến dịch: {string.Join(", ", referencingTitles)}. Hãy gỡ ảnh khỏi chiến dịch trước."
+                });
+            }
+
+            // 1. Xóa ngay toàn bộ bản sao ở local (popup_banner_cache và cloud_fallback)
+            bool deletedLocal = bannerCacheService.DeleteLocalBannerFiles(media);
+
+            // 2. Xóa mềm bản ghi DB và giữ nguyên ExternalFileId để Hangfire Job lúc 02:00 sáng xóa trên Google Drive
+            bool scheduledDriveDelete = !string.IsNullOrWhiteSpace(media.ExternalFileId);
+            media.LocalFallbackPath = null;
+            media.UpdatedAt = DateTime.UtcNow;
+            _context.CloudMediaFiles.Remove(media); // Global ISoftDelete -> IsDeleted = true
+            await _context.SaveChangesAsync(ct);
+
+            return Json(new
+            {
+                success = true,
+                message = scheduledDriveDelete
+                    ? $"Đã xóa ảnh #{id} khỏi thư viện và local. Bản sao trên Google Drive sẽ được xóa tự động lúc 02:00 sáng."
+                    : $"Đã xóa hoàn toàn ảnh #{id} khỏi thư viện và local.",
+                data = new
+                {
+                    id,
+                    deletedLocal,
+                    scheduledDriveDelete
+                }
+            });
+        }
+
         [HttpGet("Preview/{id:long}")]
         public async Task<IActionResult> Preview(long id, [FromQuery] DateTime? date = null, CancellationToken ct = default)
         {

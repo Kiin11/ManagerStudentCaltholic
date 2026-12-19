@@ -221,6 +221,13 @@ RecurringJob.AddOrUpdate<IPopupBannerCacheService>(
     "0 0 * * *", // 00:00 daily
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
+// FEAT-EVT-POPUP (Job 7): At 02:00 daily (UTC+7), permanently delete soft-deleted banner images from Google Drive.
+RecurringJob.AddOrUpdate<IPopupBannerCacheService>(
+    "purge-deleted-popup-banners-drive",
+    service => service.PurgeDeletedBannersFromDriveAsync(),
+    "0 2 * * *", // 02:00 daily
+    new RecurringJobOptions { TimeZone = vnTimeZone });
+
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" })).AllowAnonymous();
 
 app.MapControllerRoute(
