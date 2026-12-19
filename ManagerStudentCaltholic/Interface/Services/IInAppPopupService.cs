@@ -11,6 +11,11 @@ namespace ManagerStudentCaltholic.Interface.Services
             bool isPublicLookupPage,
             CancellationToken ct = default);
 
+        Task<List<ActivePopupViewDto>> GetActivePopupsForRequestAsync(
+            bool isInternalStaff,
+            bool isPublicLookupPage,
+            CancellationToken ct = default);
+
         ResolvedBackgroundResult ResolveBackground(CachedPopupItemDto popup, DateTime vietnamNow);
 
         Task InvalidateCacheAsync(CancellationToken ct = default);

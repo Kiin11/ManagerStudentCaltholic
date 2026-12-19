@@ -10,12 +10,13 @@ namespace ManagerStudentCaltholic.Models.DTOs
     {
         public long Id { get; set; }
         public string Title { get; set; } = string.Empty;
-        public string ContentHtml { get; set; } = string.Empty;
+        public string? ContentHtml { get; set; }
         public string? CtaText { get; set; }
         public string? CtaUrl { get; set; }
         public string TargetAudience { get; set; } = "ALL";
         public string DismissPolicy { get; set; } = "ONCE_PER_DAY";
         public string BgScheduleMode { get; set; } = "AUTO";
+        public string PriorityLevel { get; set; } = "MEDIUM";
         public long? DefaultBgCloudFileId { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }
@@ -49,11 +50,14 @@ namespace ManagerStudentCaltholic.Models.DTOs
     {
         public long PopupId { get; set; }
         public string Title { get; set; } = string.Empty;
-        public string ContentHtml { get; set; } = string.Empty;
+        public string? ContentHtml { get; set; }
         public string? CtaText { get; set; }
         public string? CtaUrl { get; set; }
         public string TargetAudience { get; set; } = "ALL";
         public string DismissPolicy { get; set; } = "ONCE_PER_DAY";
+        public string PriorityLevel { get; set; } = "MEDIUM";
+        public int PriorityRank { get; set; } = 3;
+        public string PriorityLabel { get; set; } = "Trung bình";
         public int Version { get; set; } = 1;
         public long? ResolvedBgCloudFileId { get; set; }
         public string? ResolvedBgUrl { get; set; }
@@ -67,12 +71,13 @@ namespace ManagerStudentCaltholic.Models.DTOs
     {
         public long? Id { get; set; }
         public string Title { get; set; } = string.Empty;
-        public string ContentHtml { get; set; } = string.Empty;
+        public string? ContentHtml { get; set; }
         public string? CtaText { get; set; }
         public string? CtaUrl { get; set; }
         public string TargetAudience { get; set; } = "ALL";
         public string DismissPolicy { get; set; } = "ONCE_PER_DAY";
         public string BgScheduleMode { get; set; } = "AUTO";
+        public string PriorityLevel { get; set; } = "MEDIUM";
         public long? DefaultBgCloudFileId { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }

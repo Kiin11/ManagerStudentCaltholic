@@ -56,6 +56,7 @@ namespace ManagerStudentCaltholic.Services
                             TargetAudience = p.TargetAudience,
                             DismissPolicy = p.DismissPolicy,
                             BgScheduleMode = p.BgScheduleMode,
+                            PriorityLevel = PopupPriorityLevel.Normalize(p.PriorityLevel),
                             DefaultBgCloudFileId = p.DefaultBgCloudFileId,
                             StartDate = p.StartDate,
                             EndDate = p.EndDate,
@@ -77,7 +78,9 @@ namespace ManagerStudentCaltholic.Services
                                     SortOrder = s.SortOrder
                                 })
                                 .ToList()
-                        }).ToList()
+                        })
+                        .OrderBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                        .ToList()
                     };
 
                     _logger.LogDebug("[InAppPopup] Nạp {Count} chiến dịch popup đang bật vào cache.", dto.Popups.Count);
@@ -92,46 +95,65 @@ namespace ManagerStudentCaltholic.Services
             bool isPublicLookupPage,
             CancellationToken ct = default)
         {
+            var list = await GetActivePopupsForRequestAsync(isInternalStaff, isPublicLookupPage, ct);
+            return list.FirstOrDefault();
+        }
+
+        public async Task<List<ActivePopupViewDto>> GetActivePopupsForRequestAsync(
+            bool isInternalStaff,
+            bool isPublicLookupPage,
+            CancellationToken ct = default)
+        {
             var config = await GetCachedActivePopupsAsync(ct);
             if (config.Popups == null || config.Popups.Count == 0)
             {
-                return null;
+                return new List<ActivePopupViewDto>();
             }
 
             var vietnamNow = VietnamTimeHelper.Now;
             var todayVn = vietnamNow.Date;
             int isoWeek = ISOWeek.GetWeekOfYear(vietnamNow);
             int isoYear = ISOWeek.GetYear(vietnamNow);
+            var vnDateStr = todayVn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var isoWeekKey = $"{isoYear}-W{isoWeek:D2}";
 
-            var matched = config.Popups.FirstOrDefault(p =>
-                p.IsActive
-                && IsWithinDateWindow(p.StartDate, p.EndDate, todayVn)
-                && IsAudienceEligible(p.TargetAudience, isInternalStaff, isPublicLookupPage));
+            // Sắp xếp theo cấp độ ưu tiên: CRITICAL (1) -> HIGH (2) -> MEDIUM (3) -> LOW (4)
+            var matchedList = config.Popups
+                .Where(p => p.IsActive
+                    && IsWithinDateWindow(p.StartDate, p.EndDate, todayVn)
+                    && IsAudienceEligible(p.TargetAudience, isInternalStaff, isPublicLookupPage))
+                .OrderBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                .ToList();
 
-            if (matched == null)
+            var result = new List<ActivePopupViewDto>(matchedList.Count);
+            foreach (var matched in matchedList)
             {
-                return null;
+                var resolvedBg = ResolveBackground(matched, vietnamNow);
+                var normalizedPriority = PopupPriorityLevel.Normalize(matched.PriorityLevel);
+
+                result.Add(new ActivePopupViewDto
+                {
+                    PopupId = matched.Id,
+                    Title = matched.Title,
+                    ContentHtml = matched.ContentHtml,
+                    CtaText = matched.CtaText,
+                    CtaUrl = matched.CtaUrl,
+                    TargetAudience = matched.TargetAudience,
+                    DismissPolicy = matched.DismissPolicy,
+                    PriorityLevel = normalizedPriority,
+                    PriorityRank = PopupPriorityLevel.GetSortRank(normalizedPriority),
+                    PriorityLabel = PopupPriorityLevel.GetVietnameseLabel(normalizedPriority),
+                    Version = matched.Version,
+                    ResolvedBgCloudFileId = resolvedBg.CloudFileId,
+                    ResolvedBgUrl = resolvedBg.BackgroundUrl,
+                    ActiveBadgeLabel = resolvedBg.BadgeLabel,
+                    MatchedRuleType = resolvedBg.MatchedRuleType,
+                    CurrentVietnamDate = vnDateStr,
+                    CurrentIsoWeekKey = isoWeekKey
+                });
             }
 
-            var resolvedBg = ResolveBackground(matched, vietnamNow);
-
-            return new ActivePopupViewDto
-            {
-                PopupId = matched.Id,
-                Title = matched.Title,
-                ContentHtml = matched.ContentHtml,
-                CtaText = matched.CtaText,
-                CtaUrl = matched.CtaUrl,
-                TargetAudience = matched.TargetAudience,
-                DismissPolicy = matched.DismissPolicy,
-                Version = matched.Version,
-                ResolvedBgCloudFileId = resolvedBg.CloudFileId,
-                ResolvedBgUrl = resolvedBg.BackgroundUrl,
-                ActiveBadgeLabel = resolvedBg.BadgeLabel,
-                MatchedRuleType = resolvedBg.MatchedRuleType,
-                CurrentVietnamDate = todayVn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                CurrentIsoWeekKey = $"{isoYear}-W{isoWeek:D2}"
-            };
+            return result;
         }
 
         public ResolvedBackgroundResult ResolveBackground(CachedPopupItemDto popup, DateTime vietnamNow)

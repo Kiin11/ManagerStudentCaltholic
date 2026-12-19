@@ -1,3 +1,4 @@
+@using System.Text.Json
 @using ManagerStudentCaltholic.Interface.Services
 @using ManagerStudentCaltholic.Models.Entities
 @inject IInAppPopupService InAppPopupService
@@ -7,66 +8,84 @@
         string.Equals(popupCtrl, "Home", StringComparison.OrdinalIgnoreCase)
         || string.Equals(popupCtrl, "Lookup", StringComparison.OrdinalIgnoreCase);
 
-    ManagerStudentCaltholic.Models.DTOs.ActivePopupViewDto? activePopup = null;
+    List<ManagerStudentCaltholic.Models.DTOs.ActivePopupViewDto> activePopups = new();
     if (shouldEvaluatePopup)
     {
         bool isInternalStaff = User.Identity?.IsAuthenticated == true && !User.IsInRole(UserRole.Parent);
         bool isLookupPage = string.Equals(popupCtrl, "Lookup", StringComparison.OrdinalIgnoreCase);
-        activePopup = await InAppPopupService.GetActivePopupForRequestAsync(isInternalStaff, isLookupPage);
+        activePopups = await InAppPopupService.GetActivePopupsForRequestAsync(isInternalStaff, isLookupPage);
     }
+
+    var queuePayloadJson = activePopups.Count > 0
+        ? JsonSerializer.Serialize(
+            activePopups.Select(p => new
+            {
+                popupId = p.PopupId,
+                title = p.Title,
+                ctaText = p.CtaText,
+                ctaUrl = p.CtaUrl,
+                dismissPolicy = p.DismissPolicy,
+                priorityLevel = p.PriorityLevel,
+                priorityRank = p.PriorityRank,
+                priorityLabel = p.PriorityLabel,
+                version = p.Version,
+                resolvedBgUrl = p.ResolvedBgUrl,
+                activeBadgeLabel = p.ActiveBadgeLabel,
+                currentVietnamDate = p.CurrentVietnamDate,
+                currentIsoWeekKey = p.CurrentIsoWeekKey
+            })).Replace("</", "<\\/")
+        : "[]";
 }
 
-@if (activePopup != null)
+@if (activePopups.Count > 0)
 {
-    var hasBgImage = !string.IsNullOrWhiteSpace(activePopup.ResolvedBgUrl);
+    var initialPopup = activePopups[0];
+    var hasBgImage = !string.IsNullOrWhiteSpace(initialPopup.ResolvedBgUrl);
+    var hasContent = !string.IsNullOrWhiteSpace(initialPopup.ContentHtml);
+
     <div class="modal fade inapp-popup-modal"
          id="inAppEventPopupModal"
          tabindex="-1"
          aria-labelledby="inAppEventPopupTitle"
-         aria-hidden="true"
-         data-popup-id="@activePopup.PopupId"
-         data-popup-version="@activePopup.Version"
-         data-dismiss-policy="@activePopup.DismissPolicy"
-         data-vn-date="@activePopup.CurrentVietnamDate"
-         data-iso-week="@activePopup.CurrentIsoWeekKey">
+         aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered inapp-popup-dialog">
             <div class="modal-content inapp-popup-card border-0 shadow-lg overflow-hidden">
-                <div class="inapp-popup-hero @(hasBgImage ? "has-bg-image" : "no-bg-image")"
+                <div id="inAppPopupHero"
+                     class="inapp-popup-hero @(hasBgImage ? "has-bg-image" : "no-bg-image") @(hasContent ? "" : "banner-only")"
                      @if (hasBgImage)
                      {
-                         <text>style="background-image: url('@activePopup.ResolvedBgUrl');"</text>
+                         <text>style="background-image: url('@initialPopup.ResolvedBgUrl');"</text>
                      }>
                     <div class="inapp-popup-hero-overlay"></div>
 
                     <div class="inapp-popup-hero-top">
-                        @if (!string.IsNullOrWhiteSpace(activePopup.ActiveBadgeLabel))
-                        {
-                            <span class="inapp-popup-badge">
-                                <i class="bi bi-stars me-1"></i>@activePopup.ActiveBadgeLabel
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span id="inAppPopupPriorityBadge" class="inapp-popup-priority-badge d-none"></span>
+                            <span id="inAppPopupSeasonBadge" class="inapp-popup-badge d-none">
+                                <i class="bi bi-stars me-1"></i><span id="inAppPopupSeasonBadgeText"></span>
                             </span>
-                        }
-                        else
-                        {
-                            <span></span>
-                        }
+                        </div>
 
-                        <button type="button"
-                                class="inapp-popup-close-btn touch-target-44"
-                                data-bs-dismiss="modal"
-                                data-popup-dismiss="true"
-                                aria-label="Đóng thông báo">
-                            <i class="bi bi-x-lg"></i>
-                        </button>
+                        <div class="d-flex align-items-center gap-2">
+                            <span id="inAppPopupQueueCounter" class="inapp-popup-queue-counter d-none"></span>
+                            <button type="button"
+                                    class="inapp-popup-close-btn touch-target-44"
+                                    data-bs-dismiss="modal"
+                                    data-popup-dismiss="true"
+                                    aria-label="Đóng thông báo">
+                                <i class="bi bi-x-lg"></i>
+                            </button>
+                        </div>
                     </div>
 
                     <div class="inapp-popup-hero-title-wrap">
-                        <h4 class="inapp-popup-title mb-0" id="inAppEventPopupTitle">@activePopup.Title</h4>
+                        <h4 class="inapp-popup-title mb-0" id="inAppEventPopupTitle">@initialPopup.Title</h4>
                     </div>
                 </div>
 
-                <div class="modal-body inapp-popup-body">
-                    <div class="inapp-popup-html-content">
-                        @Html.Raw(activePopup.ContentHtml)
+                <div class="modal-body inapp-popup-body @(hasContent ? "" : "d-none")" id="inAppPopupBody">
+                    <div class="inapp-popup-html-content" id="inAppPopupContentBody">
+                        @Html.Raw(initialPopup.ContentHtml ?? string.Empty)
                     </div>
                 </div>
 
@@ -78,17 +97,21 @@
                         Để sau
                     </button>
 
-                    @if (!string.IsNullOrWhiteSpace(activePopup.CtaText) && !string.IsNullOrWhiteSpace(activePopup.CtaUrl))
-                    {
-                        <a href="@activePopup.CtaUrl"
-                           class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44"
-                           data-popup-dismiss="true">
-                            <span>@activePopup.CtaText</span>
-                            <i class="bi bi-arrow-right ms-1"></i>
-                        </a>
-                    }
+                    <a id="inAppPopupCtaLink"
+                       href="@(initialPopup.CtaUrl ?? "#")"
+                       class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44 @((!string.IsNullOrWhiteSpace(initialPopup.CtaText) && !string.IsNullOrWhiteSpace(initialPopup.CtaUrl)) ? "" : "d-none")"
+                       data-popup-cta="true">
+                        <span id="inAppPopupCtaText">@initialPopup.CtaText</span>
+                        <i class="bi bi-arrow-right ms-1"></i>
+                    </a>
                 </div>
             </div>
         </div>
     </div>
+
+    <script type="application/json" id="inAppPopupQueueData">@Html.Raw(queuePayloadJson)</script>
+    @foreach (var item in activePopups)
+    {
+        <template id="inAppPopupContent_@item.PopupId">@Html.Raw(item.ContentHtml ?? string.Empty)</template>
+    }
 }

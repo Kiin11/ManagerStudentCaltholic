@@ -998,12 +998,13 @@ namespace ManagerStudentCaltholic.Data
                       .OnDelete(DeleteBehavior.SetNull);
 
                 entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
-                entity.Property(e => e.ContentHtml).IsRequired();
+                entity.Property(e => e.ContentHtml).IsRequired(false);
                 entity.Property(e => e.CtaText).HasMaxLength(100);
                 entity.Property(e => e.CtaUrl).HasMaxLength(500);
                 entity.Property(e => e.TargetAudience).HasMaxLength(30).IsRequired().HasDefaultValue(PopupTargetAudience.All);
                 entity.Property(e => e.DismissPolicy).HasMaxLength(30).IsRequired().HasDefaultValue(PopupDismissPolicy.OncePerDay);
                 entity.Property(e => e.BgScheduleMode).HasMaxLength(30).IsRequired().HasDefaultValue(PopupBgScheduleMode.Auto);
+                entity.Property(e => e.PriorityLevel).HasMaxLength(20).IsRequired().HasDefaultValue(PopupPriorityLevel.Medium);
                 entity.Property(e => e.Version).HasDefaultValue(1);
                 entity.Property(e => e.IsActive).HasDefaultValue(false);
                 entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
@@ -1013,6 +1014,7 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(e => e.IsDeleted);
                 entity.HasIndex(e => e.IsActive);
                 entity.HasIndex(e => new { e.IsActive, e.StartDate, e.EndDate });
+                entity.HasIndex(e => e.PriorityLevel);
                 entity.HasIndex(e => e.DefaultBgCloudFileId);
             });
 

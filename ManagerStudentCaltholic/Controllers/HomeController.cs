@@ -162,8 +162,8 @@ namespace ManagerStudentCaltholic.Controllers
         public async Task<IActionResult> ActivePopup(bool isLookupPage = false, CancellationToken ct = default)
         {
             bool isInternalStaff = User.Identity?.IsAuthenticated == true && !User.IsInRole(UserRole.Parent);
-            var popup = await _popupService.GetActivePopupForRequestAsync(isInternalStaff, isLookupPage, ct);
-            return Json(new { success = true, data = popup });
+            var popups = await _popupService.GetActivePopupsForRequestAsync(isInternalStaff, isLookupPage, ct);
+            return Json(new { success = true, data = popups.FirstOrDefault(), queue = popups });
         }
 
         [HttpGet]

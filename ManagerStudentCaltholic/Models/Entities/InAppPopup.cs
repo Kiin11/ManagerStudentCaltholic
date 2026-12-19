@@ -33,6 +33,45 @@ namespace ManagerStudentCaltholic.Models.Entities
         public const string Weekly = "WEEKLY";
     }
 
+    public static class PopupPriorityLevel
+    {
+        public const string Critical = "CRITICAL";
+        public const string High = "HIGH";
+        public const string Medium = "MEDIUM";
+        public const string Low = "LOW";
+
+        /// <summary>
+        /// Thứ tự ưu tiên hiển thị: CRITICAL (1) -> HIGH (2) -> MEDIUM (3) -> LOW (4).
+        /// </summary>
+        public static int GetSortRank(string? priority) =>
+            (priority ?? Medium).Trim().ToUpperInvariant() switch
+            {
+                Critical => 1,
+                High => 2,
+                Medium => 3,
+                Low => 4,
+                _ => 3
+            };
+
+        public static string Normalize(string? priority) =>
+            (priority ?? Medium).Trim().ToUpperInvariant() switch
+            {
+                Critical => Critical,
+                High => High,
+                Low => Low,
+                _ => Medium
+            };
+
+        public static string GetVietnameseLabel(string? priority) =>
+            Normalize(priority) switch
+            {
+                Critical => "Khẩn cấp",
+                High => "Cao",
+                Low => "Thấp",
+                _ => "Trung bình"
+            };
+    }
+
     /// <summary>
     /// FEAT-EVT-POPUP (TASK-EVT-01): Cấu hình chiến dịch In-App Popup Banner sự kiện.
     /// </summary>
@@ -45,8 +84,7 @@ namespace ManagerStudentCaltholic.Models.Entities
         [Required, MaxLength(200)]
         public string Title { get; set; } = string.Empty;
 
-        [Required]
-        public string ContentHtml { get; set; } = string.Empty;
+        public string? ContentHtml { get; set; }
 
         [MaxLength(100)]
         public string? CtaText { get; set; }
@@ -62,6 +100,9 @@ namespace ManagerStudentCaltholic.Models.Entities
 
         [Required, MaxLength(30)]
         public string BgScheduleMode { get; set; } = PopupBgScheduleMode.Auto;
+
+        [Required, MaxLength(20)]
+        public string PriorityLevel { get; set; } = PopupPriorityLevel.Medium;
 
         public long? DefaultBgCloudFileId { get; set; }
 

@@ -15,12 +15,13 @@ namespace ManagerStudentCaltholic.Models.ViewModels
     {
         public long Id { get; set; }
         public string Title { get; set; } = string.Empty;
-        public string ContentHtml { get; set; } = string.Empty;
+        public string? ContentHtml { get; set; }
         public string? CtaText { get; set; }
         public string? CtaUrl { get; set; }
         public string TargetAudience { get; set; } = PopupTargetAudience.All;
         public string DismissPolicy { get; set; } = PopupDismissPolicy.OncePerDay;
         public string BgScheduleMode { get; set; } = PopupBgScheduleMode.Auto;
+        public string PriorityLevel { get; set; } = PopupPriorityLevel.Medium;
         public long? DefaultBgCloudFileId { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }

@@ -105,6 +105,7 @@ namespace ManagerStudentCaltholic.Controllers
                         TargetAudience = p.TargetAudience,
                         DismissPolicy = p.DismissPolicy,
                         BgScheduleMode = p.BgScheduleMode,
+                        PriorityLevel = PopupPriorityLevel.Normalize(p.PriorityLevel),
                         DefaultBgCloudFileId = p.DefaultBgCloudFileId,
                         StartDate = p.StartDate,
                         EndDate = p.EndDate,
@@ -131,7 +132,12 @@ namespace ManagerStudentCaltholic.Controllers
                                 SortOrder = s.SortOrder
                             }).ToList()
                     };
-                }).ToList()
+                })
+                .OrderByDescending(p => p.IsActive)
+                .ThenBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                .ThenByDescending(p => p.UpdatedAt ?? p.CreatedAt)
+                .ThenByDescending(p => p.Id)
+                .ToList()
             };
 
             return View("~/Views/Admin/PopupManager.cshtml", vm);
@@ -144,9 +150,9 @@ namespace ManagerStudentCaltholic.Controllers
             IFormFile? defaultBgFile,
             CancellationToken ct = default)
         {
-            if (model == null || string.IsNullOrWhiteSpace(model.Title) || string.IsNullOrWhiteSpace(model.ContentHtml))
+            if (model == null || string.IsNullOrWhiteSpace(model.Title))
             {
-                TempData["ErrorMessage"] = "Vui lòng nhập đầy đủ Tiêu đề và Nội dung hiển thị cho Popup.";
+                TempData["ErrorMessage"] = "Vui lòng nhập Tiêu đề cho Popup.";
                 return RedirectToAction(nameof(Index));
             }
 
@@ -174,6 +180,7 @@ namespace ManagerStudentCaltholic.Controllers
             var audience = NormalizeAudience(model.TargetAudience);
             var dismissPolicy = NormalizeDismissPolicy(model.DismissPolicy);
             var bgMode = NormalizeBgMode(model.BgScheduleMode);
+            var priorityLevel = PopupPriorityLevel.Normalize(model.PriorityLevel);
             DateTime? startDateUtc = model.StartDate.HasValue
                 ? VietnamTimeHelper.NormalizeBusinessDateUtcKind(model.StartDate.Value)
                 : null;
@@ -198,6 +205,7 @@ namespace ManagerStudentCaltholic.Controllers
                 existing.TargetAudience = audience;
                 existing.DismissPolicy = dismissPolicy;
                 existing.BgScheduleMode = bgMode;
+                existing.PriorityLevel = priorityLevel;
                 existing.DefaultBgCloudFileId = uploadedDefaultBgId is > 0 ? uploadedDefaultBgId : null;
                 existing.StartDate = startDateUtc;
                 existing.EndDate = endDateUtc;
@@ -221,6 +229,7 @@ namespace ManagerStudentCaltholic.Controllers
                     TargetAudience = audience,
                     DismissPolicy = dismissPolicy,
                     BgScheduleMode = bgMode,
+                    PriorityLevel = priorityLevel,
                     DefaultBgCloudFileId = uploadedDefaultBgId is > 0 ? uploadedDefaultBgId : null,
                     StartDate = startDateUtc,
                     EndDate = endDateUtc,
@@ -702,6 +711,7 @@ namespace ManagerStudentCaltholic.Controllers
                 TargetAudience = p.TargetAudience,
                 DismissPolicy = p.DismissPolicy,
                 BgScheduleMode = p.BgScheduleMode,
+                PriorityLevel = PopupPriorityLevel.Normalize(p.PriorityLevel),
                 DefaultBgCloudFileId = p.DefaultBgCloudFileId,
                 StartDate = p.StartDate,
                 EndDate = p.EndDate,
@@ -725,11 +735,17 @@ namespace ManagerStudentCaltholic.Controllers
             };
         }
 
-        private static string SanitizePopupHtml(string html)
+        private static string? SanitizePopupHtml(string? html)
         {
-            var cleaned = ScriptTagRegex.Replace(html ?? string.Empty, string.Empty);
+            if (string.IsNullOrWhiteSpace(html))
+            {
+                return null;
+            }
+
+            var cleaned = ScriptTagRegex.Replace(html, string.Empty);
             cleaned = InlineEventHandlerRegex.Replace(cleaned, string.Empty);
-            return cleaned.Trim();
+            cleaned = cleaned.Trim();
+            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
         }
 
         private static string NormalizeAudience(string? val)

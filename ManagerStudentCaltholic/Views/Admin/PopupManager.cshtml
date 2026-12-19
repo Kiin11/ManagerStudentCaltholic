@@ -137,6 +137,19 @@
                                     </div>
 
                                     <div class="d-flex flex-wrap gap-1 mb-2">
+                                        @{
+                                            var priorityBadgeClass = item.PriorityLevel switch
+                                            {
+                                                PopupPriorityLevel.Critical => "bg-danger text-white",
+                                                PopupPriorityLevel.High => "bg-warning text-dark",
+                                                PopupPriorityLevel.Low => "bg-secondary-subtle text-secondary-emphasis",
+                                                _ => "bg-primary text-white"
+                                            };
+                                            var priorityBadgeLabel = PopupPriorityLevel.GetVietnameseLabel(item.PriorityLevel);
+                                        }
+                                        <span class="badge @priorityBadgeClass rounded-pill" title="Cấp độ ưu tiên hiển thị">
+                                            <i class="bi bi-flag-fill me-1"></i>@item.PriorityLevel (@priorityBadgeLabel)
+                                        </span>
                                         <span class="badge bg-primary-subtle text-primary rounded-pill">
                                             @(item.TargetAudience switch
                                             {
@@ -285,10 +298,10 @@
                         </div>
 
                         <div class="col-12">
-                            <label class="form-label fw-semibold">Nội dung thông báo / Lời chúc (Hỗ trợ HTML cơ bản) <span class="text-danger">*</span></label>
-                            <textarea name="ContentHtml" id="popupFormContentHtml" class="form-control" rows="4" required
-                                      placeholder="<p>Chúc quý Phụ huynh và các em Thiếu nhi một mùa Vọng sốt sắng...</p>"></textarea>
-                            <div class="form-text">Thẻ <code>&lt;script&gt;</code> và sự kiện inline sẽ tự động bị lọc bỏ để đảm bảo an toàn XSS.</div>
+                            <label class="form-label fw-semibold">Nội dung thông báo / Lời chúc (Không bắt buộc, hỗ trợ HTML cơ bản)</label>
+                            <textarea name="ContentHtml" id="popupFormContentHtml" class="form-control" rows="4"
+                                      placeholder="Để trống nếu chỉ muốn hiển thị hình ảnh Banner..."></textarea>
+                            <div class="form-text">Nếu để trống, Popup sẽ hiển thị gọn theo chế độ chỉ có ảnh Banner. Thẻ <code>&lt;script&gt;</code> và sự kiện inline sẽ tự động bị lọc bỏ.</div>
                         </div>
 
                         <div class="col-md-5">
@@ -302,7 +315,16 @@
                                    placeholder="VD: /TraCuu hoặc https://..." />
                         </div>
 
-                        <div class="col-md-4">
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Cấp độ ưu tiên</label>
+                            <select name="PriorityLevel" id="popupFormPriorityLevel" class="form-select">
+                                <option value="CRITICAL">1. Critical (Khẩn cấp)</option>
+                                <option value="HIGH">2. High (Cao)</option>
+                                <option value="MEDIUM" selected>3. Medium (Trung bình)</option>
+                                <option value="LOW">4. Low (Thấp)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold">Đối tượng hiển thị</label>
                             <select name="TargetAudience" id="popupFormAudience" class="form-select">
                                 <option value="ALL">Tất cả người dùng (ALL)</option>
@@ -310,7 +332,7 @@
                                 <option value="PUBLIC_TRACUU">Trang Tra cứu / Phụ huynh</option>
                             </select>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold">Chính sách bấm tắt</label>
                             <select name="DismissPolicy" id="popupFormDismissPolicy" class="form-select">
                                 <option value="ONCE_PER_DAY">1 lần / ngày (ONCE_PER_DAY)</option>
@@ -318,7 +340,7 @@
                                 <option value="ONCE_PER_CAMPAIGN">1 lần / cả chiến dịch</option>
                             </select>
                         </div>
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <label class="form-label fw-semibold">Chế độ chọn ảnh nền</label>
                             <select name="BgScheduleMode" id="popupFormBgMode" class="form-select">
                                 <option value="AUTO">Tự động (Tuần &gt; Mùa &gt; Mặc định)</option>
@@ -632,6 +654,7 @@
             document.getElementById('popupFormContentHtml').value = '';
             document.getElementById('popupFormCtaText').value = '';
             document.getElementById('popupFormCtaUrl').value = '';
+            document.getElementById('popupFormPriorityLevel').value = 'MEDIUM';
             document.getElementById('popupFormAudience').value = 'ALL';
             document.getElementById('popupFormDismissPolicy').value = 'ONCE_PER_DAY';
             document.getElementById('popupFormBgMode').value = 'AUTO';
@@ -648,6 +671,7 @@
             document.getElementById('popupFormContentHtml').value = item.contentHtml || '';
             document.getElementById('popupFormCtaText').value = item.ctaText || '';
             document.getElementById('popupFormCtaUrl').value = item.ctaUrl || '';
+            document.getElementById('popupFormPriorityLevel').value = item.priorityLevel || 'MEDIUM';
             document.getElementById('popupFormAudience').value = item.targetAudience || 'ALL';
             document.getElementById('popupFormDismissPolicy').value = item.dismissPolicy || 'ONCE_PER_DAY';
             document.getElementById('popupFormBgMode').value = item.bgScheduleMode || 'AUTO';
