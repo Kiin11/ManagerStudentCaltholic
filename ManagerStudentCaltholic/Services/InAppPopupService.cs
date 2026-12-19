@@ -80,6 +80,7 @@ namespace ManagerStudentCaltholic.Services
                                 .ToList()
                         })
                         .OrderBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                        .ThenBy(p => string.Equals(p.DismissPolicy, PopupDismissPolicy.OncePerDay, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                         .ToList()
                     };
 
@@ -117,12 +118,14 @@ namespace ManagerStudentCaltholic.Services
             var vnDateStr = todayVn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var isoWeekKey = $"{isoYear}-W{isoWeek:D2}";
 
-            // Sắp xếp theo cấp độ ưu tiên: CRITICAL (1) -> HIGH (2) -> MEDIUM (3) -> LOW (4)
+            // Sắp xếp theo: (1) Cấp độ ưu tiên CRITICAL -> HIGH -> MEDIUM -> LOW
+            //               (2) Chính sách hiển thị 1 lần/ngày (ONCE_PER_DAY) ưu tiên trước
             var matchedList = config.Popups
                 .Where(p => p.IsActive
                     && IsWithinDateWindow(p.StartDate, p.EndDate, todayVn)
                     && IsAudienceEligible(p.TargetAudience, isInternalStaff, isPublicLookupPage))
                 .OrderBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                .ThenBy(p => string.Equals(p.DismissPolicy, PopupDismissPolicy.OncePerDay, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                 .ToList();
 
             var result = new List<ActivePopupViewDto>(matchedList.Count);

@@ -135,6 +135,7 @@ namespace ManagerStudentCaltholic.Controllers
                 })
                 .OrderByDescending(p => p.IsActive)
                 .ThenBy(p => PopupPriorityLevel.GetSortRank(p.PriorityLevel))
+                .ThenBy(p => string.Equals(p.DismissPolicy, PopupDismissPolicy.OncePerDay, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                 .ThenByDescending(p => p.UpdatedAt ?? p.CreatedAt)
                 .ThenByDescending(p => p.Id)
                 .ToList()
