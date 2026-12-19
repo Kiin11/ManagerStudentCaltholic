@@ -9,11 +9,26 @@
     margin-right: auto;
 }
 
+.inapp-popup-dialog.is-banner-only {
+    max-width: min(92vw, 720px);
+}
+
 @media (max-width: 575.98px) {
     .inapp-popup-dialog {
         max-width: calc(100vw - 1.5rem);
         margin: 0.75rem auto;
     }
+
+    .inapp-popup-dialog.is-banner-only {
+        max-width: calc(100vw - 1rem);
+        margin: 0.5rem auto;
+    }
+}
+
+.inapp-popup-modal-content {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .inapp-popup-card {
@@ -43,14 +58,6 @@
     background-image: linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%);
 }
 
-.inapp-popup-hero.banner-only {
-    min-height: 360px;
-}
-
-.inapp-popup-hero.banner-only.no-bg-image {
-    min-height: 220px;
-}
-
 .inapp-popup-hero-overlay {
     position: absolute;
     inset: 0;
@@ -78,38 +85,6 @@
     font-weight: 700;
     letter-spacing: 0.01em;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-}
-
-.inapp-popup-priority-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.32rem 0.78rem;
-    border-radius: 999px;
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
-}
-
-.inapp-popup-priority-badge.priority-critical {
-    background-color: #dc2626;
-    color: #ffffff;
-}
-
-.inapp-popup-priority-badge.priority-high {
-    background-color: #ea580c;
-    color: #ffffff;
-}
-
-.inapp-popup-priority-badge.priority-medium {
-    background-color: #2563eb;
-    color: #ffffff;
-}
-
-.inapp-popup-priority-badge.priority-low {
-    background-color: #475569;
-    color: #ffffff;
 }
 
 .inapp-popup-queue-counter {
@@ -183,14 +158,113 @@
     flex-shrink: 0;
 }
 
+/* ==========================================================================
+   BANNER-ONLY MODE (ContentHtml == null / rỗng):
+   Trong suốt, không viền, hiển thị FULL tấm hình không bị che hay cắt ngang,
+   click vào hình = CTA, dấu X ở trên & chữ Đóng ở dưới, Title sau tấm hình.
+   ========================================================================== */
+.inapp-banner-only-wrap {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0;
+}
+
+.inapp-banner-only-topbar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.inapp-banner-only-close-x {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    background-color: rgba(15, 23, 42, 0.6);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15rem;
+    cursor: pointer;
+    padding: 0;
+    transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.inapp-banner-only-close-x:hover {
+    background-color: rgba(15, 23, 42, 0.9);
+    transform: scale(1.05);
+}
+
+.inapp-banner-only-link {
+    display: block;
+    width: 100%;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.inapp-banner-only-link.no-cta {
+    cursor: default;
+}
+
+.inapp-banner-only-img {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 75dvh;
+    margin: 0 auto;
+    object-fit: contain;
+    border: none;
+    background: transparent;
+    border-radius: 10px;
+}
+
+.inapp-banner-only-title {
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 1.1rem;
+    line-height: 1.35;
+    text-align: center;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+    padding: 0 0.5rem;
+    margin-top: 0.15rem;
+}
+
+.inapp-banner-only-close-text {
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+    cursor: pointer;
+    padding: 0.35rem 1rem;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.inapp-banner-only-close-text:hover {
+    color: #ffffff;
+}
+
 @media (max-width: 575.98px) {
     .inapp-popup-hero {
         min-height: 175px;
         padding: 0.85rem 1rem 1rem;
-    }
-
-    .inapp-popup-hero.banner-only {
-        min-height: 260px;
     }
 
     .inapp-popup-title {
@@ -204,5 +278,13 @@
 
     .inapp-popup-footer {
         padding: 0.75rem 1rem 1rem;
+    }
+
+    .inapp-banner-only-img {
+        max-height: 70dvh;
+    }
+
+    .inapp-banner-only-title {
+        font-size: 0.98rem;
     }
 }

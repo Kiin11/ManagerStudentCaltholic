@@ -42,69 +42,107 @@
     var initialPopup = activePopups[0];
     var hasBgImage = !string.IsNullOrWhiteSpace(initialPopup.ResolvedBgUrl);
     var hasContent = !string.IsNullOrWhiteSpace(initialPopup.ContentHtml);
+    var hasCtaUrl = !string.IsNullOrWhiteSpace(initialPopup.CtaUrl);
 
     <div class="modal fade inapp-popup-modal"
          id="inAppEventPopupModal"
          tabindex="-1"
          aria-labelledby="inAppEventPopupTitle"
          aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered inapp-popup-dialog">
-            <div class="modal-content inapp-popup-card border-0 shadow-lg overflow-hidden">
-                <div id="inAppPopupHero"
-                     class="inapp-popup-hero @(hasBgImage ? "has-bg-image" : "no-bg-image") @(hasContent ? "" : "banner-only")"
-                     @if (hasBgImage)
-                     {
-                         <text>style="background-image: url('@initialPopup.ResolvedBgUrl');"</text>
-                     }>
-                    <div class="inapp-popup-hero-overlay"></div>
+        <div id="inAppPopupDialog" class="modal-dialog modal-dialog-centered inapp-popup-dialog @(hasContent ? "" : "is-banner-only")">
+            <div class="modal-content inapp-popup-modal-content">
 
-                    <div class="inapp-popup-hero-top">
-                        <div class="d-flex flex-wrap align-items-center gap-2">
-                            <span id="inAppPopupPriorityBadge" class="inapp-popup-priority-badge d-none"></span>
-                            <span id="inAppPopupSeasonBadge" class="inapp-popup-badge d-none">
-                                <i class="bi bi-stars me-1"></i><span id="inAppPopupSeasonBadgeText"></span>
-                            </span>
+                <!-- CHẾ ĐỘ 1: POPUP ĐẦY ĐỦ (CÓ CONTENT HTML) -->
+                <div id="inAppFullCardWrap" class="inapp-popup-card border-0 shadow-lg overflow-hidden @(hasContent ? "" : "d-none")">
+                    <div id="inAppPopupHero"
+                         class="inapp-popup-hero @(hasBgImage ? "has-bg-image" : "no-bg-image")"
+                         @if (hasBgImage)
+                         {
+                             <text>style="background-image: url('@initialPopup.ResolvedBgUrl');"</text>
+                         }>
+                        <div class="inapp-popup-hero-overlay"></div>
+
+                        <div class="inapp-popup-hero-top">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span id="inAppPopupSeasonBadge" class="inapp-popup-badge d-none">
+                                    <i class="bi bi-stars me-1"></i><span id="inAppPopupSeasonBadgeText"></span>
+                                </span>
+                            </div>
+
+                            <div class="d-flex align-items-center gap-2">
+                                <span id="inAppPopupQueueCounter" class="inapp-popup-queue-counter d-none"></span>
+                                <button type="button"
+                                        class="inapp-popup-close-btn touch-target-44"
+                                        data-bs-dismiss="modal"
+                                        data-popup-dismiss="true"
+                                        aria-label="Đóng thông báo">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            </div>
                         </div>
 
-                        <div class="d-flex align-items-center gap-2">
-                            <span id="inAppPopupQueueCounter" class="inapp-popup-queue-counter d-none"></span>
-                            <button type="button"
-                                    class="inapp-popup-close-btn touch-target-44"
-                                    data-bs-dismiss="modal"
-                                    data-popup-dismiss="true"
-                                    aria-label="Đóng thông báo">
-                                <i class="bi bi-x-lg"></i>
-                            </button>
+                        <div class="inapp-popup-hero-title-wrap">
+                            <h4 class="inapp-popup-title mb-0" id="inAppEventPopupTitle">@initialPopup.Title</h4>
                         </div>
                     </div>
 
-                    <div class="inapp-popup-hero-title-wrap">
-                        <h4 class="inapp-popup-title mb-0" id="inAppEventPopupTitle">@initialPopup.Title</h4>
+                    <div class="modal-body inapp-popup-body" id="inAppPopupBody">
+                        <div class="inapp-popup-html-content" id="inAppPopupContentBody">
+                            @Html.Raw(initialPopup.ContentHtml ?? string.Empty)
+                        </div>
+                    </div>
+
+                    <div class="modal-footer inapp-popup-footer border-0">
+                        <button type="button"
+                                class="btn btn-outline-secondary rounded-pill px-3 fw-semibold touch-target-44"
+                                data-bs-dismiss="modal"
+                                data-popup-dismiss="true">
+                            Để sau
+                        </button>
+
+                        <a id="inAppPopupCtaLink"
+                           href="@(initialPopup.CtaUrl ?? "#")"
+                           class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44 @((!string.IsNullOrWhiteSpace(initialPopup.CtaText) && hasCtaUrl) ? "" : "d-none")"
+                           data-popup-cta="true">
+                            <span id="inAppPopupCtaText">@initialPopup.CtaText</span>
+                            <i class="bi bi-arrow-right ms-1"></i>
+                        </a>
                     </div>
                 </div>
 
-                <div class="modal-body inapp-popup-body @(hasContent ? "" : "d-none")" id="inAppPopupBody">
-                    <div class="inapp-popup-html-content" id="inAppPopupContentBody">
-                        @Html.Raw(initialPopup.ContentHtml ?? string.Empty)
+                <!-- CHẾ ĐỘ 2: CHỈ BANNER (CONTENT HTML NULL / RỖNG) - TRONG SUỐT, KHÔNG VIỀN, FULL HÌNH -->
+                <div id="inAppBannerOnlyWrap" class="inapp-banner-only-wrap @(hasContent ? "d-none" : "")">
+                    <div class="inapp-banner-only-topbar">
+                        <span id="inAppBannerOnlyQueueCounter" class="inapp-popup-queue-counter d-none me-auto"></span>
+                        <button type="button"
+                                class="inapp-banner-only-close-x touch-target-44"
+                                data-bs-dismiss="modal"
+                                data-popup-dismiss="true"
+                                aria-label="Đóng banner">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
                     </div>
-                </div>
 
-                <div class="modal-footer inapp-popup-footer border-0">
+                    <a id="inAppBannerOnlyLink"
+                       href="@(hasCtaUrl ? initialPopup.CtaUrl : "javascript:void(0)")"
+                       class="inapp-banner-only-link @(hasCtaUrl ? "" : "no-cta")"
+                       data-popup-banner-cta="true">
+                        <img id="inAppBannerOnlyImg"
+                             src="@(initialPopup.ResolvedBgUrl ?? "")"
+                             alt="@initialPopup.Title"
+                             class="inapp-banner-only-img @(hasBgImage ? "" : "d-none")" />
+                    </a>
+
+                    <h5 id="inAppBannerOnlyTitle" class="inapp-banner-only-title mb-0">@initialPopup.Title</h5>
+
                     <button type="button"
-                            class="btn btn-outline-secondary rounded-pill px-3 fw-semibold touch-target-44"
+                            class="inapp-banner-only-close-text touch-target-44"
                             data-bs-dismiss="modal"
                             data-popup-dismiss="true">
-                        Để sau
+                        Đóng
                     </button>
-
-                    <a id="inAppPopupCtaLink"
-                       href="@(initialPopup.CtaUrl ?? "#")"
-                       class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44 @((!string.IsNullOrWhiteSpace(initialPopup.CtaText) && !string.IsNullOrWhiteSpace(initialPopup.CtaUrl)) ? "" : "d-none")"
-                       data-popup-cta="true">
-                        <span id="inAppPopupCtaText">@initialPopup.CtaText</span>
-                        <i class="bi bi-arrow-right ms-1"></i>
-                    </a>
                 </div>
+
             </div>
         </div>
     </div>

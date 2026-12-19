@@ -1,11 +1,9 @@
 /**
  * FEAT-EVT-POPUP (TASK-EVT-04): Quản lý hiển thị theo thứ tự cấp độ ưu tiên & cơ chế tắt thông minh (localStorage)
  * Thứ tự: CRITICAL -> HIGH -> MEDIUM -> LOW
- * Key: popup_dismissed_{PopupId}_{Version}
- * Giá trị:
- *   - ONCE_PER_DAY      => yyyy-MM-dd (UTC+7 từ server)
- *   - ONCE_PER_WEEK     => yyyy-Www (Tuần ISO từ server)
- *   - ONCE_PER_CAMPAIGN => "1"
+ * - Có ContentHtml: hiển thị card đầy đủ (hero, badge, nội dung, nút Để sau, CTA).
+ * - ContentHtml rỗng / null: hiển thị Banner trong suốt, không viền, full hình không bị che hay cắt ngang,
+ *   click vào tấm hình là CTA, chỉ có dấu X trên cùng & nút Đóng bên dưới, Title nằm dưới cùng sau tấm hình.
  */
 (function () {
     'use strict';
@@ -68,42 +66,81 @@
         }
     }
 
-    function getPriorityCssClass(level) {
-        switch ((level || 'MEDIUM').toUpperCase()) {
-            case 'CRITICAL':
-                return 'priority-critical';
-            case 'HIGH':
-                return 'priority-high';
-            case 'LOW':
-                return 'priority-low';
-            case 'MEDIUM':
-            default:
-                return 'priority-medium';
-        }
-    }
+    const MAX_BANNERS_PER_OPEN = 2;
 
-    function getPriorityIconClass(level) {
-        switch ((level || 'MEDIUM').toUpperCase()) {
-            case 'CRITICAL':
-                return 'bi-exclamation-octagon-fill';
-            case 'HIGH':
-                return 'bi-arrow-up-circle-fill';
-            case 'LOW':
-                return 'bi-info-circle-fill';
-            case 'MEDIUM':
-            default:
-                return 'bi-bell-fill';
-        }
+    function getPolicySortRank(policy) {
+        return (policy || '').toUpperCase() === 'ONCE_PER_DAY' ? 0 : 1;
     }
 
     function applyPopupToModal(popup, index, total) {
+        const dialogEl = document.getElementById('inAppPopupDialog');
+        const fullCardWrap = document.getElementById('inAppFullCardWrap');
+        const bannerOnlyWrap = document.getElementById('inAppBannerOnlyWrap');
+
+        const tpl = document.getElementById(`inAppPopupContent_${popup.popupId}`);
+        const html = tpl ? (tpl.innerHTML || '').trim() : '';
+        const isBannerOnly = html.length === 0;
+
+        if (dialogEl) {
+            dialogEl.classList.toggle('is-banner-only', isBannerOnly);
+        }
+
+        if (isBannerOnly) {
+            fullCardWrap?.classList.add('d-none');
+            bannerOnlyWrap?.classList.remove('d-none');
+
+            const bannerImg = document.getElementById('inAppBannerOnlyImg');
+            const bannerLink = document.getElementById('inAppBannerOnlyLink');
+            const bannerTitle = document.getElementById('inAppBannerOnlyTitle');
+            const bannerCounter = document.getElementById('inAppBannerOnlyQueueCounter');
+
+            if (bannerImg) {
+                if (popup.resolvedBgUrl) {
+                    bannerImg.src = popup.resolvedBgUrl;
+                    bannerImg.alt = popup.title || 'Banner';
+                    bannerImg.classList.remove('d-none');
+                } else {
+                    bannerImg.src = '';
+                    bannerImg.classList.add('d-none');
+                }
+            }
+
+            if (bannerLink) {
+                if (popup.ctaUrl) {
+                    bannerLink.setAttribute('href', popup.ctaUrl);
+                    bannerLink.classList.remove('no-cta');
+                    bannerLink.dataset.hasCta = 'true';
+                } else {
+                    bannerLink.setAttribute('href', 'javascript:void(0)');
+                    bannerLink.classList.add('no-cta');
+                    bannerLink.dataset.hasCta = 'false';
+                }
+            }
+
+            if (bannerTitle) {
+                bannerTitle.textContent = popup.title || '';
+            }
+
+            if (bannerCounter) {
+                if (total > 1) {
+                    bannerCounter.textContent = `${index + 1} / ${total}`;
+                    bannerCounter.classList.remove('d-none');
+                } else {
+                    bannerCounter.classList.add('d-none');
+                }
+            }
+            return;
+        }
+
+        // Chế độ Popup đầy đủ (có nội dung HTML)
+        bannerOnlyWrap?.classList.add('d-none');
+        fullCardWrap?.classList.remove('d-none');
+
         const heroEl = document.getElementById('inAppPopupHero');
         const titleEl = document.getElementById('inAppEventPopupTitle');
-        const bodyContainerEl = document.getElementById('inAppPopupBody');
         const bodyEl = document.getElementById('inAppPopupContentBody');
         const seasonBadgeEl = document.getElementById('inAppPopupSeasonBadge');
         const seasonBadgeTextEl = document.getElementById('inAppPopupSeasonBadgeText');
-        const priorityBadgeEl = document.getElementById('inAppPopupPriorityBadge');
         const queueCounterEl = document.getElementById('inAppPopupQueueCounter');
         const ctaLinkEl = document.getElementById('inAppPopupCtaLink');
         const ctaTextEl = document.getElementById('inAppPopupCtaText');
@@ -125,24 +162,8 @@
         }
 
         if (bodyEl) {
-            const tpl = document.getElementById(`inAppPopupContent_${popup.popupId}`);
-            const html = tpl ? (tpl.innerHTML || '').trim() : '';
             bodyEl.innerHTML = html;
             bodyEl.scrollTop = 0;
-
-            const isBannerOnly = html.length === 0;
-            if (bodyContainerEl) {
-                bodyContainerEl.classList.toggle('d-none', isBannerOnly);
-            }
-            if (heroEl) {
-                heroEl.classList.toggle('banner-only', isBannerOnly);
-            }
-        }
-
-        if (priorityBadgeEl) {
-            const level = (popup.priorityLevel || 'MEDIUM').toUpperCase();
-            priorityBadgeEl.className = `inapp-popup-priority-badge ${getPriorityCssClass(level)}`;
-            priorityBadgeEl.innerHTML = `<i class="bi ${getPriorityIconClass(level)} me-1"></i>${popup.priorityLabel || level}`;
         }
 
         if (seasonBadgeEl && seasonBadgeTextEl) {
@@ -193,10 +214,19 @@
             return;
         }
 
-        // Bảo đảm sắp xếp theo đúng cấp độ ưu tiên: CRITICAL (1) -> HIGH (2) -> MEDIUM (3) -> LOW (4)
-        const pendingQueue = rawQueue
+        // Sắp xếp: (1) Cấp độ ưu tiên CRITICAL -> HIGH -> MEDIUM -> LOW
+        //          (2) Chính sách chỉ hiện 1 lần trong ngày (ONCE_PER_DAY) ưu tiên trước
+        // Giới hạn tối đa 2 banner cho mỗi lần mở web; các banner còn lại giữ nguyên chưa đánh dấu đã xem
+        // để xuất hiện ở những lần mở app/web sau.
+        const sortedPending = rawQueue
             .filter(p => p && p.popupId && !isPopupDismissed(p))
-            .sort((a, b) => (a.priorityRank || 3) - (b.priorityRank || 3));
+            .sort((a, b) => {
+                const rankDiff = (a.priorityRank || 3) - (b.priorityRank || 3);
+                if (rankDiff !== 0) return rankDiff;
+                return getPolicySortRank(a.dismissPolicy) - getPolicySortRank(b.dismissPolicy);
+            });
+
+        const pendingQueue = sortedPending.slice(0, MAX_BANNERS_PER_OPEN);
 
         if (pendingQueue.length === 0) {
             return;
@@ -229,6 +259,18 @@
         const ctaBtn = document.getElementById('inAppPopupCtaLink');
         if (ctaBtn) {
             ctaBtn.addEventListener('click', function () {
+                navigatingViaCta = true;
+                persistCurrent();
+            });
+        }
+
+        const bannerCtaLink = document.getElementById('inAppBannerOnlyLink');
+        if (bannerCtaLink) {
+            bannerCtaLink.addEventListener('click', function (e) {
+                if (bannerCtaLink.dataset.hasCta !== 'true') {
+                    e.preventDefault();
+                    return;
+                }
                 navigatingViaCta = true;
                 persistCurrent();
             });

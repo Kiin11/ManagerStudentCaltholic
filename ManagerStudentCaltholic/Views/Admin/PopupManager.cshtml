@@ -591,14 +591,14 @@
                 </div>
             </div>
 
-            <div class="modal-body p-3 p-md-4 d-flex flex-column align-items-center justify-content-center" style="min-height: 360px; background: repeating-linear-gradient(45deg, #f1f5f9, #f1f5f9 10px, #e2e8f0 10px, #e2e8f0 20px);">
+            <div class="modal-body p-3 p-md-4 d-flex flex-column align-items-center justify-content-center" id="livePreviewStage" style="min-height: 360px; background: repeating-linear-gradient(45deg, #f1f5f9, #f1f5f9 10px, #e2e8f0 10px, #e2e8f0 20px);">
                 <div id="livePreviewFrame" style="width: 100%; max-width: 520px; transition: max-width 0.2s ease;">
-                    <div class="inapp-popup-card border-0 shadow-lg overflow-hidden">
+                    <!-- CHẾ ĐỘ 1: POPUP ĐẦY ĐỦ (CÓ CONTENT HTML) -->
+                    <div id="livePreviewFullCardWrap" class="inapp-popup-card border-0 shadow-lg overflow-hidden">
                         <div id="livePreviewHero" class="inapp-popup-hero no-bg-image">
                             <div class="inapp-popup-hero-overlay"></div>
                             <div class="inapp-popup-hero-top">
                                 <div class="d-flex flex-wrap align-items-center gap-2">
-                                    <span id="livePreviewPriorityBadge" class="inapp-popup-priority-badge priority-medium"></span>
                                     <span id="livePreviewSeasonBadge" class="inapp-popup-badge d-none">
                                         <i class="bi bi-stars me-1"></i><span id="livePreviewSeasonBadgeText"></span>
                                     </span>
@@ -625,6 +625,22 @@
                                 <i class="bi bi-arrow-right ms-1"></i>
                             </a>
                         </div>
+                    </div>
+
+                    <!-- CHẾ ĐỘ 2: CHỈ BANNER (TRONG SUỐT, KHÔNG VIỀN, FULL HÌNH) -->
+                    <div id="livePreviewBannerOnlyWrap" class="inapp-banner-only-wrap d-none">
+                        <div class="inapp-banner-only-topbar">
+                            <button type="button" class="inapp-banner-only-close-x touch-target-44" data-bs-dismiss="modal" aria-label="Đóng banner">
+                                <i class="bi bi-x-lg"></i>
+                            </button>
+                        </div>
+                        <a id="livePreviewBannerOnlyLink" href="javascript:void(0)" class="inapp-banner-only-link">
+                            <img id="livePreviewBannerOnlyImg" src="" alt="" class="inapp-banner-only-img d-none" />
+                        </a>
+                        <h5 id="livePreviewBannerOnlyTitle" class="inapp-banner-only-title mb-0"></h5>
+                        <button type="button" class="inapp-banner-only-close-text touch-target-44" data-bs-dismiss="modal">
+                            Đóng
+                        </button>
                     </div>
                 </div>
                 <div id="livePreviewMetaNote" class="small text-dark bg-white bg-opacity-75 rounded-pill px-3 py-1 mt-3 shadow-sm"></div>
@@ -738,20 +754,6 @@
         }
     };
 
-    function getPriorityMetaForPreview(level) {
-        switch ((level || 'MEDIUM').toUpperCase()) {
-            case 'CRITICAL':
-                return { cls: 'priority-critical', icon: 'bi-exclamation-octagon-fill', label: 'Khẩn cấp' };
-            case 'HIGH':
-                return { cls: 'priority-high', icon: 'bi-arrow-up-circle-fill', label: 'Cao' };
-            case 'LOW':
-                return { cls: 'priority-low', icon: 'bi-info-circle-fill', label: 'Thấp' };
-            case 'MEDIUM':
-            default:
-                return { cls: 'priority-medium', icon: 'bi-bell-fill', label: 'Trung bình' };
-        }
-    }
-
     function setPreviewViewport(mode) {
         const frame = document.getElementById('livePreviewFrame');
         const btnDesktop = document.getElementById('btnPreviewDesktop');
@@ -770,61 +772,101 @@
     }
 
     function renderLivePreviewCard(data, metaText) {
-        const hero = document.getElementById('livePreviewHero');
-        const titleEl = document.getElementById('livePreviewTitle');
-        const bodyWrap = document.getElementById('livePreviewBodyWrap');
-        const bodyEl = document.getElementById('livePreviewContentBody');
-        const priorityBadge = document.getElementById('livePreviewPriorityBadge');
-        const seasonBadge = document.getElementById('livePreviewSeasonBadge');
-        const seasonText = document.getElementById('livePreviewSeasonBadgeText');
-        const ctaLink = document.getElementById('livePreviewCtaLink');
-        const ctaText = document.getElementById('livePreviewCtaText');
+        const stage = document.getElementById('livePreviewStage');
+        const fullWrap = document.getElementById('livePreviewFullCardWrap');
+        const bannerWrap = document.getElementById('livePreviewBannerOnlyWrap');
         const metaNote = document.getElementById('livePreviewMetaNote');
 
         const html = (data.contentHtml || '').trim();
         const isBannerOnly = html.length === 0;
 
-        if (hero) {
-            hero.classList.toggle('banner-only', isBannerOnly);
-            if (data.bgUrl) {
-                hero.classList.add('has-bg-image');
-                hero.classList.remove('no-bg-image');
-                hero.style.backgroundImage = `url('${data.bgUrl}')`;
-            } else {
-                hero.classList.remove('has-bg-image');
-                hero.classList.add('no-bg-image');
-                hero.style.backgroundImage = '';
+        if (isBannerOnly) {
+            fullWrap?.classList.add('d-none');
+            bannerWrap?.classList.remove('d-none');
+            if (stage) {
+                stage.style.background = 'rgba(15, 23, 42, 0.86)';
             }
-        }
 
-        if (titleEl) titleEl.textContent = data.title || '(Chưa có tiêu đề)';
-        if (bodyEl) bodyEl.innerHTML = html;
-        if (bodyWrap) bodyWrap.classList.toggle('d-none', isBannerOnly);
+            const bannerImg = document.getElementById('livePreviewBannerOnlyImg');
+            const bannerLink = document.getElementById('livePreviewBannerOnlyLink');
+            const bannerTitle = document.getElementById('livePreviewBannerOnlyTitle');
 
-        if (priorityBadge) {
-            const meta = getPriorityMetaForPreview(data.priorityLevel);
-            priorityBadge.className = `inapp-popup-priority-badge ${meta.cls}`;
-            priorityBadge.innerHTML = `<i class="bi ${meta.icon} me-1"></i>${meta.label}`;
-        }
-
-        if (seasonBadge && seasonText) {
-            if (data.badgeLabel) {
-                seasonText.textContent = data.badgeLabel;
-                seasonBadge.classList.remove('d-none');
-            } else {
-                seasonBadge.classList.add('d-none');
+            if (bannerImg) {
+                if (data.bgUrl) {
+                    bannerImg.src = data.bgUrl;
+                    bannerImg.alt = data.title || 'Banner';
+                    bannerImg.classList.remove('d-none');
+                } else {
+                    bannerImg.src = '';
+                    bannerImg.classList.add('d-none');
+                }
             }
-        }
 
-        if (ctaLink && ctaText) {
-            if (data.ctaText && data.ctaUrl) {
-                ctaText.textContent = data.ctaText;
-                ctaLink.setAttribute('href', data.ctaUrl);
-                ctaLink.setAttribute('target', '_blank');
-                ctaLink.setAttribute('rel', 'noopener noreferrer');
-                ctaLink.classList.remove('d-none');
-            } else {
-                ctaLink.classList.add('d-none');
+            if (bannerLink) {
+                if (data.ctaUrl) {
+                    bannerLink.setAttribute('href', data.ctaUrl);
+                    bannerLink.setAttribute('target', '_blank');
+                    bannerLink.setAttribute('rel', 'noopener noreferrer');
+                    bannerLink.classList.remove('no-cta');
+                } else {
+                    bannerLink.setAttribute('href', 'javascript:void(0)');
+                    bannerLink.removeAttribute('target');
+                    bannerLink.classList.add('no-cta');
+                }
+            }
+
+            if (bannerTitle) {
+                bannerTitle.textContent = data.title || '(Chưa có tiêu đề)';
+            }
+        } else {
+            bannerWrap?.classList.add('d-none');
+            fullWrap?.classList.remove('d-none');
+            if (stage) {
+                stage.style.background = 'repeating-linear-gradient(45deg, #f1f5f9, #f1f5f9 10px, #e2e8f0 10px, #e2e8f0 20px)';
+            }
+
+            const hero = document.getElementById('livePreviewHero');
+            const titleEl = document.getElementById('livePreviewTitle');
+            const bodyEl = document.getElementById('livePreviewContentBody');
+            const seasonBadge = document.getElementById('livePreviewSeasonBadge');
+            const seasonText = document.getElementById('livePreviewSeasonBadgeText');
+            const ctaLink = document.getElementById('livePreviewCtaLink');
+            const ctaText = document.getElementById('livePreviewCtaText');
+
+            if (hero) {
+                if (data.bgUrl) {
+                    hero.classList.add('has-bg-image');
+                    hero.classList.remove('no-bg-image');
+                    hero.style.backgroundImage = `url('${data.bgUrl}')`;
+                } else {
+                    hero.classList.remove('has-bg-image');
+                    hero.classList.add('no-bg-image');
+                    hero.style.backgroundImage = '';
+                }
+            }
+
+            if (titleEl) titleEl.textContent = data.title || '(Chưa có tiêu đề)';
+            if (bodyEl) bodyEl.innerHTML = html;
+
+            if (seasonBadge && seasonText) {
+                if (data.badgeLabel) {
+                    seasonText.textContent = data.badgeLabel;
+                    seasonBadge.classList.remove('d-none');
+                } else {
+                    seasonBadge.classList.add('d-none');
+                }
+            }
+
+            if (ctaLink && ctaText) {
+                if (data.ctaText && data.ctaUrl) {
+                    ctaText.textContent = data.ctaText;
+                    ctaLink.setAttribute('href', data.ctaUrl);
+                    ctaLink.setAttribute('target', '_blank');
+                    ctaLink.setAttribute('rel', 'noopener noreferrer');
+                    ctaLink.classList.remove('d-none');
+                } else {
+                    ctaLink.classList.add('d-none');
+                }
             }
         }
 
