@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
+using Hangfire;
 using ManagerStudentCaltholic.Data;
 using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.DTOs;
@@ -234,6 +235,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             await _context.SaveChangesAsync(ct);
             await _popupService.InvalidateCacheAsync(ct);
+            BackgroundJob.Enqueue<IPopupBannerCacheService>(s => s.SyncDailyBannerCacheAsync());
 
             TempData["SuccessMessage"] = model.Id.HasValue && model.Id.Value > 0
                 ? $"Đã cập nhật Popup \"{entity.Title}\" (v{entity.Version}) và làm mới Redis Cache."
@@ -258,6 +260,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             await _context.SaveChangesAsync(ct);
             await _popupService.InvalidateCacheAsync(ct);
+            BackgroundJob.Enqueue<IPopupBannerCacheService>(s => s.SyncDailyBannerCacheAsync());
 
             return Json(new
             {
@@ -305,6 +308,7 @@ namespace ManagerStudentCaltholic.Controllers
             _context.InAppPopups.Remove(popup);
             await _context.SaveChangesAsync(ct);
             await _popupService.InvalidateCacheAsync(ct);
+            BackgroundJob.Enqueue<IPopupBannerCacheService>(s => s.SyncDailyBannerCacheAsync());
 
             return Json(new { success = true, message = $"Đã xóa Popup \"{popup.Title}\"." });
         }
@@ -467,6 +471,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             await _context.SaveChangesAsync(ct);
             await _popupService.InvalidateCacheAsync(ct);
+            BackgroundJob.Enqueue<IPopupBannerCacheService>(s => s.SyncDailyBannerCacheAsync());
 
             return Json(new
             {
@@ -507,8 +512,22 @@ namespace ManagerStudentCaltholic.Controllers
             _context.InAppPopupBackgroundSchedules.Remove(schedule);
             await _context.SaveChangesAsync(ct);
             await _popupService.InvalidateCacheAsync(ct);
+            BackgroundJob.Enqueue<IPopupBannerCacheService>(s => s.SyncDailyBannerCacheAsync());
 
             return Json(new { success = true, message = "Đã xóa lịch ảnh nền." });
+        }
+
+        [HttpPost("SyncBannerCache")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SyncBannerCache([FromServices] IPopupBannerCacheService bannerCacheService)
+        {
+            var report = await bannerCacheService.SyncDailyBannerCacheAsync();
+            return Json(new
+            {
+                success = true,
+                message = $"Đồng bộ cache ảnh banner hoàn tất (Tải về: {report.DownloadedToLocalCount}, Đã xóa local: {report.DeletedLocalCount}, Đẩy Drive trước khi xóa: {report.UploadedBeforeDeleteCount}).",
+                data = report
+            });
         }
 
         [HttpGet("Preview/{id:long}")]

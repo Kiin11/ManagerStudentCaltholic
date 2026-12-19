@@ -86,4 +86,25 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public long FreedBytes { get; set; }
         public List<string> Details { get; set; } = new();
     }
+
+    public enum DriveFileCheckStatus
+    {
+        Exists = 0,
+        NotFoundOrTrashed = 1,
+        UnavailableOrError = 2
+    }
+
+    public class PopupBannerSyncReportDto
+    {
+        public string VietnamDate { get; set; } = string.Empty;
+        public int ActiveCampaignCount { get; set; }
+        public int ActiveMediaCount { get; set; }
+        public int AlreadyCachedCount { get; set; }
+        public int DownloadedToLocalCount { get; set; }
+        public int DeletedLocalCount { get; set; }
+        public int UploadedBeforeDeleteCount { get; set; }
+        public int KeptUnsafeToDeleteCount { get; set; }
+        public int SkippedDriveUnavailableCount { get; set; }
+        public int DownloadFailedCount { get; set; }
+    }
 }

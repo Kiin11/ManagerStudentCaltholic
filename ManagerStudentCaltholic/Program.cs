@@ -213,6 +213,14 @@ RecurringJob.AddOrUpdate<IRedisAttendanceService>(
     "30 18 * * 0", // 18:30 Sunday
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
+// FEAT-EVT-POPUP (Job 6): At 00:00 daily (UTC+7), download active popup campaign banners to local disk
+// and safely clean up inactive/past/future banners after verifying Google Drive backup.
+RecurringJob.AddOrUpdate<IPopupBannerCacheService>(
+    "sync-daily-popup-banner-cache",
+    service => service.SyncDailyBannerCacheAsync(),
+    "0 0 * * *", // 00:00 daily
+    new RecurringJobOptions { TimeZone = vnTimeZone });
+
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" })).AllowAnonymous();
 
 app.MapControllerRoute(

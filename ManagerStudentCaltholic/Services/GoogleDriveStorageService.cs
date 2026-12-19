@@ -608,6 +608,219 @@ namespace ManagerStudentCaltholic.Services
             return syncedCount;
         }
 
+        public async Task<DriveFileCheckStatus> CheckFileExistsOnDriveAsync(string? externalFileId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(externalFileId))
+            {
+                return DriveFileCheckStatus.NotFoundOrTrashed;
+            }
+
+            if (!TryGetDriveService(out var driveService, out var unavailableReason) || driveService == null)
+            {
+                _logger.LogWarning(
+                    "Không thể kiểm tra tệp trên Google Drive (ExternalFileId={ExternalId}) vì Drive chưa sẵn sàng: {Reason}",
+                    externalFileId,
+                    unavailableReason);
+                return DriveFileCheckStatus.UnavailableOrError;
+            }
+
+            try
+            {
+                var getRequest = driveService.Files.Get(externalFileId.Trim());
+                getRequest.SupportsAllDrives = true;
+                getRequest.Fields = "id, trashed";
+
+                var file = await getRequest.ExecuteAsync(ct);
+                if (file == null || string.IsNullOrWhiteSpace(file.Id) || file.Trashed == true)
+                {
+                    return DriveFileCheckStatus.NotFoundOrTrashed;
+                }
+
+                return DriveFileCheckStatus.Exists;
+            }
+            catch (GoogleApiException gex) when (gex.HttpStatusCode == HttpStatusCode.NotFound)
+            {
+                return DriveFileCheckStatus.NotFoundOrTrashed;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Lỗi khi xác minh sự tồn tại của tệp trên Google Drive (ExternalFileId={ExternalId}).",
+                    externalFileId);
+                return DriveFileCheckStatus.UnavailableOrError;
+            }
+        }
+
+        public async Task<bool> EnsureLocalFileSyncedToDriveAsync(
+            long cloudMediaFileId,
+            string localFilePath,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(localFilePath) || !File.Exists(localFilePath))
+            {
+                return false;
+            }
+
+            var media = await _context.CloudMediaFiles
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(f => f.Id == cloudMediaFileId, ct);
+
+            if (media == null)
+            {
+                return false;
+            }
+
+            var existingStatus = await CheckFileExistsOnDriveAsync(media.ExternalFileId, ct);
+            if (existingStatus == DriveFileCheckStatus.Exists)
+            {
+                if (!string.Equals(media.StorageProvider, CloudStorageProvider.GoogleDrive, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(media.SyncStatus, CloudSyncStatus.Success, StringComparison.OrdinalIgnoreCase)
+                    || !string.IsNullOrWhiteSpace(media.LocalFallbackPath))
+                {
+                    media.StorageProvider = CloudStorageProvider.GoogleDrive;
+                    media.SyncStatus = CloudSyncStatus.Success;
+                    media.LocalFallbackPath = null;
+                    media.LastError = null;
+                    media.UpdatedAt = DateTime.UtcNow;
+                    media.SyncedAt ??= DateTime.UtcNow;
+                    await _context.SaveChangesAsync(ct);
+                }
+
+                return true;
+            }
+
+            if (existingStatus == DriveFileCheckStatus.UnavailableOrError)
+            {
+                return false;
+            }
+
+            if (!TryGetDriveService(out var driveService, out var unavailableReason) || driveService == null)
+            {
+                media.RetryCount++;
+                media.LastError = Truncate(unavailableReason, 1000);
+                media.UpdatedAt = DateTime.UtcNow;
+                media.SyncStatus = CloudSyncStatus.Retry;
+                await _context.SaveChangesAsync(ct);
+                return false;
+            }
+
+            try
+            {
+                var segments = string.IsNullOrWhiteSpace(media.DriveFolderPath)
+                    ? new List<string> { media.Category }
+                    : media.DriveFolderPath
+                        .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(SanitizeDriveSegment)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .ToList();
+
+                var targetFolderId = !string.IsNullOrWhiteSpace(media.ExternalFolderId)
+                    ? media.ExternalFolderId
+                    : await EnsureFolderPathInternalAsync(driveService, segments, null, ct);
+
+                if (string.IsNullOrWhiteSpace(targetFolderId))
+                {
+                    media.RetryCount++;
+                    media.LastError = "Không xác định được thư mục đích trên Google Drive.";
+                    media.UpdatedAt = DateTime.UtcNow;
+                    media.SyncStatus = CloudSyncStatus.Retry;
+                    await _context.SaveChangesAsync(ct);
+                    return false;
+                }
+
+                var outcome = await UploadTempFileWithRetryAsync(
+                    driveService,
+                    localFilePath,
+                    media.StoredFileName,
+                    media.OriginalFileName,
+                    media.ContentType,
+                    targetFolderId,
+                    ct);
+
+                if (outcome.Success && !string.IsNullOrWhiteSpace(outcome.ExternalFileId))
+                {
+                    media.StorageProvider = CloudStorageProvider.GoogleDrive;
+                    media.ExternalFileId = Truncate(outcome.ExternalFileId, 150);
+                    media.ExternalFolderId = Truncate(targetFolderId, 150);
+                    media.SyncStatus = CloudSyncStatus.Success;
+                    media.SyncedAt = DateTime.UtcNow;
+                    media.UpdatedAt = DateTime.UtcNow;
+                    media.LastError = null;
+                    media.LocalFallbackPath = null;
+                    await _context.SaveChangesAsync(ct);
+                    return true;
+                }
+
+                media.RetryCount += Math.Max(1, outcome.RetryCount);
+                media.LastError = Truncate(outcome.ErrorMessage ?? "Upload Google Drive thất bại trước khi xóa bản local.", 1000);
+                media.UpdatedAt = DateTime.UtcNow;
+                media.SyncStatus = CloudSyncStatus.Retry;
+                await _context.SaveChangesAsync(ct);
+                return false;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi đẩy tệp local CloudMediaId={Id} lên Google Drive trước khi xóa.", media.Id);
+                media.RetryCount++;
+                media.LastError = Truncate(ex.Message, 1000);
+                media.UpdatedAt = DateTime.UtcNow;
+                media.SyncStatus = CloudSyncStatus.Retry;
+                await _context.SaveChangesAsync(ct);
+                return false;
+            }
+        }
+
+        public async Task<bool> DeleteFileOnDriveOnlyAsync(string externalFileId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(externalFileId))
+            {
+                return true;
+            }
+
+            if (!TryGetDriveService(out var driveService, out var unavailableReason) || driveService == null)
+            {
+                _logger.LogWarning(
+                    "Không thể xóa tệp trên Google Drive (ExternalFileId={ExternalId}) vì Drive chưa sẵn sàng: {Reason}",
+                    externalFileId,
+                    unavailableReason);
+                return false;
+            }
+
+            try
+            {
+                var deleteReq = driveService.Files.Delete(externalFileId.Trim());
+                deleteReq.SupportsAllDrives = true;
+                await deleteReq.ExecuteAsync(ct);
+                return true;
+            }
+            catch (GoogleApiException gex) when (gex.HttpStatusCode == HttpStatusCode.NotFound)
+            {
+                // Đã không còn tồn tại trên Google Drive -> coi như xóa thành công
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Lỗi khi xóa tệp trên Google Drive (ExternalFileId={ExternalId}). Sẽ thử lại ở lần chạy kế tiếp.",
+                    externalFileId);
+                return false;
+            }
+        }
+
         public async Task<CloudStorageHealthDto> GetHealthStatusAsync(CancellationToken ct = default)
         {
             var groupedCounts = await _context.CloudMediaFiles

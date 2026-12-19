@@ -24,15 +24,18 @@ namespace ManagerStudentCaltholic.Controllers
 
         private readonly ParishDbContext _context;
         private readonly IGoogleDriveStorageService _storageService;
+        private readonly IPopupBannerCacheService _bannerCacheService;
         private readonly ILogger<CloudMediaController> _logger;
 
         public CloudMediaController(
             ParishDbContext context,
             IGoogleDriveStorageService storageService,
+            IPopupBannerCacheService bannerCacheService,
             ILogger<CloudMediaController> logger)
         {
             _context = context;
             _storageService = storageService;
+            _bannerCacheService = bannerCacheService;
             _logger = logger;
         }
 
@@ -80,7 +83,15 @@ namespace ManagerStudentCaltholic.Controllers
                 return NotFound();
             }
 
-            var downloadResult = await _storageService.DownloadAsync(id, ct);
+            // FEAT-EVT-POPUP: Ảnh banner ưu tiên đọc từ local (popup_banner_cache / cloud_fallback),
+            // không có local mới tải từ Google Drive. Tuyệt đối không lưu binary ảnh trên Redis.
+            ManagerStudentCaltholic.Models.DTOs.CloudDownloadResult? downloadResult = null;
+            if (isBannerBg)
+            {
+                downloadResult = _bannerCacheService.TryOpenLocalBanner(media);
+            }
+
+            downloadResult ??= await _storageService.DownloadAsync(id, ct);
             if (downloadResult == null)
             {
                 return NotFound("Không tìm thấy tệp dữ liệu trên kho lưu trữ.");
@@ -88,6 +99,10 @@ namespace ManagerStudentCaltholic.Controllers
 
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             Response.Headers["Cache-Control"] = ResolveCacheControlHeader(media.Category);
+            if (isBannerBg && !string.IsNullOrWhiteSpace(downloadResult.StorageProvider))
+            {
+                Response.Headers["X-Banner-Source"] = downloadResult.StorageProvider;
+            }
 
             var contentType = string.IsNullOrWhiteSpace(downloadResult.ContentType)
                 ? "application/octet-stream"
