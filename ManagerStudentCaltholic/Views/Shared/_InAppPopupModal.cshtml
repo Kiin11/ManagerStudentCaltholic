@@ -112,26 +112,26 @@
 
                 <!-- CHẾ ĐỘ 2: CHỈ BANNER (CONTENT HTML NULL / RỖNG) - TRONG SUỐT, KHÔNG VIỀN, FULL HÌNH -->
                 <div id="inAppBannerOnlyWrap" class="inapp-banner-only-wrap @(hasContent ? "d-none" : "")">
-                    <div class="inapp-banner-only-topbar">
-                        <span id="inAppBannerOnlyQueueCounter" class="inapp-popup-queue-counter d-none me-auto"></span>
+                    <div class="inapp-banner-only-stage">
+                        <span id="inAppBannerOnlyQueueCounter" class="inapp-popup-queue-counter inapp-banner-only-counter-overlay d-none"></span>
                         <button type="button"
-                                class="inapp-banner-only-close-x touch-target-44"
+                                class="inapp-popup-close-btn inapp-banner-only-close-overlay touch-target-44"
                                 data-bs-dismiss="modal"
                                 data-popup-dismiss="true"
                                 aria-label="Đóng banner">
                             <i class="bi bi-x-lg"></i>
                         </button>
-                    </div>
 
-                    <a id="inAppBannerOnlyLink"
-                       href="@(hasCtaUrl ? initialPopup.CtaUrl : "javascript:void(0)")"
-                       class="inapp-banner-only-link @(hasCtaUrl ? "" : "no-cta")"
-                       data-popup-banner-cta="true">
-                        <img id="inAppBannerOnlyImg"
-                             src="@(initialPopup.ResolvedBgUrl ?? "")"
-                             alt="@initialPopup.Title"
-                             class="inapp-banner-only-img @(hasBgImage ? "" : "d-none")" />
-                    </a>
+                        <a id="inAppBannerOnlyLink"
+                           href="@(hasCtaUrl ? initialPopup.CtaUrl : "javascript:void(0)")"
+                           class="inapp-banner-only-link @(hasCtaUrl ? "" : "no-cta")"
+                           data-popup-banner-cta="true">
+                            <img id="inAppBannerOnlyImg"
+                                 src="@(initialPopup.ResolvedBgUrl ?? "")"
+                                 alt="@initialPopup.Title"
+                                 class="inapp-banner-only-img @(hasBgImage ? "" : "d-none")" />
+                        </a>
+                    </div>
 
                     <h5 id="inAppBannerOnlyTitle" class="inapp-banner-only-title mb-0">@initialPopup.Title</h5>
 
