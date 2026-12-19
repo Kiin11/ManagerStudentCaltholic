@@ -11,7 +11,10 @@ Dự án áp dụng mô hình **Monolithic MVC Architecture** kết hợp với 
 ### 1.2. Service Layer (Nghiệp vụ phức tạp)
 - **Đặc điểm:** Các logic đòi hỏi tính toán nhiều, đồng bộ dữ liệu hoặc giao tiếp ngoại vi được tách ra Service.
 - *Bằng chứng:* 
-  - `GradeCalculationService.cs` (tính điểm trung bình, công thức NCalc phân biệt `null` với `0.0`).
+  - `GradeCalculationService.cs` (tính điểm trung bình, công thức NCalc phân biệt `null` với `0.0`, overload bắt buộc cột & điểm chuyên cần `FEAT-P6-02`).
+  - `AttendanceScoreReviewService.cs`, `AttendanceHybridFormulaEngine.cs`, `RedisAttendanceReviewService.cs` (luồng 5 bước xem xét, dry-run Redis TTL 12h và chốt điểm Chuyên cần kèm `GradeAuditLog`).
+  - `InAppPopupService.cs` & `PopupBannerCacheService.cs` (đánh giá chiến dịch In-App Popup Banner theo lịch Mùa/Tuần UTC+7, cache metadata trên Redis và lưu đệm ảnh banner local-first trên đĩa).
+  - `RestoredDriveLogService.cs` (tải và giải nén tạm log từ Google Drive với TTL 10 phút).
   - `RedisAttendanceService.cs` (xử lý logic điểm danh trên Cache, kiểm tra phạm vi lớp/`StaffSelfActionGuard`, hỗ trợ `SessionMode`, tra cứu mã năm cũ, hoàn tác nguyên tử 5 giây và đồng bộ về DB).
   - `ClassCurriculumService.cs` (đọc nạp file kế hoạch `.xlsx/.docx/.csv/.md/.pdf` tối đa 15 MB có kiểm tra magic bytes, quản lý version ngày sửa, xuất Excel, tải `Stream` & đồng bộ `ClassLessonPlans` — `FEAT-P5-07`).
   - `StaffStudentLookupService.cs` (tìm kiếm đa khóa có lọc phạm vi lớp/khối và tổng hợp hồ sơ 360 độ thiếu nhi cho GLV/BĐH tại Trang chủ).
@@ -28,6 +31,7 @@ Dự án áp dụng mô hình **Monolithic MVC Architecture** kết hợp với 
   - Xuất báo cáo Excel (`GenerateClassExcelReportJobAsync`).
   - Đồng bộ điểm danh Write-Through trực tiếp từ `ScanCheckIn` / `SaveBatch` xuống Database trong cùng request, kết hợp Hangfire job dự phòng mỗi 2 phút.
   - Tự động đánh vắng học sinh cuối ngày.
+  - Đồng bộ ảnh banner popup đang hoạt động về đĩa cục bộ (`sync-daily-popup-banner-cache` lúc `00:00` UTC+7) và xóa vĩnh viễn ảnh banner đã xóa mềm trên Google Drive (`purge-deleted-popup-banners-drive` lúc `02:00` UTC+7).
 
 ## 2. Request Flow (Luồng xử lý dữ liệu)
 
@@ -52,7 +56,8 @@ Dự án áp dụng mô hình **Monolithic MVC Architecture** kết hợp với 
 ### Flow 5: Luồng Chuyển đổi Giao diện Mobile-First & Desktop (`FEAT-P5-02`)
 **HTTP Request** -> **Razor Layout (`Views/Shared/_Layout.cshtml`)** -> Gọi `Context.Request.IsMobileDevice()` (`HttpRequestExtensions.cs` kiểm tra query `?device=mobile|desktop`, Client Hint header `Sec-CH-UA-Mobile`, và Regex `User-Agent`):
 - **Nhánh `isMobile == true`:** Render `_LayoutMobileHeader.cshtml` (Header thu gọn + Offcanvas Menu tối ưu cuộn cảm ứng) + `.mobile-main-wrapper` + `_LayoutMobileBottomNav.cshtml` (Thanh điều hướng đáy cố định 5 phân khu, nút trung tâm Quét QR nổi, hỗ trợ Safe Area Inset iOS/Android).
-- **Nhánh `isMobile == false`:** Giữ nguyên toàn bộ cấu trúc Header, Master Workspace 5 phân khu, Sub-navigation và Footer của màn hình Desktop.
+- **Nhánh `isMobile == false`:** Sử dụng khung giao diện Desktop với Sidebar thu gọn/mở rộng (`#app-sidebar`, `wwwroot/css/desktop-sidebar.css`), Master Workspace, Sub-navigation và Footer.
+- Cả hai nhánh đều nhúng `_InAppPopupModal.cshtml` và `wwwroot/js/popup-banner.js` để hiển thị hàng đợi popup sự kiện từ `GET /Home/ActivePopup`.
 *(Bằng chứng: `HttpRequestExtensions.cs`, `_Layout.cshtml`, `_LayoutMobileHeader.cshtml`, `_LayoutMobileBottomNav.cshtml`, `mobile-layout.css`)*
 
 ### Flow 6: Luồng Quản lý Kế hoạch Lớp & Phiên bản Giáo án Theo Ngày Sửa (`FEAT-P5-07`)

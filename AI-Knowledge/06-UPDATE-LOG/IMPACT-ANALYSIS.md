@@ -1,106 +1,89 @@
 # BÁO CÁO PHÂN TÍCH TÁC ĐỘNG (IMPACT ANALYSIS REPORT)
 
 - **Dự án:** `ManagerStudentCaltholic`
-- **Thời gian phân tích:** `2026-11-24T12:20:00+07:00`
-- **Phạm vi đối chiếu:** `e183ccd` (`4589783` + docs `FEAT-P5-08`) ➔ `HEAD` (`e147f88`), kèm ghi chú khoảng nền `2a3263d..e183ccd` cho `03-CODE-INDEX/`.
+- **Thời gian phân tích:** `2026-12-19T09:22:00+07:00`
+- **Phạm vi đối chiếu:** `6e2b975` (`37a30f3` baseline sync) ➔ `HEAD` (`00c6049`), kèm ghi chú khoảng nền `2a3263d..37a30f3` cho `03-CODE-INDEX/`.
 
 ---
 
 ## 1. Phân loại Mức độ Ảnh hưởng Tổng thể
 
-### **Mức độ: HIGH (Ảnh hưởng diện rộng trên nhiều module, API, security & hiệu năng)**
+### **Mức độ: HIGH (Ảnh hưởng nhiều feature, module, database schema, routes công khai và layout toàn cục)**
 
 **Căn cứ kỹ thuật đã xác minh trong mã nguồn:**
-1. **Bổ sung 4 lớp nền tảng bảo mật & chuẩn hóa dùng chung xuyên suốt 21 Controllers và 17 Services:** `VietnamTimeHelper`, `AgeValidationHelper`, `FileUploadSecurityHelper`, `StaffSelfActionGuard`.
-2. **Thay đổi hợp đồng API / HTTP status & chữ ký Interface:**
-   - Breaking signature: `IClassCurriculumService.GetVersionFileAsync` đổi từ `byte[]` sang `Stream`.
-   - Overload mới có `ClaimsPrincipal` / `ClaimsPrincipal?`: `IRedisAttendanceService` (`ProcessQrCheckInViaRedisAsync`, `UndoScanCheckInAsync`), `IStaffStudentLookupService` (`SearchStudentsQuickAsync`, `GetRecentLookupsAsync`, thêm `CanCallerAccessStudentAsync`), `IGradeCalculationService` (`EvaluateGradeFormula` với `Dictionary<string, decimal?>`).
-   - Nhiều endpoint AJAX/MVC trước đây trả `200 JSON` lỗi hoặc `Forbid()` / `400` / `404` nay trả **`403 Forbidden`** hoặc **`429 TooManyRequests`** chuẩn xác (yêu cầu đồng bộ xử lý phía UI JS ở `ScanQr.cshtml`, `Attendance/Index.cshtml`, `offline-attendance.js`, `Lookup/Result.cshtml`).
-3. **Thay đổi chính sách bảo mật biên (Edge Security), Rate Limiting & Startup Config:** Bật `GlobalLimiter` (`200 req/min`), thu hẹp `KnownNetworks` cho `ForwardedHeaders`, thêm endpoint `/health`, đặt `RedisConnection = ""` và tắt mặc định `GoogleDrive:Enabled` / `DriveLogUpload:Enabled` trong `appsettings.json`.
-4. **Thay đổi cơ chế đồng bộ & hoàn tác Điểm danh (`RedisAttendanceService`, `AttendanceController.SyncOfflineQueue`, `offline-attendance.js`):** Khóa phân dải `ExecuteWithPartitionsFlushLockAsync`, idempotency key 24h `ATT:OFFLINE:IDEMP:*`, nâng IndexedDB lên `DB_VERSION = 2`.
+1. **Thay đổi Database Schema & `ParishDbContext`:** Thêm 4 bảng mới (`AttendanceGradingConfigs`, `AttendanceScoreAuditLogs`, `InAppPopups`, `InAppPopupBackgroundSchedules`) và unique partial indexes trên `GradeConfigurations` qua `ParishDbContext.cs` và 4 SQL scripts (`script/20261208_*.sql`, `20261218_*.sql`, `20261219_*.sql`).
+2. **Thay đổi hành vi nghiệp vụ Sổ điểm (`GradeCalculationService` & `GradesController`):** `GradesController.Index` chuyển sang gọi `CalculateSemesterAverage(..., requireAttendanceColumn: true)`, khiến lớp thiếu cột/điểm chuyên cần không tự tính ĐTB học kỳ hoặc gán trạng thái `"Chưa đủ cột (Thiếu Chuyên cần)"`. Bổ sung 9 endpoints `AttendanceScoreReview` và cấu hình Redis draft/dry-run.
+3. **Mở rộng bề mặt Route công khai & Media Proxy (`CloudMediaController`, `HomeController`, `PopupAdminController`):**
+   - `CloudMediaController.File` bổ sung `[AllowAnonymous]` và route `/media/{id:long}` để phục vụ ảnh `BANNER_BG` trực tiếp từ đĩa cục bộ qua `IPopupBannerCacheService.TryOpenLocalBanner` trước khi fallback sang Google Drive.
+   - `HomeController` bổ sung `[AllowAnonymous] ActivePopup` và `Privacy`.
+   - `PopupAdminController` bổ sung nhóm route `/Admin/Popups/*` cho `Admin` và `ExecutiveBoard`.
+4. **Thay đổi Layout Toàn cục (`_Layout.cshtml`, `_LayoutMobileHeader.cshtml`, `desktop-sidebar.css`):** Tái cấu trúc hoàn toàn điều hướng Desktop (`#app-sidebar`) và nhúng `_InAppPopupModal` + `popup-banner.js` trên mọi trang dùng `_Layout.cshtml`.
+5. **Thay đổi Background Jobs & Hạ tầng Lưu trữ:** Bổ sung 2 Hangfire RecurringJob (`00:00`, `02:00` UTC+7), 1 `BackgroundService` (`RestoredLogCleanupBackgroundService`), và thư mục `/app/PrivateUploads/restored_logs` trong `Dockerfile`.
 
 ---
 
 ## 2. Ma trận Phụ thuộc & Thành phần Bị Ảnh hưởng
 
 Quy ước bằng chứng:
-- **[Xác nhận được]**: Có lời gọi trực tiếp, kế thừa/DI hoặc tham chiếu cú pháp đã kiểm chứng tại dòng code cụ thể.
-- **[Suy luận kiến trúc]**: Tương tác gián tiếp qua Redis key, cấu hình hạ tầng ngoài repo (`parish-infra-config` / Nginx / Docker Compose), hoặc tệp không thuộc phạm vi mã nguồn C# của repo.
+- **[Xác nhận được]**: Có lời gọi trực tiếp, kế thừa/DI, tham chiếu Razor/JS hoặc cấu hình EF Core đã kiểm chứng trực tiếp trong mã nguồn.
+- **[Suy luận kiến trúc]**: Tương tác gián tiếp qua Redis key, thư mục ổ đĩa cục bộ, hoặc hành vi runtime giữa Client JS và Controller chưa có integration test tự động.
 
-### 2.1. Các Helper Nền tảng Mới & Test Suite
+### 2.1. Phân hệ Cột điểm Chuyên cần & Xem xét điểm (`FEAT-P6-02`)
 
-| Thành phần thay đổi | Thành phần gọi đến (Callers) | Thành phần được gọi (Callees) | Bằng chứng & Dòng code |
+| Thành phần thay đổi | Thành phần gọi đến (Callers) | Thành phần được gọi (Callees) | Bằng chứng & Vị trí |
 |---|---|---|---|
-| `VietnamTimeHelper` | `Program.cs` (`:178`), 12 Controllers (`Absence`, `Attendance`, `Facilities`, `Governance`, `LessonPlans`, `Lookup`, `MassCampaigns`, `ParentMessages`, `PublicRegistration`, `Sacraments`, `Users`), 11 Services (`AttendanceDispute`, `BackgroundExportJob`, `ClassCurriculum`, `ClassEvaluation`, `DriveLogUpload`, `LessonPlanImport`, `LogRetentionBackground`, `MassCampaign`, `ProfileHistory`, `RedisAttendance`, `SacramentEvaluation`, `StudentExcel`), 7 Razor Views, `LookupViewModels`, `StudentViewModel`, `VietnamTimeHelperTests` **[Xác nhận được]** | `System.TimeZoneInfo` (`Asia/Ho_Chi_Minh`, `SE Asia Standard Time`, custom UTC+7) **[Xác nhận được]** | `Services/VietnamTimeHelper.cs:7-71`; `Program.cs:178`; `VietnamTimeHelperTests.cs:14-35` |
-| `AgeValidationHelper` | `StudentViewModel.CalculateAgeAtDate` (`:74`), `AccountController` (`:450-452`), `GovernanceController` (`:299-311`), `StudentsController` (`:335-337,486-488,1091-1094`), `UsersController` (`:224-234,799-801`), `ProfileHistoryService` (`:308-362`), `AgeValidationTests` **[Xác nhận được]** | `System.DateTime.AddYears` **[Xác nhận được]** | `Services/AgeValidationHelper.cs:7-37` |
-| `FileUploadSecurityHelper` | `AbsenceController` (`:190,197`), `BackgroundJobsController` (`:203,209`), `LessonPlansController` (`:375-574`), `PublicRegistrationController` (`:372-537`), `StudentRegistrationsController` (`:146,154`), `StudentsController` (`:586,595`), `UsersController` (`:647,655`), `ClassCurriculumService` (`:249,624`), `LessonPlanImportService` (`:44`), `StudentExcelService` (`:126`), `SecurityHelpersTests` **[Xác nhận được]** | `System.IO.Path`, `System.IO.Stream` **[Xác nhận được]** | `Services/FileUploadSecurityHelper.cs:8-186` |
-| `StaffSelfActionGuard` | `AbsenceController` (`:503-504`), `AttendanceController` (`:176,247,386,1704,1778,2530`), `GradesController` (`:310,354`), `AttendanceDisputeService` (`:275-277`), `ClassEvaluationService` (`:386,441`), `MassCampaignService` (`:390,492,586`), `RedisAttendanceService` (`:849,1301,3111`), `SecurityHelpersTests` **[Xác nhận được]** | `ParishDbContext.Users` (`LinkedStudentId`, `StudentId`) **[Xác nhận được]** | `Services/StaffSelfActionGuard.cs:9-30` |
+| `IAttendanceScoreReviewService` / `AttendanceScoreReviewService` | `GradesController` (`:22,30`), `_Layout.cshtml` (`:4,10`), `_LayoutMobileHeader.cshtml` (`:4,8`), DI `ServiceCollectionExtensions` (`:227`), `AttendanceScoreReviewTests` **[Xác nhận được]** | `ParishDbContext`, `IRedisAttendanceReviewService`, `IGradeCalculationService`, `ICacheService`, `AttendanceHybridFormulaEngine`, `ILogger` **[Xác nhận được]** | `AttendanceScoreReviewService.cs:18-45`; `GradesController.cs:745-918`; `_Layout.cshtml:4-10` |
+| `IRedisAttendanceReviewService` / `RedisAttendanceReviewService` | `AttendanceScoreReviewService` (`:23,37`), DI (`:226`), `AttendanceScoreReviewTests` **[Xác nhận được]** | `StackExchange.Redis` (`IConnectionMultiplexer` via `_redisConnectionString`), `ConcurrentDictionary` fallback, `ILogger` **[Xác nhận được]** | `RedisAttendanceReviewService.cs:16-40`; `AttendanceScoreReviewTests.cs:214` |
+| `AttendanceHybridFormulaEngine` | `AttendanceScoreReviewService` (`:455,745,800`), `AttendanceScoreReviewTests` **[Xác nhận được]** | Pure C# calculation logic **[Xác nhận được]** | `AttendanceHybridFormulaEngine.cs:12`; `AttendanceScoreReviewTests.cs:63,121,426` |
+| `IGradeCalculationService` / `GradeCalculationService` | `GradesController.Index` (`:244,245,250,251`), `AttendanceScoreReviewService`, `AttendanceScoreReviewTests` **[Xác nhận được]** *(các caller cũ như `SacramentEvaluationService`, `PromotionEvaluationService`, `StaffStudentLookupService` tiếp tục dùng overload 2 tham số cũ)* | `GradeConfiguration.ScoreTypeAttendance` **[Xác nhận được]** | `IGradeCalculationService.cs:13-18`; `GradesController.cs:244-251` |
+| `GradesController` (Actions mới & `Index`) | `Views/Grades/AttendanceScoreReview.cshtml`, `wwwroot/js/attendance-score-review.js`, `Views/Grades/Index.cshtml`, `FeatureNavigationService` (`ACD_ATTENDANCE_SCORE_REVIEW`), `_Layout.cshtml`, `_LayoutMobileHeader.cshtml` **[Xác nhận được]** | `IAttendanceScoreReviewService`, `IGradeCalculationService`, `ParishDbContext`, `ICacheService`, `IClassEvaluationService` **[Xác nhận được]** | `GradesController.cs:19-36,244-299,743-920` |
+| `AttendanceGradingConfig` & `GradeAuditLog` | `ParishDbContext` (`DbSet`, `:77-78`), `AttendanceScoreReviewService`, `AttendanceScoreReviewTests` **[Xác nhận được]** | `AcademicYear`, `ClassRoom`, `Enrollment`, `GradeConfiguration`, `GradeRecord`, `User` **[Xác nhận được]** | `ParishDbContext.cs:77-78`; `AttendanceGradingConfig.cs`; `GradeAuditLog.cs` |
 
-### 2.2. Phân hệ Điểm danh QR, Offline Sync & Khiếu nại (`ATTENDANCE`, `FAST-QR`, `FEAT-P5-04`)
+### 2.2. Phân hệ In-App Popup Banner & Media Cache (`FEAT-EVT-POPUP`)
 
-| Thành phần thay đổi | Callers | Callees | Bằng chứng & Dòng code |
+| Thành phần thay đổi | Callers | Callees | Bằng chứng & Vị trí |
 |---|---|---|---|
-| `IRedisAttendanceService` / `RedisAttendanceService` | `AttendanceController` (`:22-2477`), `AbsenceController` (`:575-588`), `AttendanceWriteBehindBackgroundService` (`:198-273`), Hangfire `RecurringJob` trong `Program.cs` (`:182-214`), DI `ServiceCollectionExtensions` (`:208`) **[Xác nhận được]** | `ParishDbContext`, `ICacheService`, `IAttendanceFlushSignal`, `VietnamTimeHelper`, `StaffSelfActionGuard`, `GradeLevel.IsAfternoonSession`, `AttendanceTimeHelper`, `RedisAttendanceKeys`, `UserRole`, `AttendanceStatus` **[Xác nhận được]** | `IRedisAttendanceService.cs:42-65`; `RedisAttendanceService.cs:814-3283` |
-| `AttendanceController` | `Views/Attendance/Index.cshtml`, `ScanQr.cshtml`, `MonthlySummary.cshtml`, `wwwroot/js/offline-attendance.js` **[Xác nhận được]** | `IRedisAttendanceService`, `IAttendanceDisputeService`, `ICacheService`, `StaffSelfActionGuard`, `VietnamTimeHelper`, `ParishDbContext` **[Xác nhận được]** | `AttendanceController.cs:176-2538` |
-| `AttendanceDisputeService` | `AttendanceController` (`:2499,2538`), `LookupController` (`:177,500`), DI (`:212`) **[Xác nhận được]** | `ParishDbContext`, `IStudentCodeRolloverService`, `ICacheService`, `VietnamTimeHelper`, `StaffSelfActionGuard`, `GradeLevel.IsAfternoonSession` **[Xác nhận được]** | `AttendanceDisputeService.cs:31-483` |
-| `wwwroot/js/offline-attendance.js` | `Views/Attendance/Index.cshtml`, `Views/Attendance/ScanQr.cshtml`, `Views/Pwa/Index.cshtml` **[Xác nhận được]** | IndexedDB (`DB_VERSION = 2`, `students_cache`, `pending_scans`), `AttendanceController.SyncOfflineQueue` **[Xác nhận được]** | `offline-attendance.js`; `AttendanceViewModels.cs:343` |
+| `IInAppPopupService` / `InAppPopupService` | `HomeController.ActivePopup` (`:16,23,165`), `PopupAdminController` (`:32-548`), DI `ServiceCollectionExtensions` (`:231`) **[Xác nhận được]** | `ParishDbContext` (`InAppPopups`, `InAppPopupBackgroundSchedules`), `ICacheService` (`CacheKeys.ActivePopupConfig`), `PopupPriorityLevel` **[Xác nhận được]** | `InAppPopupService.cs:14-25`; `HomeController.cs:162-167`; `PopupAdminController.cs:32-548` |
+| `IPopupBannerCacheService` / `PopupBannerCacheService` | `CloudMediaController.File` (`:27,33,91`), `PopupAdminController` (`:32-548`), Hangfire `RecurringJob` trong `Program.cs` (`:218-229`), DI (`:232`) **[Xác nhận được]** | `ParishDbContext`, `IGoogleDriveStorageService` (`CheckFileExistsOnDriveAsync`, `EnsureLocalFileSyncedToDriveAsync`, `DeleteFileOnDriveOnlyAsync`), `IWebHostEnvironment`, `GoogleDriveOptions` **[Xác nhận được]** | `PopupBannerCacheService.cs:18-35`; `Program.cs:218-229`; `CloudMediaController.cs:89-95` |
+| `PopupAdminController` | `Views/Admin/PopupManager.cshtml`, `_Layout.cshtml` (`:502-503`), `_LayoutMobileHeader.cshtml` (`:186`) **[Xác nhận được]** | `IInAppPopupService`, `IPopupBannerCacheService`, `IGoogleDriveStorageService`, `ParishDbContext` **[Xác nhận được]** | `PopupAdminController.cs:17-620` |
+| `CloudMediaController.File` | `_InAppPopupModal.cshtml`, `wwwroot/js/popup-banner.js`, `PopupManager.cshtml` (ảnh `BANNER_BG` qua `/media/{id}` hoặc `/CloudMedia/File/{id}`) **[Xác nhận được]**; các Razor View cũ dùng `/CloudMedia/File/{id}` **[Suy luận kiến trúc]** | `ParishDbContext`, `IPopupBannerCacheService.TryOpenLocalBanner`, `IGoogleDriveStorageService.DownloadAsync` **[Xác nhận được]** | `CloudMediaController.cs:37-105` |
+| `HomeController.ActivePopup` & `Privacy` | `wwwroot/js/popup-banner.js` gọi `/Home/ActivePopup` **[Xác nhận được]** | `IInAppPopupService.GetActivePopupsForRequestAsync` **[Xác nhận được]** | `HomeController.cs:160-173` |
+| `InAppPopup` & `InAppPopupBackgroundSchedule` | `ParishDbContext` (`DbSet`, `:81-82`), `InAppPopupService`, `PopupBannerCacheService`, `PopupAdminController`, `PopupManagerViewModel` **[Xác nhận được]** | `CloudMediaFile` (`DefaultBgCloudFileId`, `CloudFileId`), `ISoftDelete` **[Xác nhận được]** | `InAppPopup.cs:78-170`; `ParishDbContext.cs:81-82` |
 
-### 2.3. Phân hệ Tra cứu 360, Hồ sơ, Lớp học & Học vụ (`FEAT-P5-01`, `FEAT-P6-01`, `Grades`, `Sacraments`)
+### 2.3. Phân hệ Admin Logs, Google Drive & Telemetry (`FEAT-P5-08` mở rộng)
 
-| Thành phần thay đổi | Callers | Callees | Bằng chứng & Dòng code |
+| Thành phần thay đổi | Callers | Callees | Bằng chứng & Vị trí |
 |---|---|---|---|
-| `IStaffStudentLookupService` / `StaffStudentLookupService` | `HomeController` (`:43,62,78,93,108,131,140`), DI (`:216`) **[Xác nhận được]** | `ParishDbContext`, `IGradeCalculationService`, `VietnameseStringHelper`, `GradeLevel.IsAfternoonSession`, `UserRole` **[Xác nhận được]** | `IStaffStudentLookupService.cs:12-17`; `StaffStudentLookupService.cs:59-772` |
-| `HomeController` (`StaffSearchSuggestions`, `StaffStudentLookup`, `StaffRecentLookups`, `StaffLookupOptions`) | `Views/Home/Index.cshtml`, `wwwroot/js/staff-student-lookup.js` **[Xác nhận được]** | `IStaffStudentLookupService`, `ICacheService` (`staff_lookup:student_360:{studentId}`), `IFeatureNavigationService`, `IDeviceStudentRecognitionService` **[Xác nhận được]** | `HomeController.cs:43-140` |
-| `IGradeCalculationService` / `GradeCalculationService` | `GradesController`, `LookupController`, `ParentMessagesController`, `PrintReportsController`, `ClassEvaluationService`, `ProfileHistoryService`, `PromotionEvaluationService`, `SacramentEvaluationService`, `StaffStudentLookupService`, `GradeAndSacramentLogicTests` **[Xác nhận được]** | `NCalc.Expression`, `GradeConfiguration` / `AttendanceScoreRule` **[Xác nhận được]** | `IGradeCalculationService.cs:32`; `GradeCalculationService.cs:27-135` |
-| `GradesController` & `ClassEvaluationService` | `Views/Grades/Index.cshtml` **[Xác nhận được]** | `ParishDbContext` (`ExecutionStrategy` + `Transaction`), `IGradeCalculationService`, `StaffSelfActionGuard`, `VietnamTimeHelper`, `GradeLevel.IsAfternoonSession` **[Xác nhận được]** | `GradesController.cs:49-670`; `ClassEvaluationService.cs:100-608` |
-| `SacramentsController` & `SacramentEvaluationService` | `Views/Sacraments/Index.cshtml`, `Evaluation.cshtml`, `PrintApprovalSheet.cshtml`, `GradeAndSacramentLogicTests` **[Xác nhận được]** | `ParishDbContext`, `IGradeCalculationService`, `VietnamTimeHelper`, `GradeLevel.IsAfternoonSession`, `ClosedXML` **[Xác nhận được]** | `SacramentsController.cs:59-1040`; `SacramentEvaluationService.cs:49-595` |
-| `PromotionEvaluationService` | `PromotionController` (`:89,90,109,266,267`) **[Xác nhận được]** | `ParishDbContext`, `IGradeCalculationService`, `IStudentPlacementService`, `AttendanceStatus` **[Xác nhận được]** | `PromotionEvaluationService.cs:107-316` |
-| `GradePermissionService` | `ServiceCollectionExtensions` (DI `:188`) **[Xác nhận được]** — chưa có controller/service nào gọi trong `HEAD` | `ParishDbContext`, `ICacheService`, `CacheKeys`, `GradeLevel.IsAfternoonSession` **[Xác nhận được]** | `GradePermissionService.cs:19-176` |
-| `AccountController`, `StudentsController`, `UsersController`, `GovernanceController`, `ProfileHistoryService`, `ClassesController`, `MassCampaignService` | Views tương ứng (`Account`, `Students`, `Users`, `Governance`, `Classes`, `MassCampaigns`) **[Xác nhận được]** | `AgeValidationHelper`, `VietnamTimeHelper`, `FileUploadSecurityHelper`, `StaffSelfActionGuard`, `ParishDbContext`, `ICacheService` (`CacheKeys.UserPrincipalState`) **[Xác nhận được]** | `AccountController.cs:450`; `UsersController.cs:224,799`; `GovernanceController.cs:299`; `StudentsController.cs:335-1094` |
+| `IRestoredDriveLogService` / `RestoredDriveLogService` + `RestoredLogCleanupBackgroundService` | `LogsController` (`:26,61,386-435,HealthStats`), DI `ServiceCollectionExtensions` (`:165-166`) **[Xác nhận được]** | `IServiceScopeFactory` (resolve `IGoogleDriveStorageService` / `ParishDbContext`), `IWebHostEnvironment` (`PrivateUploads/restored_logs`) **[Xác nhận được]** | `RestoredDriveLogService.cs:17-35,584-592`; `LogsController.cs:383-446` |
+| `IGoogleDriveStorageService` / `GoogleDriveStorageService` | `PopupBannerCacheService`, `CloudMediaController`, `PopupAdminController`, `GoogleDriveStorageServiceTests` **[Xác nhận được]** *(cùng các caller hiện hữu ở Phase 5.8)* | Google Drive v3 API, `CloudMediaFile`, `DriveFileCheckStatus` **[Xác nhận được]** | `IGoogleDriveStorageService.cs:14-16`; `GoogleDriveStorageService.cs:611-785` |
+| `SystemMetricsCollector` (`GetDetailedMemoryMetrics`, `GetDiskStorageMetrics`) | `LogsController.HealthStats` **[Xác nhận được]** | `System.Diagnostics.Process`, `System.GC`, `System.IO.DriveInfo` **[Xác nhận được]** | `SystemMetricsCollector.cs:117-175`; `LogsController.cs:836-855` |
+| `LogRetentionBackgroundService` | Hangfire / HostedService runtime **[Xác nhận được]** | Dọn `PrivateUploads/restored_logs` quá 10 phút **[Xác nhận được]** | `LogRetentionBackgroundService.cs` |
 
-### 2.4. Phân hệ Giáo án, Lưu trữ Google Drive, Media Proxy, Tuyển sinh & Hiệu năng (`FEAT-P5-07`, `FEAT-P5-08`)
+### 2.4. Giao diện Toàn cục & Điều hướng (`Desktop UI` & `Mobile UI`)
 
-| Thành phần thay đổi | Callers | Callees | Bằng chứng & Dòng code |
+| Thành phần thay đổi | Callers / Consumers | Phụ thuộc | Bằng chứng |
 |---|---|---|---|
-| `CloudMediaController.File` | Razor Views & Services tham chiếu `/CloudMedia/File/{id}` **[Suy luận kiến trúc]** | `ParishDbContext`, `IGoogleDriveStorageService` (`DownloadAsync`), `UserRole`, `GradeLevel.IsAfternoonSession` **[Xác nhận được]** | `CloudMediaController.cs:39-485` |
-| `IClassCurriculumService` / `ClassCurriculumService` | `LessonPlansController` (`:157-360`), DI (`:186`) **[Xác nhận được]** | `ParishDbContext`, `IGoogleDriveStorageService`, `FileUploadSecurityHelper`, `VietnamTimeHelper`, `ClosedXML`/`OpenXml`/`PdfPig` **[Xác nhận được]** | `IClassCurriculumService.cs:46`; `ClassCurriculumService.cs:210-1159` |
-| `LessonPlanImportService` | DI (`:185`), `FacilitiesController` (tiêm tại `:20,28,35` nhưng chưa thấy lệnh gọi method) **[Xác nhận được]** | `FileUploadSecurityHelper`, `VietnamTimeHelper`, `ClosedXML`/`OpenXml`/`PdfPig` **[Xác nhận được]** | `LessonPlanImportService.cs:14-207` |
-| `GoogleDriveStorageService` & `DriveLogUploadService` | `CloudMediaController`, `AbsenceController`, `AccountController`, `AnnouncementsController`, `FacilitiesController`, `LessonPlansController`, `LogsController`, `SacramentsController`, `StudentsController`, `ClassCurriculumService`, `LocalMediaMigrationService`, `DriveLogUploadBackgroundService` **[Xác nhận được]** | Google Drive v3 API, `ParishDbContext`, `IMemoryCache`, `VietnamTimeHelper`, `GoogleDriveOptions`, `DriveLogUploadOptions` **[Xác nhận được]** | `GoogleDriveStorageService.cs:28-1119`; `DriveLogUploadService.cs:17-320` |
-| `LogRetentionBackgroundService` & `BackgroundExportJobService` & `StudentExcelService` & `LogsController` & `BackgroundJobsController` | `ServiceCollectionExtensions` (`:183,199-201`), Hangfire enqueue (`BackgroundJobsController:64-187`), `StudentsController`, `ClassesController`, `Views/Logs/Index.cshtml` **[Xác nhận được]** | `StudentExcelService.ExportClassListToStreamAsync` (`BackgroundExportJobService:68-74` ép kiểu tường minh!), `FileUploadSecurityHelper`, `VietnamTimeHelper`, `ParishDbContext`, `XLWorkbook` **[Xác nhận được]** | `ServiceCollectionExtensions.cs:183-201`; `BackgroundExportJobService.cs:36-329`; `StudentExcelService.cs:13-407`; `LogsController.cs` |
-| `LookupController`, `AbsenceController`, `PublicRegistrationController`, `StudentRegistrationsController` | `Views/Lookup/*`, `Views/PublicRegistration/*` **[Xác nhận được]** | `ICacheService` (Redis lockout keys `lookup:fail:*`, `absence:fail:*`, `pubreg:fail:*`), `IAttendanceDisputeService`, `IImageOptimizationService`, `FileUploadSecurityHelper`, `VietnamTimeHelper`, `StaffSelfActionGuard` **[Xác nhận được]** | `LookupController.cs`; `AbsenceController.cs`; `PublicRegistrationController.cs` |
-
-### 2.5. Hạ tầng Pipeline, Rate Limiter & Container
-
-| Thành phần thay đổi | Callers / Consumers | Callees / Phụ thuộc | Bằng chứng & Dòng code |
-|---|---|---|---|
-| `Program.cs` (`/health`, startup warnings, `VietnamTimeZone`) & `ServiceCollectionExtensions.AddReverseProxyConfiguration` & `SecurityExtensions.AddAppRateLimiter` | Kestrel HTTP pipeline, Docker `HEALTHCHECK` (`Dockerfile:92`), Hangfire recurring jobs (`Program.cs:182-214`) **[Xác nhận được]**; Nginx reverse proxy & `parish-infra-config` **[Suy luận kiến trúc]** | `IConfiguration` (`ReverseProxy:*`, `ConnectionStrings:*`), `VietnamTimeHelper`, `System.Threading.RateLimiting` **[Xác nhận được]** | `Program.cs:42,46,108-131,178,216`; `ServiceCollectionExtensions.cs:63-153`; `SecurityExtensions.cs:17-161` |
+| `_Layout.cshtml` & `wwwroot/css/desktop-sidebar.css` & `_LayoutMobileHeader.cshtml` | Tất cả MVC Views sử dụng `_Layout.cshtml` **[Xác nhận được]** | `IAttendanceScoreReviewService`, `_InAppPopupModal.cshtml`, `popup-banner.js`, `PopupAdminController`, `GradesController.AttendanceScoreReview` **[Xác nhận được]** | `_Layout.cshtml:4-57,258-604,1124-1128`; `_LayoutMobileHeader.cshtml:4-187` |
 
 ---
 
 ## 3. Các Feature và Module Bị Ảnh hưởng (Có Bằng chứng)
 
-| Module / Feature | Mức độ Ảnh hưởng | Tóm tắt Tác động (Xác nhận từ mã nguồn) |
+| Module / Feature | Mức độ Ảnh hưởng | Tác động Xác nhận Từ Mã Nguồn |
 |---|---|---|
-| **Module `Attendance` & `FAST-QR` / `FEAT-P5-04`** | **HIGH** | Siết phân quyền từng action + `StaffSelfActionGuard`, idempotency offline `ATT:OFFLINE:IDEMP:*` + xử lý `23505`, khóa nguyên tử khi hoàn tác (`ClassFlushLock -> ClassSheetLock`) + grace `15s` + audit `QR_UNDO`, IndexedDB `v2`, sửa múi giờ VN và DOM XSS. |
-| **Module `Grades` & `Sacraments` & `Promotion`** | **HIGH** | Bọc transaction + kiểm tra `IsGradeLocked` & `IsCurrent`, sửa null vs `0.0` trong `EvaluateGradeFormula`, sửa lỗi chia `0` (`NaN`) khi 0 buổi Chúa Nhật, khóa IDOR `batchId`/`grade` cho `BranchHead`, chặn tự chấm điểm `LinkedStudentId`, chống XSS. |
-| **Module `Staff Quick Lookup` (`FEAT-P5-01`)** | **HIGH** | Bắt buộc `[Authorize(Policy = "RequireStaff")]`, lọc phạm vi truy cập lớp/khối trong `StaffStudentLookupService` trước khi đọc/trả cache `staff_lookup:student_360:{studentId}`, thoát inline `onclick` XSS trong `staff-student-lookup.js`. |
-| **Module `CloudMedia` & `Log Backjob` (`FEAT-P5-08`)** | **HIGH** | Khóa IDOR `AVATAR` trong `CloudMediaController`, `CSP: sandbox` cho PDF & `attachment` cho `ABSENCE_DOC`, tách default secrets/enabled sang cấu hình môi trường (`Options` mặc định `false`), giới hạn `30 MB` / 64-stripe lock / `200 MB` log, dọn `tmp_logs` & `cloud_tmp` >2h, sửa đăng ký singleton trùng `LogRetentionBackgroundService`. |
-| **Module `LessonPlans` (`FEAT-P5-07`) & `Facilities`** | **HIGH** | Đổi `IClassCurriculumService.GetVersionFileAsync` sang trả `Stream`, chặn IDOR `versionId` khác `documentId` & `ClassRoom == null`, kiểm tra magic bytes + giới hạn 15 MB, escape HTML modal lịch sử phiên bản & lịch phòng học. |
-| **Module `UserAccount`, `Classes`, `Students` (`FEAT-P6-01`)** | **HIGH** | Thống nhất kiểm tra >= 18 tuổi (`AgeValidationHelper` chuẩn năm nhuận `29/02`) trên cả tạo/nâng cấp ở `UsersController` & `GovernanceController`, chặn self-edit ngày sinh/ngày tuyên hứa ở `AccountController`, chặn gán `Parent` làm GV, siết `GetAvailableTeachers`. |
-| **Module `Public Lookup` (`/TraCuu`), `Absence`, `PublicRegistration`** | **HIGH** | Khóa brute-force phân tán bằng `ICacheService` (`IP` + `IP+Code`), gộp lỗi chung chống enumeration, thêm `WebsiteUrlHoneypot`, chặn trùng/quá 5 đơn nghỉ phép, re-encode ảnh JPG/PNG sang WebP, stream `PhysicalFile` kèm `CSP: sandbox`. |
-| **Hạ tầng `Security`, `RateLimiter`, `Docker`, `BackgroundJobs`, `Logs`** | **HIGH** | Bật `GlobalLimiter` (`200 req/min`), cấu hình `ReverseProxy` qua `appsettings.json`, thêm `/health` + `HEALTHCHECK`, tối ưu RAM khi đọc log/xuất Excel toàn xứ (`PhysicalFile`, `FileStream`, SQL `GroupBy`), dọn tệp trùng ở root. |
+| **Module `Grades` & `FEAT-P6-02`** | **HIGH** | Thêm luồng xem xét/chạy thử Redis/chốt điểm chuyên cần (`AttendanceScoreReview`), thay đổi hành vi `GradesController.Index` bắt buộc có điểm chuyên cần khi tính ĐTB HK, thêm 2 bảng DB và 9 actions. |
+| **Feature mới `FEAT-EVT-POPUP` & `CloudMedia`** | **HIGH** | Bổ sung toàn bộ hệ thống Popup Banner sự kiện theo Mùa/Tuần, 2 bảng DB, `PopupAdminController`, `HomeController.ActivePopup`, 2 Hangfire jobs, mở `[AllowAnonymous]` cho `CloudMediaController.File` riêng `BANNER_BG` kèm route `/media/{id:long}` đọc local disk cache. |
+| **Module `Admin Logs` (`FEAT-P5-08`)** | **MEDIUM** | Bổ sung khôi phục & xem tạm log nén từ Google Drive (TTL 10 phút tại `restored_logs`), `RestoredLogCleanupBackgroundService`, hiển thị chi tiết RAM/Disk trong `Logs/Index` & `HealthStats`, và 5 unit test cho `GoogleDriveStorageService`. |
+| **Giao diện Desktop & Navigation (`_Layout`, `FeatureNavigationService`)** | **MEDIUM** | Tái thiết kế sidebar Desktop (`desktop-sidebar.css`), bổ sung card `ACD_ATTENDANCE_SCORE_REVIEW`, menu `PopupAdmin`, và nhúng `_InAppPopupModal` toàn cục. |
+| **Module `Home` (`/Home/Privacy`)** | **LOW** | Bổ sung action `Privacy` và `Views/Home/Privacy.cshtml`. |
 
 ---
 
 ## 4. Thông tin Thiếu & Cần Xác minh (`NEEDS_VERIFICATION`)
 
-1. **Hạ tầng triển khai ngoài repository (`parish-infra-config`, `docker-compose.yml`, `nginx/default.conf`):**
-   - Trong repo hiện không còn `docker-compose.yml` hay `nginx/default.conf` (đã tách ra `parish-infra-config`). Chưa có source trong workspace để xác nhận thực tế: cấu hình `SSL Mode=VerifyCA`/`VerifyFull` của PostgreSQL, cờ `--requirepass` trên container Redis, và dải mạng Docker thực tế của container Nginx so với mặc định `172.16.0.0/12` trong `appsettings.json`.
-2. **Khoảng chênh `03-CODE-INDEX/` từ `2a3263d` đến `e183ccd`:**
-   - Trong `KNOWLEDGE-BASELINE.json`, `lastIndexedCommit` vẫn là `2a3263d` (trong khi `lastFeatureSyncCommit` là `4589783`). Khi cập nhật `03-CODE-INDEX/*.jsonl`, cần xác minh/quét đầy đủ cả các symbol/route phát sinh từ Phase 6/7 (`2a3263d..4589783`) ngoài phần diff `e183ccd..HEAD` để tránh thiếu mục lục.
-3. **Quan hệ thực thi runtime với `IGradePermissionService` & `ILessonPlanImportService`:**
-   - Cả hai service đều được đăng ký DI trong `ServiceCollectionExtensions.cs` (`:185,188`) và đã được sửa trong `Fix-Sec-Inf`, nhưng qua tìm kiếm tĩnh trên `HEAD`: `IGradePermissionService` hiện không có caller nào ngoài DI; `ILessonPlanImportService` chỉ được inject vào `FacilitiesController` nhưng không có lời gọi method. Cần xác nhận giữ lại làm service dự phòng hay tích hợp về sau.
-4. **Tính tương thích môi trường Production khi đổi mặc định `Options` (`997507f`):**
-   - Vì `GoogleDriveOptions.Enabled` và `DriveLogUploadOptions.Enabled` đổi mặc định về `false`, và `ConnectionStrings:RedisConnection` đổi về `""`, các môi trường triển khai bắt buộc phải truyền biến môi trường tương ứng nếu muốn kích hoạt Google Drive và Redis.
-5. **Kiểm thử tích hợp HTTP / DB thực tế (`PostgreSQL` + `Redis`):**
-   - Trong repo mới có `41` unit tests (`tests/ManagerStudentCaltholic.Tests` dùng InMemory EF / logic thuần); chưa có integration test chạy với PostgreSQL (kiểm tra ngoại lệ `23505`) và Redis thật (`ATT:OFFLINE:IDEMP:*`, `ClassFlushLock`, `RateLimiter`).
+1. **Tình trạng thực thi SQL Scripts trên PostgreSQL thực tế:**
+   - Có 4 SQL scripts mới trong `script/` (`20261208_*`, `20261218_*`, `20261219_*`) nhưng không có EF Core Migration tương ứng trong `Migrations/`. Cần xác nhận các script này đã được chạy trên môi trường đích trước khi vận hành.
+2. **Khoảng chênh `03-CODE-INDEX/` từ `2a3263d` đến `37a30f3`:**
+   - `KNOWLEDGE-BASELINE.json` vẫn giữ `lastIndexedCommit = "2a3263d"`. Đợt cập nhật Knowledge tiếp theo cần quét cả phần tồn đọng `2a3263d..37a30f3` lẫn các thành phần mới trong `6e2b975..00c6049`.
+3. **Kiểm thử tích hợp cho `FEAT-EVT-POPUP` và `RestoredDriveLogService`:**
+   - Trong `tests/ManagerStudentCaltholic.Tests/` đã có test cho `AttendanceScoreReview` và `GoogleDriveStorageService`, nhưng chưa có unit/integration test cho `InAppPopupService`, `PopupBannerCacheService`, `PopupAdminController`, `CloudMediaController` (`BANNER_BG`), và `RestoredDriveLogService`.

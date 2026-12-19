@@ -1,9 +1,9 @@
 {
   "solution": "ManagerStudentCaltholic",
   "lastIndexedCommit": "2a3263d",
-  "lastFeatureSync": "Fix-Sec-Inf (PR #99) + OAuth2 Drive (37a30f3)",
-  "lastFeatureSyncCommit": "37a30f3",
-  "lastUpdatedAt": "2026-11-24T12:32:00+07:00",
+  "lastFeatureSync": "FEAT-P6-02 + Upgrade Dashboard Admin + FEAT-EVT-POPUP (00c6049)",
+  "lastFeatureSyncCommit": "00c6049",
+  "lastUpdatedAt": "2026-12-19T09:22:15+07:00",
   "status": "completed",
-  "notes": "Incremental sync for PR #96 (997507f), PR #99 (Fix-Sec-Inf merged at e147f88), and OAuth2 Refresh Token Drive auth (37a30f3) on main applied across 00-OVERVIEW/, 01-MODULES/, 03-CODE-INDEX/, 04-INTEGRATIONS/, 05-FEATURES/, and 06-UPDATE-LOG/. Full repository 03-CODE-INDEX re-scan from 2a3263d..4589783 (Phase 6/7 intermediate symbols/routes) remains tracked in PENDING-UPDATES.md."
+  "notes": "Incremental sync for PR #100/#101 (desktop_taskbar_layout), PR #102/#103 (FEAT-P6-02), PR #104 (Home/Privacy), 2399cfe (Upgrade Dashboard Admin / RestoredDriveLogService), and PR #105 + follow-ups (FEAT-EVT-POPUP up to 00c6049) applied across 00-OVERVIEW/, 02-DATABASE/, 03-CODE-INDEX/, 04-INTEGRATIONS/, 05-FEATURES/, and 06-UPDATE-LOG/. Intermediate 2a3263d..37a30f3 full re-scan remains tracked in PENDING-UPDATES.md."
 }

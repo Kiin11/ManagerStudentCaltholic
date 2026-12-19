@@ -1622,6 +1622,82 @@
                                                            "GradeRecordId",
                                                            "CreatedAt"
                                                        ]
+                                       },
+                                       {
+                                           "tableName":  "InAppPopups",
+                                           "columns":  [
+                                                           "Id",
+                                                           "Title",
+                                                           "ContentHtml",
+                                                           "CtaText",
+                                                           "CtaUrl",
+                                                           "TargetAudience",
+                                                           "DismissPolicy",
+                                                           "BgScheduleMode",
+                                                           "PriorityLevel",
+                                                           "DefaultBgCloudFileId",
+                                                           "StartDate",
+                                                           "EndDate",
+                                                           "Version",
+                                                           "IsActive",
+                                                           "CreatedAt",
+                                                           "UpdatedAt",
+                                                           "UpdatedBy",
+                                                           "IsDeleted",
+                                                           "DeletedAt"
+                                                       ],
+                                           "primaryKeys":  [
+                                                               "Id"
+                                                           ],
+                                           "foreignKeys":  [
+                                                               {
+                                                                   "column":  "DefaultBgCloudFileId",
+                                                                   "principalTable":  "CloudMediaFiles",
+                                                                   "principalColumn":  "Id"
+                                                               }
+                                                           ],
+                                           "indexes":  [
+                                                           "IsDeleted",
+                                                           "IsActive",
+                                                           "IsActive, StartDate, EndDate",
+                                                           "PriorityLevel",
+                                                           "DefaultBgCloudFileId"
+                                                       ]
+                                       },
+                                       {
+                                           "tableName":  "InAppPopupBackgroundSchedules",
+                                           "columns":  [
+                                                           "Id",
+                                                           "PopupId",
+                                                           "ScheduleType",
+                                                           "Label",
+                                                           "CloudFileId",
+                                                           "StartDate",
+                                                           "EndDate",
+                                                           "IsoWeekNumber",
+                                                           "SortOrder",
+                                                           "CreatedAt"
+                                                       ],
+                                           "primaryKeys":  [
+                                                               "Id"
+                                                           ],
+                                           "foreignKeys":  [
+                                                               {
+                                                                   "column":  "PopupId",
+                                                                   "principalTable":  "InAppPopups",
+                                                                   "principalColumn":  "Id"
+                                                               },
+                                                               {
+                                                                   "column":  "CloudFileId",
+                                                                   "principalTable":  "CloudMediaFiles",
+                                                                   "principalColumn":  "Id"
+                                                               }
+                                                           ],
+                                           "indexes":  [
+                                                           "PopupId, ScheduleType, SortOrder",
+                                                           "IsoWeekNumber",
+                                                           "CloudFileId"
+                                                       ]
                                        }
                                    ]
                     }

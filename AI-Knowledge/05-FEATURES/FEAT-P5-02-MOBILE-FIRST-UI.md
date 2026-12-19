@@ -19,8 +19,8 @@ Thiết kế trải nghiệm chuyên biệt cho trình duyệt di động và PW
 | Tầng | File Path | Symbol / Thành phần | Vai trò |
 |---|---|---|---|
 | **Extension** | `Extensions/HttpRequestExtensions.cs` | `HttpRequestExtensions.IsMobileDevice(this HttpRequest)` | Nhận diện thiết bị Mobile từ HTTP Request |
-| **Layout** | `Views/Shared/_Layout.cshtml` | `@if (isMobile)` / `else` | Nhánh chuyển đổi giao diện Mobile-First vs Desktop |
-| **Partial View** | `Views/Shared/_LayoutMobileHeader.cshtml` | Mobile Compact Header & Offcanvas | Header thu gọn (54px) và ngăn kéo menu phải tối ưu cuộn |
+| **Layout** | `Views/Shared/_Layout.cshtml` | `@if (isMobile)` / `else` | Nhánh chuyển đổi giao diện Mobile-First vs Desktop (nhánh `else` sử dụng `wwwroot/css/desktop-sidebar.css` cho `#app-sidebar` thu gọn/mở rộng) |
+| **Partial View** | `Views/Shared/_LayoutMobileHeader.cshtml` | Mobile Compact Header & Offcanvas | Header thu gọn (54px) và ngăn kéo menu phải tối ưu cuộn (gồm lối tắt `Grades/AttendanceScoreReview` theo `CanAccessPageAsync` và `PopupAdmin/Index` cho BĐH/Admin) |
 | **Partial View** | `Views/Shared/_LayoutMobileBottomNav.cshtml` | Mobile Bottom Navigation Bar | Thanh điều hướng đáy 5 phân khu & dải Sub-module Pills cuộn ngang |
 | **Stylesheet** | `wwwroot/css/mobile-layout.css` | Mobile-First CSS Rules | Safe Area Insets, 44x44px touch target, GPU scroll optimization, hệ thống thẻ/lưới dữ liệu Mobile (`.mobile-card-list`, `.mobile-data-card`, `.mobile-data-grid-*`) |
 | **Data Views** | `Views/Dashboard/Index.cshtml`, `Views/Sacraments/Index.cshtml`, `Views/AcademicYears/Index.cshtml`, `Views/Grades/Index.cshtml`, `Views/Promotion/Index.cshtml`, `Views/Governance/Index.cshtml`, `Views/Students/Index.cshtml` | Nhánh `@if (isMobile)` | Hiển thị danh sách nhiều cột dạng thẻ/lưới chuyên biệt trên Mobile thay cho bảng rộng, giữ nguyên bảng Desktop tại nhánh `else` |

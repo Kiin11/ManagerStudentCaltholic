@@ -2,6 +2,19 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Đồng bộ `FEAT-EVT-POPUP`, `Upgrade Dashboard Admin`, `Desktop Sidebar` & `FEAT-P6-02` (`6e2b975..00c6049`)
+- **Thời gian cập nhật:** `2026-12-19T09:22:15+07:00`
+- **Commit mục tiêu:** `00c6049` (`fix button close inapp banner`)
+- **Phạm vi đồng bộ:**
+  - `05-FEATURES/FEAT-EVT-POPUP-INAPP-BANNER.md` *(NEW FILE)*: Đặc tả đầy đủ In-App Popup Banner sự kiện & Lịch ảnh nền Mùa/Tuần (`InAppPopup`, `InAppPopupBackgroundSchedule`, `PopupAdminController`, `InAppPopupService`, `PopupBannerCacheService`, `HomeController.ActivePopup`, `CloudMediaController` route `/media/{id:long}` `[AllowAnonymous]` cho `BANNER_BG`, 2 Hangfire RecurringJobs `00:00` & `02:00` UTC+7).
+  - `05-FEATURES/FEAT-P5-08-GOOGLE-DRIVE-STORAGE-AND-LOG-BACKJOB.md` & `05-FEATURES/FEAT-P5-02-MOBILE-FIRST-UI.md`: Bổ sung `GoogleDriveStorageService` methods mới, `GoogleDriveStorageServiceTests`, `desktop-sidebar.css` và các menu mới trên `_LayoutMobileHeader.cshtml`.
+  - `02-DATABASE/` (`DATABASE-OVERVIEW.md`, `TABLE-INDEX.json`, `TABLE-RELATIONSHIPS.md`): Bổ sung `InAppPopups` & `InAppPopupBackgroundSchedules` (`48 DbSets`), cập nhật quan hệ `FEAT-P6-02` & `FEAT-EVT-POPUP` và Mermaid ERD.
+  - `00-OVERVIEW/` (`PROJECT.md`, `ARCHITECTURE.md`, `SOURCE-INVENTORY.md`, `PROJECT-INVENTORY.json`) & `04-INTEGRATIONS/` (`INTEGRATION-OVERVIEW.md`, `EXTERNAL-APIS.md`) & `AI-KNOWLEDGE-STRUCTURE.md`: Đồng bộ 31 tệp mới (`240` tệp trong `SOURCE-INVENTORY.md`), 2 Hangfire jobs mới, `RestoredLogCleanupBackgroundService`, `CacheKeys.ActivePopupConfig` (`system:active_popup_config`) và `Desktop Sidebar`.
+  - `03-CODE-INDEX/*.jsonl`: Bổ sung `31` file mới vào `FILE-INDEX.jsonl`, `25` symbol mới vào `SYMBOL-INDEX.jsonl`, `26` route mới vào `ROUTE-INDEX.jsonl` và `12` cạnh phụ thuộc mới vào `DEPENDENCY-INDEX.jsonl`.
+  - `06-UPDATE-LOG/`: Cập nhật `CHANGE-ANALYSIS.md`, `IMPACT-ANALYSIS.md`, `KNOWLEDGE-UPDATE-PLAN.md`, `AFFECTED-FILES.json`, `KNOWLEDGE-BASELINE.json`, `UPDATE-LOG.md`, `PENDING-UPDATES.md` và `UPDATE-REPORT.md`.
+
+---
+
 ### Phiên cập nhật: Hoàn tất triển khai `FEAT-P6-02` — Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (`TASK-ATT-01` ➔ `TASK-ATT-07`)
 - **Thời gian cập nhật:** `2026-12-08T09:57:00+07:00`
 - **Mục tiêu:** Triển khai đầy đủ 7 sub-tasks (`TASK-ATT-01` ➔ `TASK-ATT-07`) của tính năng Xem xét, Gợi ý & Chốt điểm Chuyên cần vào Bảng điểm Học kỳ trên cả Web App (Desktop) và Web Mobile (Mobile-First).

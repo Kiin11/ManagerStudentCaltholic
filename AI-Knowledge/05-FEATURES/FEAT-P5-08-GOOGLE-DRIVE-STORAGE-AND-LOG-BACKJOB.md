@@ -1,8 +1,8 @@
 # FEATURE SPECIFICATION: LƯU TRỮ TỆP ĐÁM MÂY GOOGLE DRIVE, TỐI ƯU ẢNH WEBP & BACKJOB NÉN LOG (`FEAT-P5-08`)
 
-> **Trạng thái:** COMPLETED (`Phase-F5.8`, commit `4589783`)  
-> **Module:** `CloudStorage` / `Logging` / `LessonPlans` / `Facilities` / `UserAccount` / `Sacraments` / `Notification` / `Attendance`  
-> **Mức độ truy cập:** Proxy `/CloudMedia/File/{id}` xác thực Hybrid (`Cookie` + `JWT Bearer`) kèm phân quyền chi tiết theo 7 `Category`; Quản trị `/Admin/Logs/*` yêu cầu `UserRole.Admin`  
+> **Trạng thái:** COMPLETED (`Phase-F5.8`, commit `4589783`, mở rộng `FEAT-EVT-POPUP` & `2399cfe`)  
+> **Module:** `CloudStorage` / `Logging` / `LessonPlans` / `Facilities` / `UserAccount` / `Sacraments` / `Notification` / `Attendance` / `PopupAdmin`  
+> **Mức độ truy cập:** Proxy `/CloudMedia/File/{id}` (và `/media/{id:long}`) xác thực Hybrid (`Cookie` + `JWT Bearer`) kèm phân quyền chi tiết theo Category (`[AllowAnonymous]` riêng cho `BANNER_BG`); Quản trị `/Admin/Logs/*` yêu cầu `UserRole.Admin`  
 > **Bảng Database Tác Động:** `CloudMediaFiles` *(mới)* và các khóa ngoại nullable (`ON DELETE SET NULL`) trên `ClassLessonDocuments`, `ClassCurriculumDocuments`, `ClassCurriculumVersions`, `RoomIncidentReports`, `Students`, `Users` (script pgAdmin: `script/20261123_CloudMediaFiles_GoogleDrive_FeatP5_08.sql`)
 
 ---
@@ -40,7 +40,8 @@ Khi vận hành ứng dụng trên Docker Alpine container có giới hạn RAM/
 | **Interface** | `Interface/Services/IDriveLogUploadService.cs` | `IDriveLogUploadService` | Hợp đồng chạy chu kỳ upload log và lấy lịch sử upload log |
 | **Interface** | `Interface/Services/IRestoredDriveLogService.cs` | `IRestoredDriveLogService` | Hợp đồng tải lại log từ Drive, giải nén streaming vào `PrivateUploads/restored_logs` và tự xóa sau 10 phút |
 | **Interface** | `Interface/Services/ILocalMediaMigrationService.cs` | `ILocalMediaMigrationService` | Hợp đồng chạy di chuyển dữ liệu cục bộ cũ lên Drive (`DryRun` / thật) |
-| **Service** | `Services/GoogleDriveStorageService.cs` | `GoogleDriveStorageService` | Quản lý `DriveService` theo mtime key, cache thư mục 30p, Resumable Upload, `LOCAL_FALLBACK`, download/delete |
+| **Service** | `Services/GoogleDriveStorageService.cs` | `GoogleDriveStorageService` | Quản lý `DriveService` theo mtime key, cache thư mục 30p, Resumable Upload, `LOCAL_FALLBACK`, download/delete, `CheckFileExistsOnDriveAsync`, `EnsureLocalFileSyncedToDriveAsync`, `DeleteFileOnDriveOnlyAsync` |
+| **Test** | `tests/ManagerStudentCaltholic.Tests/GoogleDriveStorageServiceTests.cs` | `GoogleDriveStorageServiceTests` | 5 unit tests xUnit kiểm tra `IsNonRetryableDriveException` và `GetHealthStatusAsync` (ServiceAccount vs OAuth2) |
 | **Service** | `Services/ImageOptimizationService.cs` | `ImageOptimizationService` | Kiểm tra magic bytes + `Image.IdentifyAsync`, resize, xóa EXIF/IPTC/XMP, mã hóa WebP |
 | **Service** | `Services/DriveLogUploadService.cs` | `DriveLogUploadService` | Quét `logs/*.log`, bảo vệ log đang ghi, nén GZip streaming, upload lên Drive và dọn log cũ |
 | **Service / Worker** | `Services/RestoredDriveLogService.cs` | `RestoredDriveLogService`, `RestoredLogCleanupBackgroundService` | Tải & giải nén `.log.gz` từ Drive (cap 200 MB), quản lý TTL 10 phút và quét xóa tự động mỗi 30 giây |

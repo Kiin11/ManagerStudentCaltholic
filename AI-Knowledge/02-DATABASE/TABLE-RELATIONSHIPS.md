@@ -54,7 +54,18 @@ Quan hệ giữa các bảng được xác minh qua Fluent API cấu hình trong
 - **RoomIncidentReports ↔ CloudMediaFiles (n-1, Optional):** Khóa ngoại `CloudImageFileId`. DeleteBehavior: `SetNull`. Index trên `CloudImageFileId`.
 - **Students ↔ CloudMediaFiles (n-1, Optional):** Khóa ngoại `AvatarCloudFileId`. DeleteBehavior: `SetNull`. Index trên `AvatarCloudFileId`.
 - **Users ↔ CloudMediaFiles (n-1, Optional):** Khóa ngoại `AvatarCloudFileId`. DeleteBehavior: `SetNull`. Index trên `AvatarCloudFileId`.
-- **Liên kết đa hình theo `(EntityName, EntityId)` (không có FK cứng ở DB):** Phục vụ tệp đính kèm của `Announcement` (`ANNOUNCEMENT_DOC`), `StudentSacramentRecord` (`SACRAMENT_DOC`), `AbsenceRequest` (`ABSENCE_DOC`), `SystemLog` (`SYSTEM_LOG`) và `LegacyOrphan` (`LESSON_PLAN`).
+- **Liên kết đa hình theo `(EntityName, EntityId)` (không có FK cứng ở DB):** Phục vụ tệp đính kèm của `Announcement` (`ANNOUNCEMENT_DOC`), `StudentSacramentRecord` (`SACRAMENT_DOC`), `AbsenceRequest` (`ABSENCE_DOC`), `SystemLog` (`SYSTEM_LOG`), `LegacyOrphan` (`LESSON_PLAN`) và `InAppPopup` (`BANNER_BG`).
+
+## 9. Attendance Score Review & Audit (`FEAT-P6-02`)
+- **AttendanceGradingConfigs ↔ AcademicYears, Classes (n-1):** Khóa ngoại `AcademicYearId`, `ClassRoomId`. Unique index trên `(AcademicYearId, ClassRoomId, Semester)`.
+- **AttendanceGradingConfigs ↔ Users (n-1, Optional):** Khóa ngoại `UpdatedByUserId`.
+- **AttendanceScoreAuditLogs (`GradeAuditLog`) ↔ Enrollments, GradeConfigurations (n-1):** Khóa ngoại `EnrollmentId` (`Cascade`), `GradeConfigurationId` (`Cascade`).
+- **AttendanceScoreAuditLogs ↔ GradeRecords, Users (n-1, Optional):** Khóa ngoại `GradeRecordId` (`SetNull`), `UpdatedByUserId` (`SetNull`).
+
+## 10. In-App Popup Banner & Seasonal/Weekly Schedules (`FEAT-EVT-POPUP`)
+- **InAppPopups ↔ CloudMediaFiles (n-1, Optional):** Khóa ngoại `DefaultBgCloudFileId`. DeleteBehavior: `SetNull`. Áp dụng `ISoftDelete` (`!e.IsDeleted`), các index trên `IsDeleted`, `IsActive`, `(IsActive, StartDate, EndDate)`, `PriorityLevel`, `DefaultBgCloudFileId`.
+- **InAppPopupBackgroundSchedules ↔ InAppPopups (n-1):** Khóa ngoại `PopupId`. DeleteBehavior: `Cascade`. Matching Query Filter `!s.Popup.IsDeleted`.
+- **InAppPopupBackgroundSchedules ↔ CloudMediaFiles (n-1):** Khóa ngoại `CloudFileId`. DeleteBehavior: `Restrict`. Index trên `(PopupId, ScheduleType, SortOrder)`, `IsoWeekNumber`, `CloudFileId`.
 
 ```mermaid
 erDiagram
@@ -84,6 +95,14 @@ erDiagram
     CloudMediaFiles ||--o{ RoomIncidentReports : "CloudImageFileId (SetNull)"
     CloudMediaFiles ||--o{ Students : "AvatarCloudFileId (SetNull)"
     CloudMediaFiles ||--o{ Users : "AvatarCloudFileId (SetNull)"
+    AcademicYears ||--o{ AttendanceGradingConfigs : "1-N"
+    Classes ||--o{ AttendanceGradingConfigs : "1-N"
+    Enrollments ||--o{ AttendanceScoreAuditLogs : "1-N"
+    GradeConfigurations ||--o{ AttendanceScoreAuditLogs : "1-N"
+    GradeRecords ||--o{ AttendanceScoreAuditLogs : "SetNull"
+    CloudMediaFiles ||--o{ InAppPopups : "DefaultBgCloudFileId (SetNull)"
+    InAppPopups ||--o{ InAppPopupBackgroundSchedules : "1-N (Cascade)"
+    CloudMediaFiles ||--o{ InAppPopupBackgroundSchedules : "CloudFileId (Restrict)"
 ```
 
 ### 3. TABLE-INDEX.json

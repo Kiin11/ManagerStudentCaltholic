@@ -3,8 +3,8 @@
 ## Tổng quan dự án
 - **Project Name:** ManagerStudentCaltholic (Hệ thống Quản lý Thiếu Nhi Thánh Thể - Giáo xứ Phú Trung)
 - **Architecture:** Monolith MVC (ASP.NET Core 8 / .NET 8, C# 12, PostgreSQL, Redis, Hangfire)
-- **Ngày cập nhật kiểm kê:** 2026-11-24
-- **Tổng số file đã kiểm kê:** 209 files (bao gồm toàn bộ Controllers, Services, Helpers, Interfaces, Entities, DTOs/ViewModels, Extensions, Middlewares, Key Razor Views, Client Assets, Config, SQL DDL & Unit Tests)
+- **Ngày cập nhật kiểm kê:** 2026-12-19
+- **Tổng số file đã kiểm kê:** 240 files (bao gồm toàn bộ Controllers, Services, Helpers, Interfaces, Entities, DTOs/ViewModels, Extensions, Middlewares, Key Razor Views, Client Assets, Config, SQL DDL & Unit Tests)
 
 ---
 
@@ -221,3 +221,34 @@
 | 207 | `tests/ManagerStudentCaltholic.Tests/GradeAndSacramentLogicTests.cs` | GradeAndSacramentLogicTests.cs | .cs | C# | ManagerStudentCaltholic.Tests | Testing & QA | Tests | Complete (100%) | No | High |
 | 208 | `tests/ManagerStudentCaltholic.Tests/SecurityHelpersTests.cs` | SecurityHelpersTests.cs | .cs | C# | ManagerStudentCaltholic.Tests | Testing & QA | Tests | Complete (100%) | No | High |
 | 209 | `tests/ManagerStudentCaltholic.Tests/VietnamTimeHelperTests.cs` | VietnamTimeHelperTests.cs | .cs | C# | ManagerStudentCaltholic.Tests | Testing & QA | Tests | Complete (100%) | No | High |
+| 210 | `ManagerStudentCaltholic/Controllers/PopupAdminController.cs` | PopupAdminController.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Controllers | Complete (100%) | No | High |
+| 211 | `ManagerStudentCaltholic/Interface/Services/IAttendanceScoreReviewService.cs` | IAttendanceScoreReviewService.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Services | Complete (100%) | No | High |
+| 212 | `ManagerStudentCaltholic/Interface/Services/IInAppPopupService.cs` | IInAppPopupService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 213 | `ManagerStudentCaltholic/Interface/Services/IPopupBannerCacheService.cs` | IPopupBannerCacheService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 214 | `ManagerStudentCaltholic/Interface/Services/IRedisAttendanceReviewService.cs` | IRedisAttendanceReviewService.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Services | Complete (100%) | No | High |
+| 215 | `ManagerStudentCaltholic/Interface/Services/IRestoredDriveLogService.cs` | IRestoredDriveLogService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 216 | `ManagerStudentCaltholic/Models/DTOs/AttendanceScoreReviewDtos.cs` | AttendanceScoreReviewDtos.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | DTOs | Complete (100%) | No | High |
+| 217 | `ManagerStudentCaltholic/Models/DTOs/InAppPopupDtos.cs` | InAppPopupDtos.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | DTOs | Complete (100%) | No | High |
+| 218 | `ManagerStudentCaltholic/Models/Entities/AttendanceGradingConfig.cs` | AttendanceGradingConfig.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Entities | Complete (100%) | No | High |
+| 219 | `ManagerStudentCaltholic/Models/Entities/GradeAuditLog.cs` | GradeAuditLog.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Entities | Complete (100%) | No | High |
+| 220 | `ManagerStudentCaltholic/Models/Entities/InAppPopup.cs` | InAppPopup.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Entities | Complete (100%) | No | High |
+| 221 | `ManagerStudentCaltholic/Models/ViewModels/PopupManagerViewModel.cs` | PopupManagerViewModel.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | ViewModels | Complete (100%) | No | High |
+| 222 | `ManagerStudentCaltholic/Services/AttendanceHybridFormulaEngine.cs` | AttendanceHybridFormulaEngine.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Services | Complete (100%) | No | High |
+| 223 | `ManagerStudentCaltholic/Services/AttendanceScoreReviewService.cs` | AttendanceScoreReviewService.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Services | Complete (100%) | No | High |
+| 224 | `ManagerStudentCaltholic/Services/InAppPopupService.cs` | InAppPopupService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 225 | `ManagerStudentCaltholic/Services/PopupBannerCacheService.cs` | PopupBannerCacheService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 226 | `ManagerStudentCaltholic/Services/RedisAttendanceReviewService.cs` | RedisAttendanceReviewService.cs | .cs | C# | ManagerStudentCaltholic | Academic & Grades | Services | Complete (100%) | No | High |
+| 227 | `ManagerStudentCaltholic/Services/RestoredDriveLogService.cs` | RestoredDriveLogService.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Services | Complete (100%) | No | High |
+| 228 | `ManagerStudentCaltholic/Views/Admin/PopupManager.cshtml` | PopupManager.cshtml | .cshtml | Razor | ManagerStudentCaltholic | Governance, Security & System | Razor Views | Complete (100%) | No | High |
+| 229 | `ManagerStudentCaltholic/Views/Grades/AttendanceScoreReview.cshtml` | AttendanceScoreReview.cshtml | .cshtml | Razor | ManagerStudentCaltholic | Academic & Grades | Razor Views | Complete (100%) | No | High |
+| 230 | `ManagerStudentCaltholic/Views/Home/Privacy.cshtml` | Privacy.cshtml | .cshtml | Razor | ManagerStudentCaltholic | Lookup & Public Portal | Razor Views | Complete (100%) | No | High |
+| 231 | `ManagerStudentCaltholic/Views/Shared/_InAppPopupModal.cshtml` | _InAppPopupModal.cshtml | .cshtml | Razor | ManagerStudentCaltholic | Governance, Security & System | Razor Views | Complete (100%) | No | High |
+| 232 | `ManagerStudentCaltholic/wwwroot/css/desktop-sidebar.css` | desktop-sidebar.css | .css | CSS | ManagerStudentCaltholic | Shared / UI | Client Assets | Complete (100%) | No | High |
+| 233 | `ManagerStudentCaltholic/wwwroot/js/attendance-score-review.js` | attendance-score-review.js | .js | JavaScript | ManagerStudentCaltholic | Academic & Grades | Client Assets | Complete (100%) | No | High |
+| 234 | `ManagerStudentCaltholic/wwwroot/js/popup-banner.js` | popup-banner.js | .js | JavaScript | ManagerStudentCaltholic | Governance, Security & System | Client Assets | Complete (100%) | No | High |
+| 235 | `script/20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql` | 20261208_GradeConfigurations_AttendanceScoreColumn_Semester.sql | .sql | SQL | ManagerStudentCaltholic | Shared / Database | SQL / Database | Complete (100%) | No | High |
+| 236 | `script/20261218_InAppPopups_BackgroundSchedules_FeatEvtPopup.sql` | 20261218_InAppPopups_BackgroundSchedules_FeatEvtPopup.sql | .sql | SQL | ManagerStudentCaltholic | Shared / Database | SQL / Database | Complete (100%) | No | High |
+| 237 | `script/20261219_InAppPopups_ContentHtml_Nullable.sql` | 20261219_InAppPopups_ContentHtml_Nullable.sql | .sql | SQL | ManagerStudentCaltholic | Shared / Database | SQL / Database | Complete (100%) | No | High |
+| 238 | `script/20261219_InAppPopups_PriorityLevel.sql` | 20261219_InAppPopups_PriorityLevel.sql | .sql | SQL | ManagerStudentCaltholic | Shared / Database | SQL / Database | Complete (100%) | No | High |
+| 239 | `tests/ManagerStudentCaltholic.Tests/AttendanceScoreReviewTests.cs` | AttendanceScoreReviewTests.cs | .cs | C# | ManagerStudentCaltholic.Tests | Testing & QA | Tests | Complete (100%) | No | High |
+| 240 | `tests/ManagerStudentCaltholic.Tests/GoogleDriveStorageServiceTests.cs` | GoogleDriveStorageServiceTests.cs | .cs | C# | ManagerStudentCaltholic.Tests | Testing & QA | Tests | Complete (100%) | No | High |
