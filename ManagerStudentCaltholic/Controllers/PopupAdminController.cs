@@ -249,6 +249,7 @@ namespace ManagerStudentCaltholic.Controllers
             TempData["SuccessMessage"] = model.Id.HasValue && model.Id.Value > 0
                 ? $"Đã cập nhật Popup \"{entity.Title}\" (v{entity.Version}) và làm mới Redis Cache."
                 : $"Đã tạo mới chiến dịch Popup \"{entity.Title}\".";
+            TempData["PreviewPopupId"] = entity.Id.ToString();
 
             return RedirectToAction(nameof(Index));
         }

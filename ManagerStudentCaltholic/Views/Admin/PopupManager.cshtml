@@ -13,8 +13,15 @@
 <div class="container-fluid py-3 py-lg-4">
     @if (TempData["SuccessMessage"] != null)
     {
-        <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm rounded-4 mb-3" role="alert">
-            <i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]
+        <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm rounded-4 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+            <div><i class="bi bi-check-circle-fill me-2"></i>@TempData["SuccessMessage"]</div>
+            @if (TempData["PreviewPopupId"] != null && long.TryParse(TempData["PreviewPopupId"]?.ToString(), out var previewPopupId))
+            {
+                <button type="button" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold me-4"
+                        onclick="openPopupLivePreviewById(@previewPopupId)">
+                    <i class="bi bi-eye-fill me-1"></i>Xem trước Banner vừa lưu
+                </button>
+            }
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
         </div>
     }
@@ -195,6 +202,11 @@
 
                                 <div class="card-footer bg-light border-top px-3 py-2 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                                     <div class="d-flex flex-wrap gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-semibold"
+                                                onclick='openPopupLivePreview(@Html.Raw(itemJson))'
+                                                title="Xem trước giao diện hiển thị thực tế">
+                                            <i class="bi bi-eye me-1"></i>Xem trước
+                                        </button>
                                         <button type="button" class="btn btn-sm btn-outline-primary rounded-pill fw-semibold"
                                                 onclick='openPopupEditorModal(@Html.Raw(itemJson))'>
                                             <i class="bi bi-pencil-square me-1"></i>Sửa
@@ -390,12 +402,17 @@
                     </div>
                 </div>
 
-                <div class="modal-footer border-top bg-light">
-                    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Hủy</button>
-                <button type="submit" id="btnSavePopupCampaign" class="btn btn-primary rounded-pill px-4 fw-semibold">
-                    <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
-                </button>
-            </div>
+                <div class="modal-footer border-top bg-light d-flex justify-content-between flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-success rounded-pill px-3 fw-semibold" onclick="previewPopupFromEditor()">
+                        <i class="bi bi-eye me-1"></i>Xem trước
+                    </button>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Hủy</button>
+                        <button type="submit" id="btnSavePopupCampaign" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                            <i class="bi bi-save2 me-1"></i>Lưu Chiến Dịch
+                        </button>
+                    </div>
+                </div>
         </form>
     </div>
 </div>
@@ -544,6 +561,78 @@
     </div>
 </div>
 
+<!-- MODAL 4: XEM TRƯỚC BANNER THỰC TẾ (DESKTOP / MOBILE, KHÔNG GHI LOCALSTORAGE) -->
+<div class="modal fade" id="popupLivePreviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4 bg-light">
+            <div class="modal-header bg-dark text-white border-0 py-2 px-3">
+                <div class="d-flex align-items-center gap-2">
+                    <i class="bi bi-eye-fill text-warning"></i>
+                    <span class="fw-bold small">Xem Trước Banner Thực Tế (Không ảnh hưởng người dùng)</span>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+
+            <div class="px-3 py-2 bg-white border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Chế độ xem">
+                    <button type="button" class="btn btn-primary" id="btnPreviewDesktop" onclick="setPreviewViewport('desktop')">
+                        <i class="bi bi-display me-1"></i>Desktop
+                    </button>
+                    <button type="button" class="btn btn-outline-primary" id="btnPreviewMobile" onclick="setPreviewViewport('mobile')">
+                        <i class="bi bi-phone me-1"></i>Mobile (375px)
+                    </button>
+                </div>
+
+                <div class="d-flex align-items-center gap-2" id="livePreviewDateControls">
+                    <input type="date" id="livePreviewDateInput" class="form-control form-control-sm" value="@vnNow.ToString("yyyy-MM-dd")" style="max-width: 155px;" />
+                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 text-nowrap" onclick="refreshLivePreviewByDate()">
+                        <i class="bi bi-calendar-check me-1"></i>Kiểm tra ngày
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-body p-3 p-md-4 d-flex flex-column align-items-center justify-content-center" style="min-height: 360px; background: repeating-linear-gradient(45deg, #f1f5f9, #f1f5f9 10px, #e2e8f0 10px, #e2e8f0 20px);">
+                <div id="livePreviewFrame" style="width: 100%; max-width: 520px; transition: max-width 0.2s ease;">
+                    <div class="inapp-popup-card border-0 shadow-lg overflow-hidden">
+                        <div id="livePreviewHero" class="inapp-popup-hero no-bg-image">
+                            <div class="inapp-popup-hero-overlay"></div>
+                            <div class="inapp-popup-hero-top">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span id="livePreviewPriorityBadge" class="inapp-popup-priority-badge priority-medium"></span>
+                                    <span id="livePreviewSeasonBadge" class="inapp-popup-badge d-none">
+                                        <i class="bi bi-stars me-1"></i><span id="livePreviewSeasonBadgeText"></span>
+                                    </span>
+                                </div>
+                                <button type="button" class="inapp-popup-close-btn touch-target-44" data-bs-dismiss="modal" aria-label="Đóng xem trước">
+                                    <i class="bi bi-x-lg"></i>
+                                </button>
+                            </div>
+                            <div class="inapp-popup-hero-title-wrap">
+                                <h4 class="inapp-popup-title mb-0" id="livePreviewTitle"></h4>
+                            </div>
+                        </div>
+
+                        <div class="inapp-popup-body" id="livePreviewBodyWrap">
+                            <div class="inapp-popup-html-content" id="livePreviewContentBody"></div>
+                        </div>
+
+                        <div class="inapp-popup-footer border-0">
+                            <button type="button" class="btn btn-outline-secondary rounded-pill px-3 fw-semibold touch-target-44" data-bs-dismiss="modal">
+                                Để sau
+                            </button>
+                            <a id="livePreviewCtaLink" href="javascript:void(0)" class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm touch-target-44 d-none">
+                                <span id="livePreviewCtaText"></span>
+                                <i class="bi bi-arrow-right ms-1"></i>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+                <div id="livePreviewMetaNote" class="small text-dark bg-white bg-opacity-75 rounded-pill px-3 py-1 mt-3 shadow-sm"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- MÀN HÌNH LOADING CHỐNG CLICK ĐÚP KHI LƯU / UPLOAD ẢNH LÊN DRIVE -->
 <div id="popupUploadLoadingOverlay"
      class="d-none position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
@@ -637,6 +726,220 @@
     window.addEventListener('pageshow', function () {
         resetPopupEditorSubmitState();
     });
+
+    let currentPreviewPopupId = null;
+    let currentPreviewObjectUrl = null;
+
+    const popupItemsRegistry = {
+        @foreach (var p in Model.Popups)
+        {
+            var pJson = JsonSerializer.Serialize(p, jsonOptions);
+            <text>"@p.Id": @Html.Raw(pJson),</text>
+        }
+    };
+
+    function getPriorityMetaForPreview(level) {
+        switch ((level || 'MEDIUM').toUpperCase()) {
+            case 'CRITICAL':
+                return { cls: 'priority-critical', icon: 'bi-exclamation-octagon-fill', label: 'Khẩn cấp' };
+            case 'HIGH':
+                return { cls: 'priority-high', icon: 'bi-arrow-up-circle-fill', label: 'Cao' };
+            case 'LOW':
+                return { cls: 'priority-low', icon: 'bi-info-circle-fill', label: 'Thấp' };
+            case 'MEDIUM':
+            default:
+                return { cls: 'priority-medium', icon: 'bi-bell-fill', label: 'Trung bình' };
+        }
+    }
+
+    function setPreviewViewport(mode) {
+        const frame = document.getElementById('livePreviewFrame');
+        const btnDesktop = document.getElementById('btnPreviewDesktop');
+        const btnMobile = document.getElementById('btnPreviewMobile');
+        if (!frame) return;
+
+        if (mode === 'mobile') {
+            frame.style.maxWidth = '375px';
+            btnMobile?.classList.replace('btn-outline-primary', 'btn-primary');
+            btnDesktop?.classList.replace('btn-primary', 'btn-outline-primary');
+        } else {
+            frame.style.maxWidth = '520px';
+            btnDesktop?.classList.replace('btn-outline-primary', 'btn-primary');
+            btnMobile?.classList.replace('btn-primary', 'btn-outline-primary');
+        }
+    }
+
+    function renderLivePreviewCard(data, metaText) {
+        const hero = document.getElementById('livePreviewHero');
+        const titleEl = document.getElementById('livePreviewTitle');
+        const bodyWrap = document.getElementById('livePreviewBodyWrap');
+        const bodyEl = document.getElementById('livePreviewContentBody');
+        const priorityBadge = document.getElementById('livePreviewPriorityBadge');
+        const seasonBadge = document.getElementById('livePreviewSeasonBadge');
+        const seasonText = document.getElementById('livePreviewSeasonBadgeText');
+        const ctaLink = document.getElementById('livePreviewCtaLink');
+        const ctaText = document.getElementById('livePreviewCtaText');
+        const metaNote = document.getElementById('livePreviewMetaNote');
+
+        const html = (data.contentHtml || '').trim();
+        const isBannerOnly = html.length === 0;
+
+        if (hero) {
+            hero.classList.toggle('banner-only', isBannerOnly);
+            if (data.bgUrl) {
+                hero.classList.add('has-bg-image');
+                hero.classList.remove('no-bg-image');
+                hero.style.backgroundImage = `url('${data.bgUrl}')`;
+            } else {
+                hero.classList.remove('has-bg-image');
+                hero.classList.add('no-bg-image');
+                hero.style.backgroundImage = '';
+            }
+        }
+
+        if (titleEl) titleEl.textContent = data.title || '(Chưa có tiêu đề)';
+        if (bodyEl) bodyEl.innerHTML = html;
+        if (bodyWrap) bodyWrap.classList.toggle('d-none', isBannerOnly);
+
+        if (priorityBadge) {
+            const meta = getPriorityMetaForPreview(data.priorityLevel);
+            priorityBadge.className = `inapp-popup-priority-badge ${meta.cls}`;
+            priorityBadge.innerHTML = `<i class="bi ${meta.icon} me-1"></i>${meta.label}`;
+        }
+
+        if (seasonBadge && seasonText) {
+            if (data.badgeLabel) {
+                seasonText.textContent = data.badgeLabel;
+                seasonBadge.classList.remove('d-none');
+            } else {
+                seasonBadge.classList.add('d-none');
+            }
+        }
+
+        if (ctaLink && ctaText) {
+            if (data.ctaText && data.ctaUrl) {
+                ctaText.textContent = data.ctaText;
+                ctaLink.setAttribute('href', data.ctaUrl);
+                ctaLink.setAttribute('target', '_blank');
+                ctaLink.setAttribute('rel', 'noopener noreferrer');
+                ctaLink.classList.remove('d-none');
+            } else {
+                ctaLink.classList.add('d-none');
+            }
+        }
+
+        if (metaNote) {
+            metaNote.textContent = metaText || '';
+            metaNote.classList.toggle('d-none', !metaText);
+        }
+    }
+
+    function openPopupLivePreviewById(id) {
+        const item = popupItemsRegistry[String(id)];
+        if (item) {
+            openPopupLivePreview(item);
+        }
+    }
+
+    function openPopupLivePreview(item) {
+        if (!item) return;
+        currentPreviewPopupId = item.id;
+        if (currentPreviewObjectUrl) {
+            URL.revokeObjectURL(currentPreviewObjectUrl);
+            currentPreviewObjectUrl = null;
+        }
+
+        document.getElementById('livePreviewDateControls')?.classList.remove('d-none');
+        const bgUrl = item.currentPreview ? item.currentPreview.backgroundUrl : '';
+        const badgeLabel = item.currentPreview ? item.currentPreview.badgeLabel : '';
+        const ruleType = item.currentPreview ? item.currentPreview.matchedRuleType : 'NONE';
+        const isBannerOnly = !(item.contentHtml || '').trim();
+
+        renderLivePreviewCard({
+            title: item.title,
+            contentHtml: item.contentHtml,
+            priorityLevel: item.priorityLevel,
+            ctaText: item.ctaText,
+            ctaUrl: item.ctaUrl,
+            bgUrl: bgUrl,
+            badgeLabel: badgeLabel
+        }, `Nguồn ảnh: ${ruleType} • Chế độ: ${isBannerOnly ? 'Chỉ Banner' : 'Banner + Nội dung'} • Version: v${item.version}`);
+
+        setPreviewViewport('desktop');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('popupLivePreviewModal')).show();
+    }
+
+    function previewPopupFromEditor() {
+        currentPreviewPopupId = null;
+        if (currentPreviewObjectUrl) {
+            URL.revokeObjectURL(currentPreviewObjectUrl);
+            currentPreviewObjectUrl = null;
+        }
+
+        const title = document.getElementById('popupFormTitle')?.value || '';
+        const contentHtml = document.getElementById('popupFormContentHtml')?.value || '';
+        const priorityLevel = document.getElementById('popupFormPriorityLevel')?.value || 'MEDIUM';
+        const ctaText = document.getElementById('popupFormCtaText')?.value || '';
+        const ctaUrl = document.getElementById('popupFormCtaUrl')?.value || '';
+        const selectedBgId = document.getElementById('popupFormDefaultBgId')?.value || '';
+        const fileInput = document.getElementById('popupFormDefaultBgFile');
+
+        let bgUrl = '';
+        let sourceLabel = 'Gradient mặc định';
+        if (fileInput && fileInput.files && fileInput.files.length > 0) {
+            currentPreviewObjectUrl = URL.createObjectURL(fileInput.files[0]);
+            bgUrl = currentPreviewObjectUrl;
+            sourceLabel = 'Ảnh vừa chọn (chưa lưu)';
+        } else if (selectedBgId) {
+            bgUrl = `/media/${selectedBgId}`;
+            sourceLabel = `Thư viện #${selectedBgId}`;
+        }
+
+        document.getElementById('livePreviewDateControls')?.classList.add('d-none');
+        const isBannerOnly = !contentHtml.trim();
+
+        renderLivePreviewCard({
+            title: title,
+            contentHtml: contentHtml,
+            priorityLevel: priorityLevel,
+            ctaText: ctaText,
+            ctaUrl: ctaUrl,
+            bgUrl: bgUrl,
+            badgeLabel: ''
+        }, `Bản xem trước nháp • Nguồn ảnh: ${sourceLabel} • Chế độ: ${isBannerOnly ? 'Chỉ Banner' : 'Banner + Nội dung'}`);
+
+        setPreviewViewport('desktop');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('popupLivePreviewModal')).show();
+    }
+
+    async function refreshLivePreviewByDate() {
+        if (!currentPreviewPopupId) return;
+        const item = popupItemsRegistry[String(currentPreviewPopupId)];
+        if (!item) return;
+
+        const dateVal = document.getElementById('livePreviewDateInput')?.value || '';
+        try {
+            const res = await fetch(`/Admin/Popups/Preview/${currentPreviewPopupId}?date=${encodeURIComponent(dateVal)}`);
+            const payload = await res.json();
+            if (!res.ok || !payload.success) {
+                alert(payload.message || 'Không thể xem trước theo ngày.');
+                return;
+            }
+            const d = payload.data;
+            const isBannerOnly = !(item.contentHtml || '').trim();
+            renderLivePreviewCard({
+                title: item.title,
+                contentHtml: item.contentHtml,
+                priorityLevel: item.priorityLevel,
+                ctaText: item.ctaText,
+                ctaUrl: item.ctaUrl,
+                bgUrl: d.backgroundUrl || '',
+                badgeLabel: d.badgeLabel || ''
+            }, `Ngày ${d.date} (Tuần ISO ${d.isoWeek}) • Nguồn ảnh: ${d.matchedRuleType} • Chế độ: ${isBannerOnly ? 'Chỉ Banner' : 'Banner + Nội dung'}`);
+        } catch (err) {
+            alert('Lỗi kết nối: ' + err.message);
+        }
+    }
 
     function getCsrfToken() {
         return document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
