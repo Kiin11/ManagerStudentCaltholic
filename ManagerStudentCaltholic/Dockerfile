@@ -81,7 +81,9 @@ RUN mkdir -p \
         /app/PrivateUploads/cloud_tmp \
         /app/PrivateUploads/tmp_logs \
         /app/PrivateUploads/restored_logs \
-    && chown -R $APP_UID:$APP_UID /app
+        /var/lib/parish-dataprotection-keys \
+    && chown -R $APP_UID:$APP_UID /app /var/lib/parish-dataprotection-keys \
+    && chmod 700 /var/lib/parish-dataprotection-keys
 
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
 

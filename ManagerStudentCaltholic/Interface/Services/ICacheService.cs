@@ -18,6 +18,9 @@
         public static string UserPrincipalState(long userId) =>
             $"auth:user_state:{userId}";
 
+        public static string UserLinkedStudent(long userId) =>
+            $"auth:user_linked_student:{userId}";
+
         public const string ActivePopupConfig = "system:active_popup_config";
     }
 
@@ -30,6 +33,8 @@
         bool IsRedisAvailable { get; }
 
         Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default);
+
+        Task<Dictionary<string, T?>> GetManyAsync<T>(IEnumerable<string> keys, CancellationToken cancellationToken = default);
 
         Task SetAsync<T>(string key, T value, TimeSpan? expiration = null, CancellationToken cancellationToken = default);
 

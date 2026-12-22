@@ -91,13 +91,22 @@ namespace ManagerStudentCaltholic.Controllers
                              && ct.ClassRoom.AcademicYear.IsCurrent);
         }
 
+        private sealed class GradeRecordCellProjection
+        {
+            public long EnrollmentId { get; init; }
+            public int GradeConfigurationId { get; init; }
+            public decimal? Score { get; init; }
+        }
+
         /// <summary>
         /// 1. GET: /Grades/Index?classId=...&semester=1
         /// </summary>
         [HttpGet]
         public async Task<IActionResult> Index(int? classId, int semester = 1)
         {
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await _context.AcademicYears
+                .AsNoTracking()
+                .FirstOrDefaultAsync(y => y.IsCurrent);
 
             if (currentYear == null)
             {
@@ -195,48 +204,91 @@ namespace ManagerStudentCaltholic.Controllers
             var hk1Configs = allYearConfigs.Where(g => g.Semester == 1).ToList();
             var hk2Configs = allYearConfigs.Where(g => g.Semester == 2).ToList();
 
+            var displayColIds = displayColumns.Select(c => c.Id).ToHashSet();
+            var hk1ConfigIds = hk1Configs.Select(c => c.Id).ToHashSet();
+            var hk2ConfigIds = hk2Configs.Select(c => c.Id).ToHashSet();
+            var allYearConfigIds = allYearConfigs.Select(c => c.Id).ToList();
+
             var enrollments = await _context.Enrollments
-                .Include(e => e.Student)
-                .Include(e => e.GradeRecords)
-                .Where(e => e.ClassRoomId == targetClass.Id && e.Student.IsActive)
-                .OrderBy(e => e.Student.StudentCode).ThenBy(e => e.Student.LastName)
                 .AsNoTracking()
+                .Where(e => e.ClassRoomId == targetClass.Id && e.Student.IsActive)
+                .OrderBy(e => e.Student.StudentCode)
+                .ThenBy(e => e.Student.LastName)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.StudentId,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
                 .ToListAsync();
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
 
-            var attendances = await _context.Attendances
-                .Where(a => enrollmentIds.Contains(a.EnrollmentId))
-                .AsNoTracking()
-                .ToListAsync();
+            var gradeRecords = (enrollmentIds.Count > 0 && allYearConfigIds.Count > 0)
+                ? await _context.GradeRecords
+                    .AsNoTracking()
+                    .Where(r => enrollmentIds.Contains(r.EnrollmentId) && allYearConfigIds.Contains(r.GradeConfigurationId))
+                    .Select(r => new GradeRecordCellProjection
+                    {
+                        EnrollmentId = r.EnrollmentId,
+                        GradeConfigurationId = r.GradeConfigurationId,
+                        Score = r.Score
+                    })
+                    .ToListAsync()
+                : new List<GradeRecordCellProjection>();
 
-            var totalSessions = attendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Sunday)
-                .Select(a => a.AttendanceDate.Date)
-                .Distinct()
-                .Count();
+            var gradeRecordsByEnrollment = gradeRecords.ToLookup(r => r.EnrollmentId);
+
+            int totalSessions = 0;
+            Dictionary<long, int> presentCountByEnrollment;
+
+            if (enrollmentIds.Count > 0)
+            {
+                var sundayAttendancesQuery = _context.Attendances
+                    .AsNoTracking()
+                    .Where(a => enrollmentIds.Contains(a.EnrollmentId) && a.DayOfWeek == DayOfWeek.Sunday);
+
+                totalSessions = await sundayAttendancesQuery
+                    .Select(a => a.AttendanceDate.Date)
+                    .Distinct()
+                    .CountAsync();
+
+                presentCountByEnrollment = totalSessions > 0
+                    ? await sundayAttendancesQuery
+                        .Where(a => a.ClassAttended &&
+                            (a.ClassStatus == AttendanceStatus.Present ||
+                             a.ClassStatus == AttendanceStatus.Late ||
+                             a.ClassStatus == AttendanceStatus.LinedUp))
+                        .GroupBy(a => a.EnrollmentId)
+                        .Select(g => new { EnrollmentId = g.Key, PresentCount = g.Count() })
+                        .ToDictionaryAsync(x => x.EnrollmentId, x => x.PresentCount)
+                    : new Dictionary<long, int>();
+            }
+            else
+            {
+                presentCountByEnrollment = new Dictionary<long, int>();
+            }
 
             var rows = enrollments.Select(e =>
             {
-                var scoreDict = e.GradeRecords
-                    .Where(r => displayColumns.Select(c => c.Id).Contains(r.GradeConfigurationId))
-                    .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
+                var scoreDict = new Dictionary<int, decimal?>();
+                var hk1Dict = new Dictionary<int, decimal?>();
+                var hk2Dict = new Dictionary<int, decimal?>();
 
-                var hk1Dict = e.GradeRecords
-                    .Where(r => hk1Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
-                    .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
+                foreach (var r in gradeRecordsByEnrollment[e.Id])
+                {
+                    if (displayColIds.Contains(r.GradeConfigurationId))
+                        scoreDict[r.GradeConfigurationId] = r.Score;
+                    if (hk1ConfigIds.Contains(r.GradeConfigurationId))
+                        hk1Dict[r.GradeConfigurationId] = r.Score;
+                    if (hk2ConfigIds.Contains(r.GradeConfigurationId))
+                        hk2Dict[r.GradeConfigurationId] = r.Score;
+                }
 
-                var hk2Dict = e.GradeRecords
-                    .Where(r => hk2Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
-                    .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
-
-                var attList = attendances.Where(a => a.EnrollmentId == e.Id).ToList();
-                var presentCount = attList.Count(a =>
-                    a.DayOfWeek == DayOfWeek.Sunday &&
-                    a.ClassAttended &&
-                    (a.ClassStatus == AttendanceStatus.Present ||
-                     a.ClassStatus == AttendanceStatus.Late ||
-                     a.ClassStatus == AttendanceStatus.LinedUp));
+                var presentCount = presentCountByEnrollment.GetValueOrDefault(e.Id, 0);
                 var attRate = totalSessions > 0
                     ? Math.Min(100.0, Math.Round((presentCount / (double)totalSessions) * 100.0, 1))
                     : 100.0;
@@ -269,9 +321,9 @@ namespace ManagerStudentCaltholic.Controllers
                 {
                     EnrollmentId = e.Id,
                     StudentId = e.StudentId,
-                    StudentCode = e.Student.StudentCode,
-                    ChristianName = e.Student.ChristianName,
-                    FullName = $"{e.Student.FirstName} {e.Student.LastName}".Trim(),
+                    StudentCode = e.StudentCode,
+                    ChristianName = e.ChristianName,
+                    FullName = $"{e.FirstName} {e.LastName}".Trim(),
                     Scores = scoreDict,
                     Semester1Average = sem1Avg,
                     Semester2Average = sem2Avg,
@@ -329,7 +381,7 @@ namespace ManagerStudentCaltholic.Controllers
                 return BadRequest(new { success = false, message = "Ghi chú không được vượt quá 255 ký tự." });
             }
 
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cacheService, CurrentUserId);
             var currentUser = User.Identity?.Name ?? "GLV";
             decimal? normalizedScore = dto.Score.HasValue
                 ? Math.Round(dto.Score.Value, 2, MidpointRounding.AwayFromZero)
@@ -339,28 +391,40 @@ namespace ManagerStudentCaltholic.Controllers
             var strategy = _context.Database.CreateExecutionStrategy();
             IActionResult? earlyResult = null;
             int savedSemester = 1;
-            int classId = 0;
-            int academicYearId = 0;
-            string gradeLevel = string.Empty;
+            List<GradeConfiguration> allYearConfigs = new();
 
             await strategy.ExecuteAsync(async () =>
             {
                 _context.ChangeTracker.Clear();
                 await using var transaction = await _context.Database.BeginTransactionAsync();
 
-                var enrollment = await _context.Enrollments
-                    .FirstOrDefaultAsync(e => e.Id == dto.EnrollmentId);
+                var enrollmentInfo = await _context.Enrollments
+                    .AsNoTracking()
+                    .Where(e => e.Id == dto.EnrollmentId)
+                    .Select(e => new
+                    {
+                        e.Id,
+                        e.StudentId,
+                        e.ClassRoomId,
+                        ClassRoom = e.ClassRoom == null ? null : new ClassRoom
+                        {
+                            Id = e.ClassRoom.Id,
+                            GradeLevel = e.ClassRoom.GradeLevel,
+                            Session = e.ClassRoom.Session,
+                            AcademicYearId = e.ClassRoom.AcademicYearId,
+                            IsGradeLocked = e.ClassRoom.IsGradeLocked,
+                            AcademicYear = e.ClassRoom.AcademicYear
+                        }
+                    })
+                    .FirstOrDefaultAsync();
 
-                if (enrollment == null)
+                if (enrollmentInfo == null)
                 {
                     earlyResult = BadRequest(new { success = false, message = "Không tìm thấy học sinh." });
                     return;
                 }
 
-                var targetClass = await _context.Classes
-                    .Include(c => c.AcademicYear)
-                    .FirstOrDefaultAsync(c => c.Id == enrollment.ClassRoomId);
-
+                var targetClass = enrollmentInfo.ClassRoom;
                 if (targetClass == null)
                 {
                     earlyResult = BadRequest(new { success = false, message = "Không tìm thấy thông tin lớp học." });
@@ -373,7 +437,7 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
-                if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, enrollment.StudentId))
+                if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, enrollmentInfo.StudentId))
                 {
                     earlyResult = StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Không được phép tự nhập hoặc sửa điểm cho chính mình." });
                     return;
@@ -391,22 +455,23 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
-                var config = await _context.GradeConfigurations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(g => g.Id == dto.GradeConfigurationId);
-
-                if (config == null)
-                {
-                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không tồn tại." });
-                    return;
-                }
+                allYearConfigs = await _cacheService.GetOrSetAsync(
+                    CacheKeys.GradeConfigsByClass(targetClass.AcademicYearId, targetClass.GradeLevel, targetClass.Id),
+                    async () => await _context.GradeConfigurations
+                        .Where(g => g.AcademicYearId == targetClass.AcademicYearId &&
+                                    (g.GradeLevel == "ALL" || g.GradeLevel == targetClass.GradeLevel) &&
+                                    (g.ClassRoomId == null || g.ClassRoomId == targetClass.Id))
+                        .OrderBy(g => g.Semester)
+                        .ThenBy(g => g.ColumnIndex)
+                        .AsNoTracking()
+                        .ToListAsync(),
+                    TimeSpan.FromHours(3));
 
                 // SEC-NEW-05 FIX: Chặn truyền GradeConfigurationId của lớp khác hoặc niên khóa khác
-                if (config.AcademicYearId != targetClass.AcademicYearId ||
-                    (config.GradeLevel != "ALL" && config.GradeLevel != targetClass.GradeLevel) ||
-                    (config.ClassRoomId != null && config.ClassRoomId != targetClass.Id))
+                var config = allYearConfigs.FirstOrDefault(g => g.Id == dto.GradeConfigurationId);
+                if (config == null)
                 {
-                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không thuộc phạm vi lớp học này." });
+                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không tồn tại hoặc không thuộc phạm vi lớp học này." });
                     return;
                 }
 
@@ -450,9 +515,6 @@ namespace ManagerStudentCaltholic.Controllers
                 await transaction.CommitAsync();
 
                 savedSemester = config.Semester;
-                classId = targetClass.Id;
-                academicYearId = targetClass.AcademicYearId;
-                gradeLevel = targetClass.GradeLevel;
             });
 
             if (earlyResult != null)
@@ -460,14 +522,8 @@ namespace ManagerStudentCaltholic.Controllers
                 return earlyResult;
             }
 
-            // Tính lại Điểm Trung Bình Học kỳ tức thì để cập nhật lên UI
-            var semConfigs = await _context.GradeConfigurations
-                .Where(g => g.AcademicYearId == academicYearId &&
-                            g.Semester == savedSemester &&
-                            (g.GradeLevel == "ALL" || g.GradeLevel == gradeLevel) &&
-                            (g.ClassRoomId == null || g.ClassRoomId == classId))
-                .AsNoTracking()
-                .ToListAsync();
+            // Tính lại Điểm Trung Bình Học kỳ tức thì từ danh sách cấu hình đã nạp qua cache
+            var semConfigs = allYearConfigs.Where(g => g.Semester == savedSemester).ToList();
 
             var semConfigIds = semConfigs.Select(c => c.Id).ToList();
             var studentScores = await _context.GradeRecords

@@ -70,6 +70,19 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <param name="model"></param>
         /// <returns></returns>
+        private const string GenericLoginErrorMessage = "Tên đăng nhập hoặc mật khẩu không chính xác, hoặc tài khoản tạm thời không thể đăng nhập.";
+
+        private IActionResult ReturnLoginFailure(LoginRequestDto model)
+        {
+            if (Request.Headers["X-Requested-With"] == "XMLHttpRequest")
+            {
+                return Json(new AuthResponseDto { Success = false, Message = GenericLoginErrorMessage });
+            }
+
+            ModelState.AddModelError(string.Empty, GenericLoginErrorMessage);
+            return View(model);
+        }
+
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken] // SEC-02 FIX: Bật lại kiểm tra Anti-CSRF (đã xóa [IgnoreAntiforgeryToken])
@@ -90,26 +103,26 @@ namespace ManagerStudentCaltholic.Controllers
             var user = await _context.Users
                 .FirstOrDefaultAsync(u => u.Username.ToLower() == cleanUsername);
 
-            // Kiểm tra tồn tại và kích hoạt
+            // Kiểm tra tồn tại và kích hoạt (SEC-04: chống Username Enumeration - luôn trả cùng một thông báo lỗi)
             if (user == null)
             {
-                ModelState.AddModelError(string.Empty, "Tài khoản hoặc mật khẩu không chính xác.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=NotFound, Username={Username}", cleanUsername);
+                return ReturnLoginFailure(model);
             }
 
             // 1. Kiểm tra nếu tài khoản bị Admin vô hiệu hóa vĩnh viễn
             if (!user.IsActive)
             {
-                ModelState.AddModelError(string.Empty, "Tài khoản đang bị tạm khóa bởi Ban Quản Trị.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=Inactive, UserId={UserId}, Username={Username}", user.Id, user.Username);
+                return ReturnLoginFailure(model);
             }
 
             // Kiểm tra trạng thái khóa tài khoản (nếu bị khóa bởi Epic 7) 702
             if (user.LockoutEnd.HasValue && user.LockoutEnd > DateTime.UtcNow)
             {
                 var remainingMinutes = Math.Ceiling((user.LockoutEnd.Value - DateTime.UtcNow).TotalMinutes);
-                ModelState.AddModelError(string.Empty, $"Tài khoản tạm thời bị khóa do nhập sai nhiều lần. Vui lòng thử lại sau {remainingMinutes} phút.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=LockedOut, UserId={UserId}, Username={Username}, RemainingMinutes={Remaining}", user.Id, user.Username, remainingMinutes);
+                return ReturnLoginFailure(model);
             }
 
             // Kiểm tra mật khẩu bằng thuật toán PBKDF2
@@ -120,16 +133,15 @@ namespace ManagerStudentCaltholic.Controllers
                 if (user.AccessFailedCount >= 5)
                 {
                     user.LockoutEnd = DateTime.UtcNow.AddMinutes(30); // Khóa 30 phút
-                    _logger.LogWarning("Tài khoản {Username} bị tạm khóa 30 phút do nhập sai 5 lần.", user.Username);
+                    _logger.LogWarning("LOGIN_FAILED: Reason=LockedOutAfter5Attempts, UserId={UserId}, Username={Username}", user.Id, user.Username);
                     await _context.SaveChangesAsync();
-                    ModelState.AddModelError(string.Empty, $"Tài khoản {user.Username} bị tạm khóa 30 phút do nhập sai 5 lần.");
-                    return View(model);
+                    return ReturnLoginFailure(model);
                 }
 
                 int attemptsLeft = 5 - user.AccessFailedCount;
-                ModelState.AddModelError(string.Empty, $"Mật khẩu không chính xác. Bạn còn {attemptsLeft} lần thử trước khi tài khoản bị tạm khóa 30 phút.");
+                _logger.LogWarning("LOGIN_FAILED: Reason=InvalidPassword, UserId={UserId}, Username={Username}, AttemptsLeft={AttemptsLeft}", user.Id, user.Username, attemptsLeft);
                 await _context.SaveChangesAsync();
-                return View(model);
+                return ReturnLoginFailure(model);
             }
 
             // Đăng nhập thành công: Reset số lần nhập sai
@@ -160,7 +172,7 @@ namespace ManagerStudentCaltholic.Controllers
             var authProperties = new AuthenticationProperties
             {
                 IsPersistent = model.RememberMe,
-                ExpiresUtc = model.RememberMe ? DateTimeOffset.UtcNow.AddDays(14) : DateTimeOffset.UtcNow.AddDays(8)
+                ExpiresUtc = model.RememberMe ? DateTimeOffset.UtcNow.AddDays(30) : DateTimeOffset.UtcNow.AddDays(8)
             };
 
             await HttpContext.SignInAsync(
@@ -240,6 +252,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <returns></returns>
         [HttpPost]
+        [AllowAnonymous]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
@@ -263,6 +276,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <returns></returns>
         [HttpGet]
+        [AllowAnonymous]
         public IActionResult AccessDenied()
         {
             return View();
@@ -271,10 +285,13 @@ namespace ManagerStudentCaltholic.Controllers
         #region Helpers
         private void SetRefreshTokenCookie(string token, DateTime expires)
         {
+            var hostEnv = HttpContext?.RequestServices?.GetService<IHostEnvironment>();
+            var requireSecureCookie = Request.IsHttps || (hostEnv != null && !hostEnv.IsDevelopment());
+
             var cookieOptions = new CookieOptions
             {
                 HttpOnly = true,
-                Secure = Request.IsHttps,
+                Secure = requireSecureCookie,
                 SameSite = SameSiteMode.Strict,
                 Path = "/Account",
                 Expires = expires

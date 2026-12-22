@@ -9,7 +9,9 @@ using ManagerStudentCaltholic.Security;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Serilog;
+using StackExchange.Redis;
 
 // 1. Init Bootstrap Logger
 Log.Logger = new LoggerConfiguration()
@@ -41,8 +43,8 @@ builder.Services
     .AddDatabaseConfiguration(builder.Configuration)
     .AddReverseProxyConfiguration(builder.Configuration)
     .AddApplicationServices(builder.Configuration)
-    .AddHybridAuthentication(builder.Configuration)
-    .AddStrictSecurityConfigurations() // task -707: Add Security Headers Middleware
+    .AddHybridAuthentication(builder.Configuration, builder.Environment)
+    .AddStrictSecurityConfigurations(builder.Configuration, builder.Environment) // task -707: Add Security Headers Middleware
     .AddAppRateLimiter()  // task-705: Add Rate Limiting
     .AddMemoryCache();  // Make sure IMemoryCache active for LookupController
 
@@ -71,11 +73,24 @@ var instancePrefix = builder.Configuration["CacheSettings:InstanceName"] ?? "Par
 
 if (!string.IsNullOrWhiteSpace(redisConnStr))
 {
+    builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
+    {
+        var opts = ConfigurationOptions.Parse(redisConnStr);
+        opts.AbortOnConnectFail = false;
+        opts.ConnectTimeout = 2000;
+        opts.SyncTimeout = 2000;
+        return ConnectionMultiplexer.Connect(opts);
+    });
+
     builder.Services.AddStackExchangeRedisCache(options =>
     {
-        options.Configuration = redisConnStr;
         options.InstanceName = instancePrefix;
     });
+    builder.Services.AddOptions<RedisCacheOptions>()
+        .Configure<IConnectionMultiplexer>((options, mux) =>
+        {
+            options.ConnectionMultiplexerFactory = () => Task.FromResult(mux);
+        });
 }
 else
 {
@@ -107,6 +122,13 @@ var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())
 {
+    var allowedHosts = builder.Configuration["AllowedHosts"];
+    if (string.IsNullOrWhiteSpace(allowedHosts) || allowedHosts.Trim() == "*")
+    {
+        app.Logger.LogWarning(
+            "SECURITY WARNING: 'AllowedHosts' is set to '*' or empty in non-Development environment. Set explicit domain(s) via AllowedHosts environment variable or appsettings.Production.json.");
+    }
+
     if (!string.IsNullOrWhiteSpace(defaultDbConn))
     {
         if (Regex.IsMatch(defaultDbConn, @"Trust\s*Server\s*Certificate\s*=\s*(true|1|yes)", RegexOptions.IgnoreCase))

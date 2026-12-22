@@ -39,12 +39,14 @@ public class AttendanceScoreReviewTests
     {
         public bool IsRedisAvailable => false;
         public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default) => Task.FromResult(default(T));
+        public Task<Dictionary<string, T?>> GetManyAsync<T>(IEnumerable<string> keys, CancellationToken cancellationToken = default) => Task.FromResult(new Dictionary<string, T?>(StringComparer.Ordinal));
         public Task SetAsync<T>(string key, T value, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<T> GetOrSetAsync<T>(string key, Func<Task<T>> factory, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => factory();
         public Task RemoveAsync(string key, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateAcademicYearsCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateClassesCacheAsync(int academicYearId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateGradeConfigsCacheAsync(int academicYearId, string gradeLevel, int classId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task InvalidateActivePopupCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private static ClaimsPrincipal BuildPrincipal(long userId, string role, string username = "user")
@@ -464,5 +466,129 @@ public class AttendanceScoreReviewTests
 
         var calc = AttendanceHybridFormulaEngine.Calculate(counters, formula);
         Assert.Equal(9.7m, calc.SuggestedScore);
+    }
+
+    [Fact]
+    public async Task GradesController_Index_ComputesSundayAttendanceRateAndSemesterScoresAccurately()
+    {
+        await using var db = CreateInMemoryContext(nameof(GradesController_Index_ComputesSundayAttendanceRateAndSemesterScoresAccurately));
+        using var redis = CreateInMemoryRedisReviewService();
+
+        var year = new AcademicYear { Id = 1, Name = "2026-2027", StartDate = new DateTime(2026, 9, 1), EndDate = new DateTime(2027, 5, 31), IsCurrent = true };
+        var classMain = new ClassRoom { Id = 10, Name = "Bao Đồng 1", GradeLevel = GradeLevel.BaoDong, AcademicYearId = 1, IsGradeLocked = false };
+        var classNoSunday = new ClassRoom { Id = 11, Name = "Bao Đồng 2", GradeLevel = GradeLevel.BaoDong, AcademicYearId = 1, IsGradeLocked = false };
+        var classEmpty = new ClassRoom { Id = 12, Name = "Bao Đồng 3", GradeLevel = GradeLevel.BaoDong, AcademicYearId = 1, IsGradeLocked = false };
+        var teacher = new User { Id = 50, Username = "head1", PasswordHash = "x", FirstName = "Head", Role = UserRole.Teacher, IsActive = true };
+
+        var student1 = new Student { Id = 1, StudentCode = "BD1001", ChristianName = "Giuse", FirstName = "Nguyễn Văn", LastName = "An", DateOfBirth = new DateTime(2012, 1, 1), IsActive = true };
+        var student2 = new Student { Id = 2, StudentCode = "BD1002", ChristianName = "Maria", FirstName = "Trần Thị", LastName = "Bình", DateOfBirth = new DateTime(2012, 2, 2), IsActive = true };
+        var studentInactive = new Student { Id = 3, StudentCode = "BD1003", ChristianName = "Phêrô", FirstName = "Lê Văn", LastName = "Cường", DateOfBirth = new DateTime(2012, 3, 3), IsActive = false };
+        var studentNoSunday = new Student { Id = 4, StudentCode = "BD2001", ChristianName = "Têrêsa", FirstName = "Phạm Thị", LastName = "Dung", DateOfBirth = new DateTime(2012, 4, 4), IsActive = true };
+
+        var enr1 = new Enrollment { Id = 101, StudentId = 1, ClassRoomId = 10, AcademicYearId = 1 };
+        var enr2 = new Enrollment { Id = 102, StudentId = 2, ClassRoomId = 10, AcademicYearId = 1 };
+        var enrInactive = new Enrollment { Id = 103, StudentId = 3, ClassRoomId = 10, AcademicYearId = 1 };
+        var enrNoSunday = new Enrollment { Id = 201, StudentId = 4, ClassRoomId = 11, AcademicYearId = 1 };
+
+        var colHk1_15 = new GradeConfiguration { Id = 1, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 10, Semester = 1, ColumnIndex = 1, ScoreType = "15_MIN", DisplayName = "15p", WeightFactor = 1 };
+        var colHk1_Exam = new GradeConfiguration { Id = 2, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 10, Semester = 1, ColumnIndex = 2, ScoreType = "SEMESTER_EXAM", DisplayName = "Thi", WeightFactor = 3 };
+        var colHk1_Att = new GradeConfiguration { Id = 3, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 10, Semester = 1, ColumnIndex = 3, ScoreType = GradeConfiguration.ScoreTypeAttendance, DisplayName = "Chuyên cần", WeightFactor = 1 };
+        var colHk2_Att = new GradeConfiguration { Id = 4, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 10, Semester = 2, ColumnIndex = 1, ScoreType = GradeConfiguration.ScoreTypeAttendance, DisplayName = "Chuyên cần", WeightFactor = 1 };
+        var colOtherClass = new GradeConfiguration { Id = 99, AcademicYearId = 1, GradeLevel = GradeLevel.BaoDong, ClassRoomId = 99, Semester = 1, ColumnIndex = 1, ScoreType = "15_MIN", DisplayName = "Lớp khác", WeightFactor = 1 };
+
+        db.AcademicYears.Add(year);
+        db.Classes.AddRange(classMain, classNoSunday, classEmpty);
+        db.Users.Add(teacher);
+        db.ClassTeachers.AddRange(
+            new ClassTeacher { Id = 1, ClassRoomId = 10, AcademicYearId = 1, UserId = 50, TeacherName = "Head", RoleInClass = "HEAD" },
+            new ClassTeacher { Id = 2, ClassRoomId = 11, AcademicYearId = 1, UserId = 50, TeacherName = "Head", RoleInClass = "HEAD" },
+            new ClassTeacher { Id = 3, ClassRoomId = 12, AcademicYearId = 1, UserId = 50, TeacherName = "Head", RoleInClass = "HEAD" }
+        );
+        db.Students.AddRange(student1, student2, studentInactive, studentNoSunday);
+        db.Enrollments.AddRange(enr1, enr2, enrInactive, enrNoSunday);
+        db.GradeConfigurations.AddRange(colHk1_15, colHk1_Exam, colHk1_Att, colHk2_Att, colOtherClass);
+
+        db.GradeRecords.AddRange(
+            // BD1001: HK1 = (8*1 + 9*3 + 10*1)/5 = 9.00, HK2 = 6.00, Year = (9*1 + 6*2)/3 = 7.00
+            new GradeRecord { Id = 1, EnrollmentId = 101, GradeConfigurationId = 1, Score = 8.0m },
+            new GradeRecord { Id = 2, EnrollmentId = 101, GradeConfigurationId = 2, Score = 9.0m },
+            new GradeRecord { Id = 3, EnrollmentId = 101, GradeConfigurationId = 3, Score = 10.0m },
+            new GradeRecord { Id = 4, EnrollmentId = 101, GradeConfigurationId = 4, Score = 6.0m },
+            // Bản ghi lớp khác không được lọt vào Scores
+            new GradeRecord { Id = 5, EnrollmentId = 101, GradeConfigurationId = 99, Score = 5.0m },
+            // BD1002: thiếu điểm Chuyên cần HK1 & HK2
+            new GradeRecord { Id = 6, EnrollmentId = 102, GradeConfigurationId = 1, Score = 8.0m },
+            new GradeRecord { Id = 7, EnrollmentId = 102, GradeConfigurationId = 2, Score = 9.0m },
+            new GradeRecord { Id = 8, EnrollmentId = 102, GradeConfigurationId = 99, Score = 4.0m }
+        );
+
+        db.Attendances.AddRange(
+            // 2 buổi Thứ 5 -> KHÔNG được tính vào totalSessions hay presentCount
+            new Attendance { Id = 1, EnrollmentId = 101, AttendanceDate = new DateTime(2026, 9, 10, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Thursday, AttendedMass = true, MassStatus = AttendanceStatus.Present, ClassAttended = true, ClassStatus = AttendanceStatus.Present },
+            new Attendance { Id = 2, EnrollmentId = 102, AttendanceDate = new DateTime(2026, 9, 17, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Thursday, AttendedMass = true, MassStatus = AttendanceStatus.Present, ClassAttended = true, ClassStatus = AttendanceStatus.Present },
+            // 2 ngày Chủ Nhật: BD1001 = 2/2 (100.0%), BD1002 = 1/2 (50.0%)
+            new Attendance { Id = 3, EnrollmentId = 101, AttendanceDate = new DateTime(2026, 9, 13, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Sunday, ClassAttended = true, ClassStatus = AttendanceStatus.Present },
+            new Attendance { Id = 4, EnrollmentId = 101, AttendanceDate = new DateTime(2026, 9, 20, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Sunday, ClassAttended = true, ClassStatus = AttendanceStatus.LinedUp },
+            new Attendance { Id = 5, EnrollmentId = 102, AttendanceDate = new DateTime(2026, 9, 13, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Sunday, ClassAttended = true, ClassStatus = AttendanceStatus.Late },
+            new Attendance { Id = 6, EnrollmentId = 102, AttendanceDate = new DateTime(2026, 9, 20, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Sunday, AttendedMass = true, MassStatus = AttendanceStatus.Present, ClassAttended = false, ClassStatus = AttendanceStatus.AbsentUnpermitted },
+            // Lớp 11 chỉ có buổi Thứ 5 (0 buổi Chủ Nhật)
+            new Attendance { Id = 7, EnrollmentId = 201, AttendanceDate = new DateTime(2026, 9, 10, 0, 0, 0, DateTimeKind.Utc), DayOfWeek = DayOfWeek.Thursday, AttendedMass = true, MassStatus = AttendanceStatus.Present, ClassAttended = true, ClassStatus = AttendanceStatus.Present }
+        );
+        await db.SaveChangesAsync();
+
+        var reviewSvc = new AttendanceScoreReviewService(db, redis, _gradeCalc, new NoOpCacheService(), NullLogger<AttendanceScoreReviewService>.Instance);
+        var controller = new GradesController(
+            db, _gradeCalc, NullLogger<GradesController>.Instance, new NoOpCacheService(), new DummyClassEvaluationService(), reviewSvc)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = BuildPrincipal(50, UserRole.Teacher, "head1") }
+            }
+        };
+
+        // 1. Lớp chính (HK1)
+        var mainRes = await controller.Index(classId: 10, semester: 1);
+        var mainView = Assert.IsType<ViewResult>(mainRes);
+        var mainVm = Assert.IsType<ClassGradeMatrixViewModel>(mainView.Model);
+
+        Assert.Equal(2, mainVm.Rows.Count);
+        Assert.Equal("BD1001", mainVm.Rows[0].StudentCode);
+        Assert.Equal("BD1002", mainVm.Rows[1].StudentCode);
+
+        var row1 = mainVm.Rows[0];
+        Assert.Equal(100.0, row1.AttendanceRate);
+        Assert.Equal(9.00m, row1.Semester1Average);
+        Assert.Equal(6.00m, row1.Semester2Average);
+        Assert.Equal(7.00m, row1.YearAverage);
+        Assert.Equal(9.00m, row1.SemesterAverage);
+        Assert.False(row1.IsMissingAttendanceScore);
+        Assert.Equal(3, row1.Scores.Count);
+        Assert.False(row1.Scores.ContainsKey(99));
+        Assert.False(row1.Scores.ContainsKey(4));
+        Assert.Equal(8.0m, row1.Scores[1]);
+        Assert.Equal(9.0m, row1.Scores[2]);
+        Assert.Equal(10.0m, row1.Scores[3]);
+
+        var row2 = mainVm.Rows[1];
+        Assert.Equal(50.0, row2.AttendanceRate);
+        Assert.Null(row2.Semester1Average);
+        Assert.Null(row2.Semester2Average);
+        Assert.Null(row2.YearAverage);
+        Assert.True(row2.IsMissingAttendanceScore);
+        Assert.Equal(2, row2.Scores.Count);
+        Assert.False(row2.Scores.ContainsKey(99));
+
+        // 2. Lớp có 0 buổi Chủ Nhật -> AttendanceRate mặc định 100.0
+        var noSundayRes = await controller.Index(classId: 11, semester: 1);
+        var noSundayView = Assert.IsType<ViewResult>(noSundayRes);
+        var noSundayVm = Assert.IsType<ClassGradeMatrixViewModel>(noSundayView.Model);
+        var singleRow = Assert.Single(noSundayVm.Rows);
+        Assert.Equal(100.0, singleRow.AttendanceRate);
+
+        // 3. Lớp rỗng (0 enrollment active) -> Rows rỗng không lỗi
+        var emptyRes = await controller.Index(classId: 12, semester: 1);
+        var emptyView = Assert.IsType<ViewResult>(emptyRes);
+        var emptyVm = Assert.IsType<ClassGradeMatrixViewModel>(emptyView.Model);
+        Assert.Empty(emptyVm.Rows);
     }
 }

@@ -1150,6 +1150,13 @@ namespace ManagerStudentCaltholic.Services
             return attendanceDate.Date;
         }
 
+        private sealed class GradeRecordScoreProjection
+        {
+            public long EnrollmentId { get; init; }
+            public int GradeConfigurationId { get; init; }
+            public decimal? Score { get; init; }
+        }
+
         private async Task<List<AttendanceStudentStatsItemDto>> BuildStudentStatsListInternalAsync(
             int academicYearId,
             ClassRoom targetClass,
@@ -1174,18 +1181,43 @@ namespace ManagerStudentCaltholic.Services
                 .ToList();
 
             var enrollments = await _context.Enrollments
-                .Include(e => e.Student)
-                .Include(e => e.GradeRecords)
                 .AsNoTracking()
                 .Where(e => e.ClassRoomId == targetClass.Id && e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode)
                 .ThenBy(e => e.Student.LastName)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.StudentId,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
                 .ToListAsync();
 
             if (enrollments.Count == 0)
             {
                 return new List<AttendanceStudentStatsItemDto>();
             }
+
+            var currentEnrollmentIds = enrollments.Select(e => e.Id).ToList();
+            var semConfigIds = semConfigs.Select(c => c.Id).ToList();
+
+            var gradeRecords = semConfigIds.Count > 0
+                ? await _context.GradeRecords
+                    .AsNoTracking()
+                    .Where(r => currentEnrollmentIds.Contains(r.EnrollmentId) && semConfigIds.Contains(r.GradeConfigurationId))
+                    .Select(r => new GradeRecordScoreProjection
+                    {
+                        EnrollmentId = r.EnrollmentId,
+                        GradeConfigurationId = r.GradeConfigurationId,
+                        Score = r.Score
+                    })
+                    .ToListAsync()
+                : new List<GradeRecordScoreProjection>();
+
+            var gradeRecordsByEnrollment = gradeRecords.ToLookup(r => r.EnrollmentId);
 
             var studentIds = enrollments.Select(e => e.StudentId).Distinct().ToList();
 
@@ -1261,7 +1293,11 @@ namespace ManagerStudentCaltholic.Services
             var result = new List<AttendanceStudentStatsItemDto>(enrollments.Count);
             foreach (var e in enrollments)
             {
-                var recordMap = e.GradeRecords.ToDictionary(r => r.GradeConfigurationId, r => r.Score);
+                var recordMap = new Dictionary<int, decimal?>();
+                foreach (var r in gradeRecordsByEnrollment[e.Id])
+                {
+                    recordMap[r.GradeConfigurationId] = r.Score;
+                }
                 decimal? existingAttendanceScore = null;
                 if (attendanceCol != null && recordMap.TryGetValue(attendanceCol.Id, out var sc))
                 {
@@ -1355,16 +1391,16 @@ namespace ManagerStudentCaltholic.Services
                     Score = recordMap.TryGetValue(cfg.Id, out var val) ? val : null
                 }).ToList();
 
-                string fullName = $"{e.Student.FirstName} {e.Student.LastName}".Trim();
-                string displayName = $"{e.Student.ChristianName} {fullName}".Trim();
+                string fullName = $"{e.FirstName} {e.LastName}".Trim();
+                string displayName = $"{e.ChristianName} {fullName}".Trim();
 
                 result.Add(new AttendanceStudentStatsItemDto
                 {
                     StudentId = e.StudentId,
                     EnrollmentId = e.Id,
-                    StudentCode = e.Student.StudentCode,
+                    StudentCode = e.StudentCode,
                     HistoricalCodes = historyLookup.TryGetValue(e.StudentId, out var hcs) ? hcs : new List<string>(),
-                    ChristianName = e.Student.ChristianName,
+                    ChristianName = e.ChristianName,
                     FullName = fullName,
                     DisplayName = displayName,
                     ExistingDbAttendanceScore = existingAttendanceScore,

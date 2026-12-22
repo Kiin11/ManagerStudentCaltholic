@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ManagerStudentCaltholic.Interface.Services;
@@ -8,8 +9,8 @@ using StackExchange.Redis;
 namespace ManagerStudentCaltholic.Services
 {
     /// <summary>
-    /// FEAT-P6-02 (TASK-ATT-04): Triển khai lưu trữ Redis đa ngữ cảnh (TTL cứng 12 giờ) với SCAN + DEL
-    /// cho chế độ Dry-run và hàng đợi Draft Bước 4 -> Bước 5.
+    /// FEAT-P6-02 (TASK-ATT-04 / PERF-09): Triển khai lưu trữ Redis đa ngữ cảnh (TTL cứng 12 giờ) bằng Redis Hash
+    /// (HSET/HGETALL/HDEL) dùng chung IConnectionMultiplexer cho chế độ Dry-run và hàng đợi Draft Bước 4 -> Bước 5.
     /// Cô lập tuyệt đối khỏi mọi key ATT:* và thuật toán đồng bộ hệ thống.
     /// Tự động fallback sang ConcurrentDictionary có TTL 12h khi Redis không được cấu hình hoặc tạm gián đoạn.
     /// </summary>
@@ -20,6 +21,7 @@ namespace ManagerStudentCaltholic.Services
         private readonly string? _redisConnectionString;
         private readonly ILogger<RedisAttendanceReviewService> _logger;
         private readonly object _connLock = new();
+        private readonly bool _ownsMultiplexer;
         private IConnectionMultiplexer? _multiplexer;
         private long _circuitOpenUntilTicks;
         private static readonly TimeSpan CircuitBreakDuration = TimeSpan.FromSeconds(30);
@@ -35,10 +37,20 @@ namespace ManagerStudentCaltholic.Services
 
         public RedisAttendanceReviewService(
             IConfiguration configuration,
-            ILogger<RedisAttendanceReviewService> logger)
+            ILogger<RedisAttendanceReviewService> logger,
+            IConnectionMultiplexer? sharedMultiplexer = null)
         {
             _redisConnectionString = configuration.GetConnectionString("RedisConnection");
             _logger = logger;
+            if (sharedMultiplexer != null)
+            {
+                _multiplexer = sharedMultiplexer;
+                _ownsMultiplexer = false;
+            }
+            else
+            {
+                _ownsMultiplexer = true;
+            }
         }
 
         public static string FormatSemesterToken(int semester) => semester == 2 ? "HK2" : "HK1";
@@ -58,6 +70,17 @@ namespace ManagerStudentCaltholic.Services
         public static string BuildDraftScorePattern(int academicYearId, int semester, int classId, long userId) =>
             $"draft:attendance_score:{academicYearId}:{FormatSemesterToken(semester)}:{classId}:{userId}:*";
 
+        public static string BuildDryRunHashKey(int academicYearId, int semester, int classId, long userId) =>
+            $"dryrun:score_hash:{academicYearId}:{FormatSemesterToken(semester)}:{classId}:{userId}";
+
+        public static string BuildDraftHashKey(int academicYearId, int semester, int classId, long userId) =>
+            $"draft:attendance_score_hash:{academicYearId}:{FormatSemesterToken(semester)}:{classId}:{userId}";
+
+        private static string BuildScoreHashKey(int academicYearId, int semester, int classId, long userId, bool isDryRun) =>
+            isDryRun
+                ? BuildDryRunHashKey(academicYearId, semester, classId, userId)
+                : BuildDraftHashKey(academicYearId, semester, classId, userId);
+
         private static string BuildScoreKey(int academicYearId, int semester, int classId, long userId, long studentId, bool isDryRun) =>
             isDryRun
                 ? BuildDryRunScoreKey(academicYearId, semester, classId, userId, studentId)
@@ -75,7 +98,17 @@ namespace ManagerStudentCaltholic.Services
 
         private IConnectionMultiplexer? GetMultiplexer()
         {
-            if (string.IsNullOrWhiteSpace(_redisConnectionString) || IsCircuitOpen())
+            if (IsCircuitOpen())
+            {
+                return null;
+            }
+
+            if (!_ownsMultiplexer)
+            {
+                return _multiplexer != null && _multiplexer.IsConnected ? _multiplexer : null;
+            }
+
+            if (string.IsNullOrWhiteSpace(_redisConnectionString))
             {
                 return null;
             }
@@ -120,6 +153,8 @@ namespace ManagerStudentCaltholic.Services
         {
             int semInt = string.Equals(item.Semester, "HK2", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
             string key = BuildScoreKey(item.AcademicYearId, semInt, item.ClassId, item.UserId, item.StudentId, isDryRun);
+            string hashKey = BuildScoreHashKey(item.AcademicYearId, semInt, item.ClassId, item.UserId, isDryRun);
+            string field = item.StudentId.ToString(CultureInfo.InvariantCulture);
             item.UpdatedAtUtc = DateTime.UtcNow;
             string json = JsonSerializer.Serialize(item, SerializerOptions);
 
@@ -131,12 +166,16 @@ namespace ManagerStudentCaltholic.Services
             try
             {
                 var db = mux.GetDatabase();
-                await db.StringSetAsync(key, json, ReviewTtl);
+                var batch = db.CreateBatch();
+                var setTask = batch.HashSetAsync(hashKey, field, json);
+                var expireTask = batch.KeyExpireAsync(hashKey, ReviewTtl);
+                batch.Execute();
+                await Task.WhenAll(setTask, expireTask);
             }
             catch (Exception ex)
             {
                 TripCircuit();
-                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi key {Key} lên Redis, đã giữ bản tạm trong Memory fallback.", key);
+                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi hash {HashKey} (field {Field}) lên Redis, đã giữ bản tạm trong Memory fallback.", hashKey, field);
             }
         }
 
@@ -146,15 +185,23 @@ namespace ManagerStudentCaltholic.Services
             if (itemList.Count == 0) return;
 
             var nowUtc = DateTime.UtcNow;
-            var entries = new List<(string Key, string Json)>(itemList.Count);
+            var groupedEntries = new Dictionary<string, List<HashEntry>>(StringComparer.Ordinal);
             foreach (var item in itemList)
             {
                 int semInt = string.Equals(item.Semester, "HK2", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
                 string key = BuildScoreKey(item.AcademicYearId, semInt, item.ClassId, item.UserId, item.StudentId, isDryRun);
+                string hashKey = BuildScoreHashKey(item.AcademicYearId, semInt, item.ClassId, item.UserId, isDryRun);
+                string field = item.StudentId.ToString(CultureInfo.InvariantCulture);
                 item.UpdatedAtUtc = nowUtc;
                 string json = JsonSerializer.Serialize(item, SerializerOptions);
                 SaveToFallback(key, json);
-                entries.Add((key, json));
+
+                if (!groupedEntries.TryGetValue(hashKey, out var bucket))
+                {
+                    bucket = new List<HashEntry>();
+                    groupedEntries[hashKey] = bucket;
+                }
+                bucket.Add(new HashEntry(field, json));
             }
 
             var mux = GetMultiplexer();
@@ -164,10 +211,11 @@ namespace ManagerStudentCaltholic.Services
             {
                 var db = mux.GetDatabase();
                 var batch = db.CreateBatch();
-                var tasks = new List<Task<bool>>(entries.Count);
-                foreach (var (key, json) in entries)
+                var tasks = new List<Task>(groupedEntries.Count * 2);
+                foreach (var (hashKey, entries) in groupedEntries)
                 {
-                    tasks.Add(batch.StringSetAsync(key, json, ReviewTtl));
+                    tasks.Add(batch.HashSetAsync(hashKey, entries.ToArray()));
+                    tasks.Add(batch.KeyExpireAsync(hashKey, ReviewTtl));
                 }
                 batch.Execute();
                 await Task.WhenAll(tasks);
@@ -175,7 +223,7 @@ namespace ManagerStudentCaltholic.Services
             catch (Exception ex)
             {
                 TripCircuit();
-                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi Batch ({Count} items) lên Redis.", entries.Count);
+                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi Batch Hash ({Count} items) lên Redis.", itemList.Count);
             }
         }
 
@@ -188,6 +236,7 @@ namespace ManagerStudentCaltholic.Services
             CancellationToken cancellationToken = default)
         {
             string pattern = BuildScorePattern(academicYearId, semester, classId, userId, isDryRun);
+            string hashKey = BuildScoreHashKey(academicYearId, semester, classId, userId, isDryRun);
             var mux = GetMultiplexer();
 
             if (mux != null)
@@ -195,18 +244,17 @@ namespace ManagerStudentCaltholic.Services
                 try
                 {
                     var db = mux.GetDatabase();
-                    var keys = ScanKeys(mux, db.Database, pattern);
-                    if (keys.Count == 0)
+                    var entries = await db.HashGetAllAsync(hashKey);
+                    if (entries.Length == 0)
                     {
                         return new List<RedisAttendanceReviewItemDto>();
                     }
 
-                    var values = await db.StringGetAsync(keys.ToArray());
-                    var results = new List<RedisAttendanceReviewItemDto>(values.Length);
-                    foreach (var val in values)
+                    var results = new List<RedisAttendanceReviewItemDto>(entries.Length);
+                    foreach (var entry in entries)
                     {
-                        if (!val.HasValue) continue;
-                        var parsed = JsonSerializer.Deserialize<RedisAttendanceReviewItemDto>(val.ToString(), SerializerOptions);
+                        if (!entry.Value.HasValue) continue;
+                        var parsed = JsonSerializer.Deserialize<RedisAttendanceReviewItemDto>(entry.Value.ToString(), SerializerOptions);
                         if (parsed != null)
                         {
                             results.Add(parsed);
@@ -218,7 +266,7 @@ namespace ManagerStudentCaltholic.Services
                 catch (Exception ex)
                 {
                     TripCircuit();
-                    _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi SCAN đọc queue theo pattern {Pattern}, đọc fallback.", pattern);
+                    _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi HGETALL đọc queue tại {HashKey}, đọc fallback.", hashKey);
                 }
             }
 
@@ -235,6 +283,8 @@ namespace ManagerStudentCaltholic.Services
             CancellationToken cancellationToken = default)
         {
             string key = BuildScoreKey(academicYearId, semester, classId, userId, studentId, isDryRun);
+            string hashKey = BuildScoreHashKey(academicYearId, semester, classId, userId, isDryRun);
+            string field = studentId.ToString(CultureInfo.InvariantCulture);
             _fallbackStore.TryRemove(key, out _);
 
             var mux = GetMultiplexer();
@@ -243,12 +293,12 @@ namespace ManagerStudentCaltholic.Services
             try
             {
                 var db = mux.GetDatabase();
-                await db.KeyDeleteAsync(key);
+                await db.HashDeleteAsync(hashKey, field);
             }
             catch (Exception ex)
             {
                 TripCircuit();
-                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi xóa key {Key} trên Redis.", key);
+                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi HDEL {HashKey} (field {Field}) trên Redis.", hashKey, field);
             }
         }
 
@@ -261,6 +311,7 @@ namespace ManagerStudentCaltholic.Services
             CancellationToken cancellationToken = default)
         {
             string pattern = BuildScorePattern(academicYearId, semester, classId, userId, isDryRun);
+            string hashKey = BuildScoreHashKey(academicYearId, semester, classId, userId, isDryRun);
             string? metaKey = isDryRun ? BuildDryRunMetaKey(academicYearId, semester, classId, userId) : null;
 
             int removedFallback = RemovePatternFromFallback(pattern);
@@ -275,24 +326,17 @@ namespace ManagerStudentCaltholic.Services
             try
             {
                 var db = mux.GetDatabase();
-                var keysToDelete = ScanKeys(mux, db.Database, pattern);
-                if (metaKey != null)
-                {
-                    keysToDelete.Add(metaKey);
-                }
+                var keysToDelete = metaKey != null
+                    ? new RedisKey[] { hashKey, metaKey }
+                    : new RedisKey[] { hashKey };
 
-                if (keysToDelete.Count == 0)
-                {
-                    return 0;
-                }
-
-                long deleted = await db.KeyDeleteAsync(keysToDelete.ToArray());
+                long deleted = await db.KeyDeleteAsync(keysToDelete);
                 return (int)deleted;
             }
             catch (Exception ex)
             {
                 TripCircuit();
-                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi dọn phiên {Pattern} trên Redis.", pattern);
+                _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi dọn phiên {HashKey} trên Redis.", hashKey);
                 return removedFallback;
             }
         }
@@ -362,25 +406,6 @@ namespace ManagerStudentCaltholic.Services
             return null;
         }
 
-        /// <summary>
-        /// Quét khóa bằng SCAN thông qua StackExchange.Redis IServer.Keys (không dùng KEYS * chặn Redis).
-        /// </summary>
-        private static List<RedisKey> ScanKeys(IConnectionMultiplexer mux, int database, string pattern)
-        {
-            var found = new HashSet<RedisKey>();
-            foreach (var endpoint in mux.GetEndPoints())
-            {
-                var server = mux.GetServer(endpoint);
-                if (!server.IsConnected || server.IsReplica) continue;
-
-                foreach (var key in server.Keys(database: database, pattern: pattern, pageSize: 250))
-                {
-                    found.Add(key);
-                }
-            }
-            return found.ToList();
-        }
-
         private void SaveToFallback(string key, string json)
         {
             PurgeExpiredFallbackIfNeeded();
@@ -438,7 +463,10 @@ namespace ManagerStudentCaltholic.Services
 
         public void Dispose()
         {
-            _multiplexer?.Dispose();
+            if (_ownsMultiplexer)
+            {
+                _multiplexer?.Dispose();
+            }
         }
     }
 }
