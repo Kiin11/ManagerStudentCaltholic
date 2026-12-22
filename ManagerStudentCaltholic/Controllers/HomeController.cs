@@ -30,6 +30,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpGet]
+        [AllowAnonymous]
         public async Task<IActionResult> Index(string? master = "COMMON")
         {
             var workspace = await _navService.GetAuthorizedWorkspaceAsync(User, master);
@@ -145,6 +146,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
+        [AllowAnonymous]
         [ValidateAntiForgeryToken]
         public IActionResult DetachRememberedStudent(string? studentCode)
         {
@@ -173,6 +175,7 @@ namespace ManagerStudentCaltholic.Controllers
             return View();
         }
 
+        [AllowAnonymous]
         [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
         public IActionResult Error()
         {

@@ -1158,6 +1158,7 @@ namespace ManagerStudentCaltholic.Controllers
             if (linkedUserId.HasValue)
             {
                 await _cacheService.RemoveAsync(CacheKeys.UserPrincipalState(linkedUserId.Value));
+                await _cacheService.RemoveAsync(CacheKeys.UserLinkedStudent(linkedUserId.Value));
             }
             await _cacheService.RemoveAsync($"staff_lookup:student_360:{student.Id}");
 

@@ -846,7 +846,7 @@ namespace ManagerStudentCaltholic.Services
                     };
                 }
 
-                linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, callerUserId);
+                linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, callerUserId);
             }
 
             var qrKey = RedisAttendanceKeys.QrStudentLookup(todayUtc, cleanCode);
@@ -1165,15 +1165,18 @@ namespace ManagerStudentCaltholic.Services
                 sheetLock.Release();
             }
 
+            var postLockTasks = new List<Task>(3);
+
             if (shouldQueueCampaign && activeCampaignId.HasValue)
             {
                 var campaignScanKey = RedisAttendanceKeys.CampaignScanMarker(activeCampaignId.Value, lookupItem.EnrollmentId, todayUtc);
-                await _cache.SetAsync(campaignScanKey, "1", DefaultCacheTtl);
+                postLockTasks.Add(_cache.SetAsync(campaignScanKey, "1", DefaultCacheTtl));
             }
 
+            bool shouldNotifyFlush = false;
             if (shouldPersistState || shouldQueueCampaign)
             {
-                await _cache.SetAsync(
+                postLockTasks.Add(_cache.SetAsync(
                     QrScanUndoMetaKey(lookupItem.EnrollmentId, todayUtc),
                     new RedisQrScanUndoMeta
                     {
@@ -1186,13 +1189,26 @@ namespace ManagerStudentCaltholic.Services
                         PreClassStatus = preClassStatus,
                         PreNote = preNote
                     },
-                    QrScanUndoMetaTtl);
+                    QrScanUndoMetaTtl));
 
                 if (_cache.IsRedisAvailable)
                 {
-                    // Đường nóng (Hot Path): Redis AOF khỏe -> đánh dấu phân vùng dirty + báo tín hiệu gom nhóm Write-Behind (~5s)
+                    // Đường nóng (Hot Path): Redis AOF khỏe -> đánh dấu phân vùng dirty song song + báo tín hiệu gom nhóm Write-Behind (~5s)
                     // Không chặn Request bằng DB transaction => độ trễ ~10-25ms, 0 truy vấn PostgreSQL trên mỗi lượt quét!
-                    await MarkClassDirtyAsync(lookupItem.ClassId, todayUtc);
+                    postLockTasks.Add(MarkClassDirtyAsync(lookupItem.ClassId, todayUtc));
+                    shouldNotifyFlush = true;
+                }
+            }
+
+            if (postLockTasks.Count > 0)
+            {
+                await Task.WhenAll(postLockTasks);
+            }
+
+            if (shouldPersistState || shouldQueueCampaign)
+            {
+                if (shouldNotifyFlush)
+                {
                     _flushSignal.NotifyDirty(todayUtc, lookupItem.ClassId);
                 }
                 else
@@ -1298,7 +1314,7 @@ namespace ManagerStudentCaltholic.Services
                     return (false, "Phiên đăng nhập không hợp lệ.", true);
                 }
 
-                var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, callerUserId);
+                var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, callerUserId);
                 if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, targetStudentId))
                 {
                     return (false, "Bạn không thể tự hoàn tác điểm danh cho chính mình.", true);

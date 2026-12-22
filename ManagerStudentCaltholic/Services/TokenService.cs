@@ -57,7 +57,7 @@ namespace ManagerStudentCaltholic.Services
                 claims.Add(new Claim("ManagedGradeLevel", user.ManagedGradeLevel));
             }
 
-            var expireMinutes = int.TryParse(jwtSettings["AccessTokenExpirationMinutes"], out int exp) ? exp : 11520;
+            var expireMinutes = int.TryParse(jwtSettings["AccessTokenExpirationMinutes"], out int exp) ? exp : 30;
 
             var tokenDescriptor = new SecurityTokenDescriptor
             {
@@ -76,7 +76,7 @@ namespace ManagerStudentCaltholic.Services
         public RefreshToken GenerateRefreshToken(long userId, string? ipAddress)
         {
             var jwtSettings = _configuration.GetSection("JwtSettings");
-            var expireDays = int.TryParse(jwtSettings["RefreshTokenExpirationDays"], out int days) ? days : 14;
+            var expireDays = int.TryParse(jwtSettings["RefreshTokenExpirationDays"], out int days) ? days : 30;
 
             var randomBytes = new byte[64];
             using var rng = RandomNumberGenerator.Create();

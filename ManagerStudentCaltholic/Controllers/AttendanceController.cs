@@ -173,7 +173,7 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             // SEC-APP-02: Chặn tài khoản có LinkedStudentId tự điểm danh chính mình trong lô điểm danh
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
             if (linkedStudentId.HasValue && linkedStudentId.Value > 0)
             {
                 var submittedEnrollmentIds = request.Items.Select(i => i.EnrollmentId).Distinct().ToList();
@@ -244,7 +244,7 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             // SEC-APP-02: Chặn tự điểm danh chính mình
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
             if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, targetEnrollment.StudentId))
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new
@@ -383,7 +383,7 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             // SEC-APP-02: Chặn tài khoản có LinkedStudentId tự hoàn tác điểm danh của chính mình
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
             if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, targetEnrollment.StudentId))
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không thể tự hoàn tác điểm danh cho chính mình." });
@@ -474,36 +474,64 @@ namespace ManagerStudentCaltholic.Controllers
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
 
-            // Toàn bộ dữ liệu điểm danh của lớp trong niên khóa (Projection gọn + AsNoTracking)
-            var allAttendances = await _context.Attendances
-                .AsNoTracking()
-                .Where(a => enrollmentIds.Contains(a.EnrollmentId))
-                .Select(a => new
-                {
-                    a.EnrollmentId,
-                    a.AttendanceDate,
-                    a.DayOfWeek,
-                    a.AttendedMass,
-                    a.MassStatus,
-                    a.ClassAttended,
-                    a.ClassStatus
-                })
-                .ToListAsync();
+            // PERF-05: Đẩy phép đếm thống kê chuyên cần năm xuống PostgreSQL bằng GroupBy
+            var groupedStats = enrollmentIds.Count > 0
+                ? await _context.Attendances
+                    .AsNoTracking()
+                    .Where(a => enrollmentIds.Contains(a.EnrollmentId))
+                    .GroupBy(a => new
+                    {
+                        a.EnrollmentId,
+                        a.DayOfWeek,
+                        a.AttendedMass,
+                        a.MassStatus,
+                        a.ClassAttended,
+                        a.ClassStatus
+                    })
+                    .Select(g => new AttendanceStatGroupProjection
+                    {
+                        EnrollmentId = g.Key.EnrollmentId,
+                        DayOfWeek = g.Key.DayOfWeek,
+                        AttendedMass = g.Key.AttendedMass,
+                        MassStatus = g.Key.MassStatus,
+                        ClassAttended = g.Key.ClassAttended,
+                        ClassStatus = g.Key.ClassStatus,
+                        Count = g.Count()
+                    })
+                    .ToListAsync()
+                : new List<AttendanceStatGroupProjection>();
 
-            var attendancesByEnrollment = allAttendances.ToLookup(a => a.EnrollmentId);
+            var statsByEnrollment = groupedStats.ToLookup(x => x.EnrollmentId);
 
-            // Tổng số buổi lễ và buổi học đã diễn ra
-            var distinctSunMassDates = allAttendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                .Select(a => a.AttendanceDate).Distinct().Count();
+            // Tổng số buổi lễ và buổi học đã diễn ra (tính scalar trên PostgreSQL)
+            int distinctSunMassDates = 0;
+            int distinctThuMassDates = 0;
+            int distinctClassDates = 0;
 
-            var distinctThuMassDates = allAttendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Thursday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                .Select(a => a.AttendanceDate).Distinct().Count();
+            if (enrollmentIds.Count > 0)
+            {
+                var baseAttQuery = _context.Attendances
+                    .AsNoTracking()
+                    .Where(a => enrollmentIds.Contains(a.EnrollmentId));
 
-            var distinctClassDates = allAttendances
-                .Where(a => a.ClassAttended || a.ClassStatus != AttendanceStatus.AbsentUnpermitted)
-                .Select(a => a.AttendanceDate).Distinct().Count();
+                distinctSunMassDates = await baseAttQuery
+                    .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+
+                distinctThuMassDates = await baseAttQuery
+                    .Where(a => a.DayOfWeek == DayOfWeek.Thursday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+
+                distinctClassDates = await baseAttQuery
+                    .Where(a => a.ClassAttended || a.ClassStatus != AttendanceStatus.AbsentUnpermitted)
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+            }
 
             var totalMassSessions = Math.Max(1, distinctSunMassDates);
             var totalThuMassSessions = Math.Max(1, distinctThuMassDates);
@@ -511,22 +539,32 @@ namespace ManagerStudentCaltholic.Controllers
 
             var statRows = enrollments.Select(e =>
             {
-                var attList = attendancesByEnrollment[e.Id].ToList();
+                int massPresent = 0, massLinedUp = 0, massLate = 0, massAbsPermitted = 0, massAbsUnpermitted = 0;
+                int massThuPresent = 0, massThuAbsPermitted = 0, massThuAbsUnpermitted = 0;
+                int classPresent = 0, classLate = 0, classAbsPermitted = 0, classAbsUnpermitted = 0;
 
-                var massPresent = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Sunday);
-                var massLinedUp = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.LinedUp && a.DayOfWeek == DayOfWeek.Sunday);
-                var massLate = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Late && a.DayOfWeek == DayOfWeek.Sunday);
-                var massAbsPermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Sunday);
-                var massAbsUnpermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Sunday);
+                foreach (var g in statsByEnrollment[e.Id])
+                {
+                    if (g.DayOfWeek == DayOfWeek.Sunday)
+                    {
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Present) massPresent += g.Count;
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.LinedUp) massLinedUp += g.Count;
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Late) massLate += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentPermitted) massAbsPermitted += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentUnpermitted) massAbsUnpermitted += g.Count;
 
-                var massThuPresent = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Thursday);
-                var massThuAbsPermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Thursday);
-                var massThuAbsUnpermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Thursday);
-
-                var classPresent = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Sunday);
-                var classLate = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Late && a.DayOfWeek == DayOfWeek.Sunday);
-                var classAbsPermitted = attList.Count(a => a.ClassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Sunday);
-                var classAbsUnpermitted = attList.Count(a => a.ClassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Sunday);
+                        if (g.ClassAttended && g.ClassStatus == AttendanceStatus.Present) classPresent += g.Count;
+                        if (g.ClassAttended && g.ClassStatus == AttendanceStatus.Late) classLate += g.Count;
+                        if (g.ClassStatus == AttendanceStatus.AbsentPermitted) classAbsPermitted += g.Count;
+                        if (g.ClassStatus == AttendanceStatus.AbsentUnpermitted) classAbsUnpermitted += g.Count;
+                    }
+                    else if (g.DayOfWeek == DayOfWeek.Thursday)
+                    {
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Present) massThuPresent += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentPermitted) massThuAbsPermitted += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentUnpermitted) massThuAbsUnpermitted += g.Count;
+                    }
+                }
 
                 // Tính % chuyên cần (Có mặt + 0.5 * Đi trễ)
                 var massRate = Math.Min(100, Math.Round(((massPresent + massLinedUp + massLate * 0.8) / (double)totalMassSessions) * 100, 1));
@@ -1701,7 +1739,7 @@ namespace ManagerStudentCaltholic.Controllers
                 });
             }
 
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
 
             var enrollmentIds = request.Records
                 .Where(r => r.EnrollmentId > 0)
@@ -1741,6 +1779,17 @@ namespace ManagerStudentCaltholic.Controllers
             var seenBatchClientIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var itemsToProcess = new List<(OfflineSyncItemDto Item, OfflineSyncEnrollmentProjection Enrollment, DateTime ClientTsUtc, DateTime ClientVnTime, DateTime AttDateUtc)>();
             var candidatePartitions = new HashSet<(int ClassId, DateTime DateUtc)>();
+
+            var candidateIdempKeys = request.Records
+                .Select(r => r.ClientRecordId?.Trim())
+                .Where(cid => !string.IsNullOrEmpty(cid))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(cid => GetOfflineIdempotencyKey(cid!))
+                .ToList();
+
+            var existingIdempMap = candidateIdempKeys.Count > 0
+                ? await _cache.GetManyAsync<string>(candidateIdempKeys)
+                : new Dictionary<string, string?>(StringComparer.Ordinal);
 
             foreach (var item in request.Records.OrderBy(r => NormalizeClientTimestampUtc(r.ClientTimestampUtc)))
             {
@@ -1793,8 +1842,8 @@ namespace ManagerStudentCaltholic.Controllers
                         continue;
                     }
 
-                    var idempVal = await _cache.GetAsync<string>(GetOfflineIdempotencyKey(clientRecordId));
-                    if (!string.IsNullOrEmpty(idempVal))
+                    if (existingIdempMap.TryGetValue(GetOfflineIdempotencyKey(clientRecordId), out var idempVal) &&
+                        !string.IsNullOrEmpty(idempVal))
                     {
                         alreadyIdempotentClientIds.Add(clientRecordId);
                         continue;
@@ -2443,6 +2492,17 @@ namespace ManagerStudentCaltholic.Controllers
             return assignedClassIds.Contains(classId);
         }
 
+        private sealed class AttendanceStatGroupProjection
+        {
+            public long EnrollmentId { get; init; }
+            public DayOfWeek DayOfWeek { get; init; }
+            public bool AttendedMass { get; init; }
+            public string MassStatus { get; init; } = string.Empty;
+            public bool ClassAttended { get; init; }
+            public string ClassStatus { get; init; } = string.Empty;
+            public int Count { get; init; }
+        }
+
         private sealed class OfflineSyncEnrollmentProjection
         {
             public long Id { get; set; }
@@ -2527,7 +2587,7 @@ namespace ManagerStudentCaltholic.Controllers
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có thẩm quyền xét duyệt yêu cầu của lớp này." });
                 }
 
-                var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+                var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
                 if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, disputeMeta.StudentId))
                 {
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền tự xét duyệt yêu cầu đính chính điểm danh của chính mình." });

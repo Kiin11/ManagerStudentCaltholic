@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using ManagerStudentCaltholic.Interface.Services;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
+using StackExchange.Redis;
 
 namespace ManagerStudentCaltholic.Services
 {
@@ -10,6 +11,8 @@ namespace ManagerStudentCaltholic.Services
     {
         private readonly IDistributedCache _distributedCache;
         private readonly IMemoryCache _memoryFallback;
+        private readonly IConnectionMultiplexer? _redisMultiplexer;
+        private readonly string _instanceName;
         private readonly ILogger<RedisCacheService> _logger;
         private readonly TimeSpan _defaultExpiration;
         private readonly bool _isBackedByRedis;
@@ -35,10 +38,13 @@ namespace ManagerStudentCaltholic.Services
             IDistributedCache distributedCache,
             IMemoryCache memoryFallback,
             IConfiguration configuration,
-            ILogger<RedisCacheService> logger)
+            ILogger<RedisCacheService> logger,
+            IConnectionMultiplexer? redisMultiplexer = null)
         {
             _distributedCache = distributedCache;
             _memoryFallback = memoryFallback;
+            _redisMultiplexer = redisMultiplexer;
+            _instanceName = configuration["CacheSettings:InstanceName"] ?? "ParishQLGL:";
             _logger = logger;
             _isBackedByRedis = distributedCache is not MemoryDistributedCache;
 
@@ -74,15 +80,90 @@ namespace ManagerStudentCaltholic.Services
             return default;
         }
 
+        public async Task<Dictionary<string, T?>> GetManyAsync<T>(IEnumerable<string> keys, CancellationToken cancellationToken = default)
+        {
+            var result = new Dictionary<string, T?>(StringComparer.Ordinal);
+            if (keys == null)
+            {
+                return result;
+            }
+
+            var keyList = keys
+                .Where(k => !string.IsNullOrEmpty(k))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            if (keyList.Count == 0)
+            {
+                return result;
+            }
+
+            if (IsRedisCircuitOpen())
+            {
+                foreach (var key in keyList)
+                {
+                    result[key] = _memoryFallback.TryGetValue(key, out T? fallbackCached) ? fallbackCached : default;
+                }
+                return result;
+            }
+
+            if (_isBackedByRedis && _redisMultiplexer != null && _redisMultiplexer.IsConnected)
+            {
+                try
+                {
+                    var db = _redisMultiplexer.GetDatabase();
+                    var batch = db.CreateBatch();
+                    var tasks = new List<(string Key, Task<RedisValue> Task)>(keyList.Count);
+                    foreach (var key in keyList)
+                    {
+                        tasks.Add((key, batch.HashGetAsync($"{_instanceName}{key}", "data")));
+                    }
+                    batch.Execute();
+                    await Task.WhenAll(tasks.Select(t => t.Task));
+
+                    foreach (var (key, task) in tasks)
+                    {
+                        var val = task.Result;
+                        if (val.HasValue && !val.IsNullOrEmpty)
+                        {
+                            result[key] = JsonSerializer.Deserialize<T>(val.ToString(), SerializerOptions);
+                        }
+                        else
+                        {
+                            result[key] = default;
+                        }
+                    }
+
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    TripRedisCircuit();
+                    _logger.LogWarning(ex, "[RedisCache] Không thể đọc batch {Count} khóa từ Redis, chuyển sang đọc từ MemoryCache dự phòng.", keyList.Count);
+                    foreach (var key in keyList)
+                    {
+                        result[key] = _memoryFallback.TryGetValue(key, out T? fallbackVal) ? fallbackVal : default;
+                    }
+                    return result;
+                }
+            }
+
+            var fallbackTasks = keyList.Select(async key => (Key: key, Value: await GetAsync<T>(key, cancellationToken))).ToList();
+            var pairs = await Task.WhenAll(fallbackTasks);
+            foreach (var (key, value) in pairs)
+            {
+                result[key] = value;
+            }
+            return result;
+        }
+
         public async Task SetAsync<T>(string key, T value, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
         {
             var ttl = expiration ?? _defaultExpiration;
 
-            // Luôn đồng bộ một bản lưu ngắn hạn trên MemoryCache dự phòng
-            _memoryFallback.Set(key, value, ttl);
-
             if (IsRedisCircuitOpen())
             {
+                _memoryFallback.Set(key, value, ttl);
                 return;
             }
 
@@ -98,6 +179,7 @@ namespace ManagerStudentCaltholic.Services
             catch (Exception ex)
             {
                 TripRedisCircuit();
+                _memoryFallback.Set(key, value, ttl);
                 _logger.LogWarning(ex, "[RedisCache] Không thể ghi khóa {Key} lên Redis, đã lưu tạm trên MemoryCache.", key);
             }
         }

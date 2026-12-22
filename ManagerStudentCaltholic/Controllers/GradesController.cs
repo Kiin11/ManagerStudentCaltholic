@@ -381,7 +381,7 @@ namespace ManagerStudentCaltholic.Controllers
                 return BadRequest(new { success = false, message = "Ghi chú không được vượt quá 255 ký tự." });
             }
 
-            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, CurrentUserId);
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cacheService, CurrentUserId);
             var currentUser = User.Identity?.Name ?? "GLV";
             decimal? normalizedScore = dto.Score.HasValue
                 ? Math.Round(dto.Score.Value, 2, MidpointRounding.AwayFromZero)
@@ -391,28 +391,40 @@ namespace ManagerStudentCaltholic.Controllers
             var strategy = _context.Database.CreateExecutionStrategy();
             IActionResult? earlyResult = null;
             int savedSemester = 1;
-            int classId = 0;
-            int academicYearId = 0;
-            string gradeLevel = string.Empty;
+            List<GradeConfiguration> allYearConfigs = new();
 
             await strategy.ExecuteAsync(async () =>
             {
                 _context.ChangeTracker.Clear();
                 await using var transaction = await _context.Database.BeginTransactionAsync();
 
-                var enrollment = await _context.Enrollments
-                    .FirstOrDefaultAsync(e => e.Id == dto.EnrollmentId);
+                var enrollmentInfo = await _context.Enrollments
+                    .AsNoTracking()
+                    .Where(e => e.Id == dto.EnrollmentId)
+                    .Select(e => new
+                    {
+                        e.Id,
+                        e.StudentId,
+                        e.ClassRoomId,
+                        ClassRoom = e.ClassRoom == null ? null : new ClassRoom
+                        {
+                            Id = e.ClassRoom.Id,
+                            GradeLevel = e.ClassRoom.GradeLevel,
+                            Session = e.ClassRoom.Session,
+                            AcademicYearId = e.ClassRoom.AcademicYearId,
+                            IsGradeLocked = e.ClassRoom.IsGradeLocked,
+                            AcademicYear = e.ClassRoom.AcademicYear
+                        }
+                    })
+                    .FirstOrDefaultAsync();
 
-                if (enrollment == null)
+                if (enrollmentInfo == null)
                 {
                     earlyResult = BadRequest(new { success = false, message = "Không tìm thấy học sinh." });
                     return;
                 }
 
-                var targetClass = await _context.Classes
-                    .Include(c => c.AcademicYear)
-                    .FirstOrDefaultAsync(c => c.Id == enrollment.ClassRoomId);
-
+                var targetClass = enrollmentInfo.ClassRoom;
                 if (targetClass == null)
                 {
                     earlyResult = BadRequest(new { success = false, message = "Không tìm thấy thông tin lớp học." });
@@ -425,7 +437,7 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
-                if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, enrollment.StudentId))
+                if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, enrollmentInfo.StudentId))
                 {
                     earlyResult = StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Không được phép tự nhập hoặc sửa điểm cho chính mình." });
                     return;
@@ -443,22 +455,23 @@ namespace ManagerStudentCaltholic.Controllers
                     return;
                 }
 
-                var config = await _context.GradeConfigurations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(g => g.Id == dto.GradeConfigurationId);
-
-                if (config == null)
-                {
-                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không tồn tại." });
-                    return;
-                }
+                allYearConfigs = await _cacheService.GetOrSetAsync(
+                    CacheKeys.GradeConfigsByClass(targetClass.AcademicYearId, targetClass.GradeLevel, targetClass.Id),
+                    async () => await _context.GradeConfigurations
+                        .Where(g => g.AcademicYearId == targetClass.AcademicYearId &&
+                                    (g.GradeLevel == "ALL" || g.GradeLevel == targetClass.GradeLevel) &&
+                                    (g.ClassRoomId == null || g.ClassRoomId == targetClass.Id))
+                        .OrderBy(g => g.Semester)
+                        .ThenBy(g => g.ColumnIndex)
+                        .AsNoTracking()
+                        .ToListAsync(),
+                    TimeSpan.FromHours(3));
 
                 // SEC-NEW-05 FIX: Chặn truyền GradeConfigurationId của lớp khác hoặc niên khóa khác
-                if (config.AcademicYearId != targetClass.AcademicYearId ||
-                    (config.GradeLevel != "ALL" && config.GradeLevel != targetClass.GradeLevel) ||
-                    (config.ClassRoomId != null && config.ClassRoomId != targetClass.Id))
+                var config = allYearConfigs.FirstOrDefault(g => g.Id == dto.GradeConfigurationId);
+                if (config == null)
                 {
-                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không thuộc phạm vi lớp học này." });
+                    earlyResult = BadRequest(new { success = false, message = "Cột điểm không tồn tại hoặc không thuộc phạm vi lớp học này." });
                     return;
                 }
 
@@ -502,9 +515,6 @@ namespace ManagerStudentCaltholic.Controllers
                 await transaction.CommitAsync();
 
                 savedSemester = config.Semester;
-                classId = targetClass.Id;
-                academicYearId = targetClass.AcademicYearId;
-                gradeLevel = targetClass.GradeLevel;
             });
 
             if (earlyResult != null)
@@ -512,14 +522,8 @@ namespace ManagerStudentCaltholic.Controllers
                 return earlyResult;
             }
 
-            // Tính lại Điểm Trung Bình Học kỳ tức thì để cập nhật lên UI
-            var semConfigs = await _context.GradeConfigurations
-                .Where(g => g.AcademicYearId == academicYearId &&
-                            g.Semester == savedSemester &&
-                            (g.GradeLevel == "ALL" || g.GradeLevel == gradeLevel) &&
-                            (g.ClassRoomId == null || g.ClassRoomId == classId))
-                .AsNoTracking()
-                .ToListAsync();
+            // Tính lại Điểm Trung Bình Học kỳ tức thì từ danh sách cấu hình đã nạp qua cache
+            var semConfigs = allYearConfigs.Where(g => g.Semester == savedSemester).ToList();
 
             var semConfigIds = semConfigs.Select(c => c.Id).ToList();
             var studentScores = await _context.GradeRecords

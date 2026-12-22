@@ -241,7 +241,23 @@ namespace ManagerStudentCaltholic.Extensions
         /// <param name="services"></param>
         /// <param name="configuration"></param>
         /// <returns></returns>
-        public static IServiceCollection AddHybridAuthentication(this IServiceCollection services, IConfiguration configuration)
+        internal static CookieSecurePolicy ResolveCookieSecurePolicy(IConfiguration? configuration, IHostEnvironment? environment)
+        {
+            var configured = configuration?.GetValue<bool?>("Security:RequireSecureCookies");
+            if (configured.HasValue)
+            {
+                return configured.Value ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+            }
+
+            return environment != null && !environment.IsDevelopment()
+                ? CookieSecurePolicy.Always
+                : CookieSecurePolicy.SameAsRequest;
+        }
+
+        public static IServiceCollection AddHybridAuthentication(
+            this IServiceCollection services,
+            IConfiguration configuration,
+            IHostEnvironment? environment = null)
         {
             var jwtSettings = configuration.GetSection("JwtSettings");
             var secretKey = jwtSettings["SecretKey"];
@@ -268,76 +284,20 @@ namespace ManagerStudentCaltholic.Extensions
                 options.Cookie.Name = "ParishSessionCookie";
                 options.LoginPath = "/Account/Login";
                 options.AccessDeniedPath = "/Account/AccessDenied";
-                options.ExpireTimeSpan = TimeSpan.FromDays(14);
+                options.ExpireTimeSpan = TimeSpan.FromDays(30);
                 options.SlidingExpiration = true;
                 options.Cookie.HttpOnly = true;             // Chống XSS đọc trộm Cookie
                 options.Cookie.SameSite = SameSiteMode.Lax; // Cho phép chuyển hướng an toàn
-                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.Cookie.SecurePolicy = ResolveCookieSecurePolicy(configuration, environment);
 
-                // SEC-06 FIX: Kiểm tra trạng thái hoạt động và vai trò thực tế của User trong DB
+                // SEC-06 FIX: Kiểm tra trạng thái hoạt động và vai trò thực tế của User trong DB/Redis
                 options.Events = new CookieAuthenticationEvents
                 {
                     OnValidatePrincipal = async context =>
                     {
-                        var userIdStr = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-                        if (!long.TryParse(userIdStr, out var userId))
+                        bool isValid = await ValidateUserPrincipalStateAsync(context.HttpContext, context.Principal);
+                        if (!isValid)
                         {
-                            context.RejectPrincipal();
-                            await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignOutAsync(
-                                context.HttpContext, CookieAuthenticationDefaults.AuthenticationScheme);
-                            return;
-                        }
-
-                        var cacheService = context.HttpContext.RequestServices.GetRequiredService<ICacheService>();
-                        var stateKey = CacheKeys.UserPrincipalState(userId);
-                        var user = await cacheService.GetAsync<CachedUserPrincipalState>(stateKey);
-
-                        if (user == null)
-                        {
-                            var dbContext = context.HttpContext.RequestServices.GetRequiredService<ParishDbContext>();
-                            var dbUser = await dbContext.Users
-                                .AsNoTracking()
-                                .Where(u => u.Id == userId)
-                                .Select(u => new CachedUserPrincipalState
-                                {
-                                    IsActive = u.IsActive,
-                                    Role = u.Role,
-                                    ManagedGradeLevel = u.ManagedGradeLevel,
-                                    LockoutEndUtc = u.LockoutEnd
-                                })
-                                .FirstOrDefaultAsync();
-
-                            if (dbUser == null || !dbUser.IsActive || (dbUser.LockoutEndUtc.HasValue && dbUser.LockoutEndUtc > DateTime.UtcNow))
-                            {
-                                context.RejectPrincipal();
-                                await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignOutAsync(
-                                    context.HttpContext, CookieAuthenticationDefaults.AuthenticationScheme);
-                                return;
-                            }
-
-                            user = dbUser;
-                            // TASK-INF-08: Lưu đệm ngắn hạn 60 giây trạng thái xác thực phiên nhân sự để tránh truy vấn bảng Users trên mỗi lượt quét QR
-                            await cacheService.SetAsync(stateKey, user, TimeSpan.FromSeconds(60));
-                        }
-
-                        // 1. Nếu tài khoản bị khóa (IsActive = false) hoặc đang bị Lockout -> Hủy phiên ngay lập tức
-                        if (!user.IsActive || (user.LockoutEndUtc.HasValue && user.LockoutEndUtc > DateTime.UtcNow))
-                        {
-                            await cacheService.RemoveAsync(stateKey);
-                            context.RejectPrincipal();
-                            await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignOutAsync(
-                                context.HttpContext, CookieAuthenticationDefaults.AuthenticationScheme);
-                            return;
-                        }
-
-                        // 2. Nếu Vai trò (Role) hoặc Khối phụ trách (ManagedGradeLevel) trong Cookie lệch với DB -> Bắt đăng nhập lại hoặc cập nhật Claims
-                        var currentCookieRole = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-                        var currentCookieGrade = context.Principal?.FindFirst("ManagedGradeLevel")?.Value ?? string.Empty;
-                        var dbGrade = user.ManagedGradeLevel ?? string.Empty;
-
-                        if (currentCookieRole != user.Role || currentCookieGrade != dbGrade)
-                        {
-                            await cacheService.RemoveAsync(stateKey);
                             context.RejectPrincipal();
                             await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignOutAsync(
                                 context.HttpContext, CookieAuthenticationDefaults.AuthenticationScheme);
@@ -360,11 +320,29 @@ namespace ManagerStudentCaltholic.Extensions
                     IssuerSigningKey = key,
                     ClockSkew = TimeSpan.Zero
                 };
+
+                // SEC-02 FIX: Kiểm tra trạng thái khóa/thu hồi/đổi role của tài khoản trên mỗi request JWT (dùng chung cache auth:user_state:{userId})
+                options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = async context =>
+                    {
+                        bool isValid = await ValidateUserPrincipalStateAsync(context.HttpContext, context.Principal);
+                        if (!isValid)
+                        {
+                            context.Fail("Tài khoản đã bị khóa, thu hồi hoặc thay đổi quyền truy cập.");
+                        }
+                    }
+                };
             });
 
             // Cấu hình các Authorization Policies
             services.AddAuthorization(options =>
             {
+                // SEC-01 FIX: Yêu cầu đăng nhập mặc định cho mọi endpoint không gắn [AllowAnonymous]
+                options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                    .RequireAuthenticatedUser()
+                    .Build();
+
                 options.AddPolicy("RequireAdminOnly", policy =>
                     policy.RequireRole(UserRole.Admin));
 
@@ -410,7 +388,10 @@ namespace ManagerStudentCaltholic.Extensions
         /// </summary>
         /// <param name="services"></param>
         /// <returns></returns>
-        public static IServiceCollection AddStrictSecurityConfigurations(this IServiceCollection services)
+        public static IServiceCollection AddStrictSecurityConfigurations(
+            this IServiceCollection services,
+            IConfiguration? configuration = null,
+            IHostEnvironment? environment = null)
         {
             // Lưu trữ bền vững Data Protection Key Ring xuống ổ đĩa/Docker Volume để không mất khóa giải mã Cookie & Antiforgery khi restart/deploy
             var keysDirectory = new DirectoryInfo(Path.Combine(Directory.GetCurrentDirectory(), "dataprotection-keys"));
@@ -434,11 +415,71 @@ namespace ManagerStudentCaltholic.Extensions
                 options.Cookie.Name = "Parish-Antiforgery";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Strict;
-                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.Cookie.SecurePolicy = ResolveCookieSecurePolicy(configuration, environment);
                 options.HeaderName = "X-CSRF-TOKEN"; // Hỗ trợ Fetch / Ajax gửi qua Header
             });
 
             return services;
+        }
+
+        internal static async Task<bool> ValidateUserPrincipalStateAsync(
+            HttpContext httpContext,
+            System.Security.Claims.ClaimsPrincipal? principal)
+        {
+            var userIdStr = principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (!long.TryParse(userIdStr, out var userId))
+            {
+                return false;
+            }
+
+            var cacheService = httpContext.RequestServices.GetRequiredService<ICacheService>();
+            var stateKey = CacheKeys.UserPrincipalState(userId);
+            var user = await cacheService.GetAsync<CachedUserPrincipalState>(stateKey);
+
+            if (user == null)
+            {
+                var dbContext = httpContext.RequestServices.GetRequiredService<ParishDbContext>();
+                var dbUser = await dbContext.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => new CachedUserPrincipalState
+                    {
+                        IsActive = u.IsActive,
+                        Role = u.Role,
+                        ManagedGradeLevel = u.ManagedGradeLevel,
+                        LockoutEndUtc = u.LockoutEnd
+                    })
+                    .FirstOrDefaultAsync();
+
+                if (dbUser == null || !dbUser.IsActive || (dbUser.LockoutEndUtc.HasValue && dbUser.LockoutEndUtc > DateTime.UtcNow))
+                {
+                    return false;
+                }
+
+                user = dbUser;
+                // TASK-INF-08: Lưu đệm ngắn hạn 60 giây trạng thái xác thực phiên nhân sự để tránh truy vấn bảng Users trên mỗi lượt quét QR
+                await cacheService.SetAsync(stateKey, user, TimeSpan.FromSeconds(60));
+            }
+
+            // 1. Nếu tài khoản bị khóa (IsActive = false) hoặc đang bị Lockout -> Từ chối ngay lập tức
+            if (!user.IsActive || (user.LockoutEndUtc.HasValue && user.LockoutEndUtc > DateTime.UtcNow))
+            {
+                await cacheService.RemoveAsync(stateKey);
+                return false;
+            }
+
+            // 2. Nếu Vai trò (Role) hoặc Khối phụ trách (ManagedGradeLevel) trong Principal lệch với DB -> Từ chối
+            var currentRole = principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+            var currentGrade = principal?.FindFirst("ManagedGradeLevel")?.Value ?? string.Empty;
+            var dbGrade = user.ManagedGradeLevel ?? string.Empty;
+
+            if (currentRole != user.Role || currentGrade != dbGrade)
+            {
+                await cacheService.RemoveAsync(stateKey);
+                return false;
+            }
+
+            return true;
         }
 
         internal sealed class CachedUserPrincipalState

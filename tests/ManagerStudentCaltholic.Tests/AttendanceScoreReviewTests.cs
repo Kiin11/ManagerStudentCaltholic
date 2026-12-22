@@ -39,6 +39,7 @@ public class AttendanceScoreReviewTests
     {
         public bool IsRedisAvailable => false;
         public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default) => Task.FromResult(default(T));
+        public Task<Dictionary<string, T?>> GetManyAsync<T>(IEnumerable<string> keys, CancellationToken cancellationToken = default) => Task.FromResult(new Dictionary<string, T?>(StringComparer.Ordinal));
         public Task SetAsync<T>(string key, T value, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<T> GetOrSetAsync<T>(string key, Func<Task<T>> factory, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => factory();
         public Task RemoveAsync(string key, CancellationToken cancellationToken = default) => Task.CompletedTask;
