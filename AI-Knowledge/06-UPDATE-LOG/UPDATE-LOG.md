@@ -2,6 +2,17 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Mục 2.3 — Sắp xếp lại 5 phân khu theo tần suất sử dụng, thêm lối vào In ấn báo cáo & hiển thị phiên bản website
+- **Thời gian cập nhật:** `2026-12-22T22:00:00+07:00`
+- **Nội dung chính:**
+  - **Hiển thị phiên bản website đang chạy (`AppVersionInfo`):** Khai báo `<Version>3.5.0</Version>` trong `ManagerStudentCaltholic.csproj` (khớp `wwwroot/sw.js`); thêm `Services/AppVersionInfo.cs` đọc `AssemblyInformationalVersionAttribute`; hiển thị tại Workspace Hero (`Views/Home/Index.cshtml`), Desktop Sidebar footer (`_Layout.cshtml`), Mobile Offcanvas footer (`_LayoutMobileHeader.cshtml`), trang System Health (`Views/Logs/Index.cshtml`, kèm short commit hash), và endpoint `GET /health` (`version` semantic only).
+  - **Thêm lối vào In ấn báo cáo (`/PrintReports/Index` & `ACD_PRINT_REPORTS`):** Bổ sung `PrintReportsIndexViewModel`, `PrintClassOptionDto`, action `PrintReportsController.Index` (lọc lớp theo vai trò) và view `Views/PrintReports/Index.cshtml` (3 thẻ in Phiếu điểm A5, Giấy khen A4, Chứng chỉ Bí tích A4). Đồng bộ menu trên Desktop Sidebar (`#collapseHocVu`, ẩn với `ProbationaryTeacher`) và `_GuideAcademic.cshtml`.
+  - **Sắp xếp lại 5 phân khu theo tần suất sử dụng & nhóm hiển thị (`GroupTitle`):** Cập nhật `SortOrder` trong `FeatureNavigationService` cho `ATTENDANCE` (đưa `ATT_ABSENCE_REQ` lên vị trí 3), `ACADEMIC` (Nhóm Lớp & Học sinh 1–4, Nhóm Điểm & In ấn 5–7), `SACRAMENT` (Sổ bộ & Xét duyệt 1–2, Theo mùa 3–4), `GOVERNANCE` (Nhóm Nhân sự & Quyền 1–3, Nhóm Hệ thống 4–6); bổ sung `GroupTitle` trên `FeatureActionCardDto` và render tiêu đề nhóm con tại `Views/Home/Index.cshtml`.
+  - **SQL Script (pgAdmin):** Tạo mới `script/20261222_FeaturePermissionRules_Section23_ReorderAndPrintReports.sql`.
+  - **Unit Tests:** Mở rộng `tests/ManagerStudentCaltholic.Tests/FeatureNavigationCleanupTests.cs`.
+
+---
+
 ### Phiên cập nhật: Mục 2.2 — Đưa Executive Dashboard lên vị trí nổi bật & đồng bộ quyền `ProbationaryTeacher`
 - **Thời gian cập nhật:** `2026-12-22T21:55:00+07:00`
 - **Nội dung chính:**

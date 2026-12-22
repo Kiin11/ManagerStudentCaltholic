@@ -1,6 +1,7 @@
 @using System.Security.Claims
 @using ManagerStudentCaltholic.Models.Entities
 @using ManagerStudentCaltholic.Interface.Services
+@using ManagerStudentCaltholic.Services
 @inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
 @inject IFeatureNavigationService FeatureNavigationNavService
 @{
@@ -232,5 +233,8 @@
                 <span>Đăng Nhập</span>
             </a>
         }
+        <div class="text-center text-muted mt-2" style="font-size: 0.72rem;" title="Phiên bản hệ thống: @AppVersionInfo.DetailedDisplayText">
+            GLGX Phú Trung &bull; <span class="fw-semibold font-monospace">@AppVersionInfo.DisplayText</span>
+        </div>
     </div>
 </div>

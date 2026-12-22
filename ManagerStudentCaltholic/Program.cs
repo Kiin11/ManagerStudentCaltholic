@@ -251,7 +251,7 @@ RecurringJob.AddOrUpdate<IPopupBannerCacheService>(
     "0 2 * * *", // 02:00 daily
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy" })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", version = AppVersionInfo.DisplayText })).AllowAnonymous();
 
 app.MapControllerRoute(
     name: "default",

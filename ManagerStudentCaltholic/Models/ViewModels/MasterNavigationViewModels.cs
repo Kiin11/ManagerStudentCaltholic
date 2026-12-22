@@ -23,6 +23,7 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public string BadgeColor { get; set; } = "primary";
         public bool SacramentClassesOnly { get; set; }
         public string SeasonMode { get; set; } = FeatureSeasonMode.Always;
+        public string? GroupTitle { get; set; }
     }
 
     public class MasterWorkspaceViewModel

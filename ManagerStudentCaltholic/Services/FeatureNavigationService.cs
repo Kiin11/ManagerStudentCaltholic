@@ -49,35 +49,36 @@ namespace ManagerStudentCaltholic.Services
                 new() { FeatureCode = "COM_REGISTRATION", MasterCode = "COMMON", DisplayName = "Đăng Ký Tuyển Sinh Đầu Năm", Description = "Nộp hồ sơ đăng ký học Giáo lý trực tuyến cho thiếu nhi mới", IconClass = "bi-person-plus-fill", TargetUrl = "/PublicRegistration/Index", BadgeColor = "success", AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken, SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 5 },
                 new() { FeatureCode = "COM_REG_STATUS", MasterCode = "COMMON", DisplayName = "Tra Cứu Hồ Sơ Tuyển Sinh", Description = "Kiểm tra kết quả xét duyệt và lớp xếp cho hồ sơ đăng ký mới", IconClass = "bi-clipboard2-check-fill", TargetUrl = "/PublicRegistration/CheckStatus", BadgeColor = "info", AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken, SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 6 },
 
-                // 2. Phân khu ATTENDANCE (Điểm danh & Chuyên cần)
+                // 2. Phân khu ATTENDANCE (Điểm danh & Chuyên cần - Mỗi Thứ 5 & Chúa Nhật)
                 new() { FeatureCode = "ATT_QR_SCAN", MasterCode = "ATTENDANCE", DisplayName = "Quét QR Điểm Danh (Online/Offline)", Description = "Mở camera quét thẻ QR thiếu nhi tốc độ cao, tự lưu IndexedDB khi mất mạng", IconClass = "bi-qr-code-scan", TargetUrl = "/Attendance/ScanQr", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
                 new() { FeatureCode = "ATT_CLASS_BOOK", MasterCode = "ATTENDANCE", DisplayName = "Sổ Điểm Danh Lớp & Duyệt Sai Sót", Description = "Điểm danh Lễ Thứ Năm, Lễ Chúa Nhật, Học Giáo lý & duyệt báo sai sót từ PH", IconClass = "bi-calendar2-check-fill", TargetUrl = "/Attendance/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 2 },
-                new() { FeatureCode = "ATT_MASS_CAMPAIGN", MasterCode = "ATTENDANCE", DisplayName = "Chiến Dịch Đi Lễ 1 Tháng (Lớp Bí Tích)", Description = "Thiết lập & điểm danh ma trận 30 ngày liên tục cho lớp RL2, TS3, BĐ3, DB4", IconClass = "bi-calendar2-heart-fill", TargetUrl = "/MassCampaigns/Index", BadgeColor = "danger", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SacramentClassesOnly = true, SortOrder = 3 },
-                new() { FeatureCode = "ATT_MONTHLY_STAT", MasterCode = "ATTENDANCE", DisplayName = "Tổng Hợp Điểm Danh Tháng", Description = "Xem ma trận chuyên cần theo tháng và xuất báo cáo Excel từng lớp", IconClass = "bi-calendar-month-fill", TargetUrl = "/Attendance/MonthlySummary", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
-                new() { FeatureCode = "ATT_STATISTICS", MasterCode = "ATTENDANCE", DisplayName = "Báo Cáo Thống Kê Chuyên Cần Năm", Description = "Thống kê tổng hợp tỷ lệ đi lễ, đi học và xét điều kiện Bí tích", IconClass = "bi-pie-chart-fill", TargetUrl = "/Attendance/Statistics", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 5 },
-                new() { FeatureCode = "ATT_ABSENCE_REQ", MasterCode = "ATTENDANCE", DisplayName = "Duyệt Đơn Xin Phép Nghỉ Học", Description = "Xem và phê duyệt đơn xin nghỉ phép trực tuyến từ phụ huynh", IconClass = "bi-envelope-paper-fill", TargetUrl = "/Absence/Manage", BadgeColor = "secondary", AllowedRolesCsv = "Admin,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
+                new() { FeatureCode = "ATT_ABSENCE_REQ", MasterCode = "ATTENDANCE", DisplayName = "Duyệt Đơn Xin Phép Nghỉ Học", Description = "Xem và phê duyệt đơn xin nghỉ phép trực tuyến từ phụ huynh", IconClass = "bi-envelope-paper-fill", TargetUrl = "/Absence/Manage", BadgeColor = "secondary", AllowedRolesCsv = "Admin,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
+                new() { FeatureCode = "ATT_MASS_CAMPAIGN", MasterCode = "ATTENDANCE", DisplayName = "Chiến Dịch Đi Lễ 1 Tháng (Lớp Bí Tích)", Description = "Thiết lập & điểm danh ma trận 30 ngày liên tục cho lớp RL2, TS3, BĐ3, DB4", IconClass = "bi-calendar2-heart-fill", TargetUrl = "/MassCampaigns/Index", BadgeColor = "danger", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SacramentClassesOnly = true, SortOrder = 4 },
+                new() { FeatureCode = "ATT_MONTHLY_STAT", MasterCode = "ATTENDANCE", DisplayName = "Tổng Hợp Điểm Danh Tháng", Description = "Xem ma trận chuyên cần theo tháng và xuất báo cáo Excel từng lớp", IconClass = "bi-calendar-month-fill", TargetUrl = "/Attendance/MonthlySummary", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
+                new() { FeatureCode = "ATT_STATISTICS", MasterCode = "ATTENDANCE", DisplayName = "Báo Cáo Thống Kê Chuyên Cần Năm", Description = "Thống kê tổng hợp tỷ lệ đi lễ, đi học và xét điều kiện Bí tích", IconClass = "bi-pie-chart-fill", TargetUrl = "/Attendance/Statistics", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 6 },
 
-                // 3. Phân khu ACADEMIC (Học vụ & Bảng điểm)
-                new() { FeatureCode = "ACD_GRADEBOOK", MasterCode = "ACADEMIC", DisplayName = "Sổ Điểm Giáo Lý & Xét Duyệt Cuối Năm", Description = "Nhập điểm HK1, HK2 và bấm Xét Lên Lớp / Xét Bí Tích / Xét Tuyên Hứa", IconClass = "bi-journal-check", TargetUrl = "/Grades/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
-                new() { FeatureCode = "ACD_ATTENDANCE_SCORE_REVIEW", MasterCode = "ACADEMIC", DisplayName = "Xem Xét Điểm Chuyên Cần", Description = "Tổng hợp chuyên cần học kỳ, gợi ý công thức kết hợp, chạy thử Dry-run Redis và chốt điểm vào Sổ điểm", IconClass = "bi-clipboard-check-fill", TargetUrl = "/Grades/AttendanceScoreReview", BadgeColor = "warning", AllowedRolesCsv = "Admin,Teacher", SortOrder = 2 },
-                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
-                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
-                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
-                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
+                // 3. Phân khu ACADEMIC (Học vụ & Bảng điểm - Hàng tuần / Cuối kỳ)
+                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
+                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 2 },
+                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
+                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
+                new() { FeatureCode = "ACD_GRADEBOOK", MasterCode = "ACADEMIC", DisplayName = "Sổ Điểm Giáo Lý & Xét Duyệt Cuối Năm", Description = "Nhập điểm HK1, HK2 và bấm Xét Lên Lớp / Xét Bí Tích / Xét Tuyên Hứa", IconClass = "bi-journal-check", TargetUrl = "/Grades/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
+                new() { FeatureCode = "ACD_ATTENDANCE_SCORE_REVIEW", MasterCode = "ACADEMIC", DisplayName = "Xem Xét Điểm Chuyên Cần", Description = "Tổng hợp chuyên cần học kỳ, gợi ý công thức kết hợp, chạy thử Dry-run Redis và chốt điểm vào Sổ điểm", IconClass = "bi-clipboard-check-fill", TargetUrl = "/Grades/AttendanceScoreReview", BadgeColor = "warning", AllowedRolesCsv = "Admin,Teacher", SortOrder = 6 },
+                new() { FeatureCode = "ACD_PRINT_REPORTS", MasterCode = "ACADEMIC", DisplayName = "In Phiếu Điểm, Giấy Khen & Chứng Chỉ", Description = "In hàng loạt Phiếu liên lạc A5, Giấy khen cuối năm và Chứng chỉ Bí tích theo lớp", IconClass = "bi-printer-fill", TargetUrl = "/PrintReports/Index", BadgeColor = "secondary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher", SortOrder = 7 },
 
-                // 4. Phân khu SACRAMENT (Bí tích & Kết chuyển)
+                // 4. Phân khu SACRAMENT (Bí tích & Kết chuyển - Theo đợt / Đầu & Cuối năm)
                 new() { FeatureCode = "SAC_REGISTRY", MasterCode = "SACRAMENT", DisplayName = "Sổ Bộ Bí Tích Điện Tử", Description = "Quản lý sổ bộ Rửa Tội, Rước Lễ Lần Đầu, Thêm Sức, Tuyên Hứa Bao Đồng", IconClass = "bi-journal-bookmark-fill", TargetUrl = "/Sacraments/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
                 new() { FeatureCode = "SAC_EVALUATION", MasterCode = "SACRAMENT", DisplayName = "Tờ Trình Xét Duyệt Bí Tích Cha Xứ", Description = "Tổng hợp tờ trình từ các lớp RL2, TS3, BĐ3, DB4 để Cha Xứ phê duyệt", IconClass = "bi-award-fill", TargetUrl = "/Sacraments/Evaluation", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 2 },
-                new() { FeatureCode = "SAC_PROMOTION", MasterCode = "SACRAMENT", DisplayName = "Kết Chuyển Lên Lớp & Đổi Mã Năm Cũ", Description = "Xét lên lớp tự động và chuyển StudentCode gắn đuôi năm học cũ (_2526)", IconClass = "bi-arrow-up-right-circle-fill", TargetUrl = "/Promotion/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.EndOfYear, SortOrder = 3 },
-                new() { FeatureCode = "SAC_ADMISSIONS", MasterCode = "SACRAMENT", DisplayName = "Duyệt Hồ Sơ Tuyển Sinh Đầu Năm", Description = "Xét duyệt đơn đăng ký trực tuyến, xem Giấy Rửa Tội và tự động xếp lớp", IconClass = "bi-person-vcard-fill", TargetUrl = "/StudentRegistrations/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 4 },
+                new() { FeatureCode = "SAC_ADMISSIONS", MasterCode = "SACRAMENT", DisplayName = "Duyệt Hồ Sơ Tuyển Sinh Đầu Năm", Description = "Xét duyệt đơn đăng ký trực tuyến, xem Giấy Rửa Tội và tự động xếp lớp", IconClass = "bi-person-vcard-fill", TargetUrl = "/StudentRegistrations/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 3 },
+                new() { FeatureCode = "SAC_PROMOTION", MasterCode = "SACRAMENT", DisplayName = "Kết Chuyển Lên Lớp & Đổi Mã Năm Cũ", Description = "Xét lên lớp tự động và chuyển StudentCode gắn đuôi năm học cũ (_2526)", IconClass = "bi-arrow-up-right-circle-fill", TargetUrl = "/Promotion/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.EndOfYear, SortOrder = 4 },
 
-                // 5. Phân khu GOVERNANCE (Quản trị & Hệ thống)
+                // 5. Phân khu GOVERNANCE (Quản trị & Hệ thống - Định kỳ / Admin & BĐH)
                 new() { FeatureCode = "GOV_USERS", MasterCode = "GOVERNANCE", DisplayName = "Quản Lý Tài Khoản & Nhân Sự GLV", Description = "Tạo tài khoản Giáo lý viên, nạp hàng loạt sau tuyên hứa và phân quyền", IconClass = "bi-person-gear", TargetUrl = "/Users/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 1 },
                 new() { FeatureCode = "GOV_ROTATION", MasterCode = "GOVERNANCE", DisplayName = "Bàn Giao Nhiệm Kỳ & Trưởng Khối", Description = "Luân chuyển Trưởng khối và bàn giao vai trò Ban Điều Hành qua các năm", IconClass = "bi-person-badge-fill", TargetUrl = "/Governance/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.EndOfYear, SortOrder = 2 },
                 new() { FeatureCode = "GOV_FEATURE_PERMS", MasterCode = "GOVERNANCE", DisplayName = "Phân Quyền Nút Chức Năng (Master UI)", Description = "Cấu hình ẩn/hiện các nút nghiệp vụ theo Vai trò và theo từng Lớp học", IconClass = "bi-sliders2-vertical", TargetUrl = "/FeaturePermissions/Index", BadgeColor = "danger", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 3 },
                 new() { FeatureCode = "GOV_ACADEMIC_YEARS", MasterCode = "GOVERNANCE", DisplayName = "Quản Lý Niên Khóa Giáo Lý", Description = "Thiết lập năm học hiện hành và cấu hình khung thời gian năm học", IconClass = "bi-calendar3", TargetUrl = "/AcademicYears/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 4 },
-                new() { FeatureCode = "GOV_SYSTEM_LOGS", MasterCode = "GOVERNANCE", DisplayName = "System Health & Nhật Ký Hệ Thống", Description = "Giám sát kết nối PostgreSQL/Redis, hàng đợi Hangfire, tra cứu Audit Log và lỗi hệ thống", IconClass = "bi-terminal-fill", TargetUrl = "/Admin/Logs", BadgeColor = "dark", AllowedRolesCsv = "Admin", SortOrder = 5 },
-                new() { FeatureCode = "GOV_POPUP_MANAGER", MasterCode = "GOVERNANCE", DisplayName = "Quản Trị Popup & Banner Sự Kiện", Description = "Thiết lập In-App Popup thông báo sự kiện và lịch đổi ảnh nền tự động theo Mùa/Tuần", IconClass = "bi-window-stack", TargetUrl = "/Admin/Popups", BadgeColor = "info", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 6 }
+                new() { FeatureCode = "GOV_POPUP_MANAGER", MasterCode = "GOVERNANCE", DisplayName = "Quản Trị Popup & Banner Sự Kiện", Description = "Thiết lập In-App Popup thông báo sự kiện và lịch đổi ảnh nền tự động theo Mùa/Tuần", IconClass = "bi-window-stack", TargetUrl = "/Admin/Popups", BadgeColor = "info", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 5 },
+                new() { FeatureCode = "GOV_SYSTEM_LOGS", MasterCode = "GOVERNANCE", DisplayName = "System Health & Nhật Ký Hệ Thống", Description = "Giám sát kết nối PostgreSQL/Redis, hàng đợi Hangfire, tra cứu Audit Log và lỗi hệ thống", IconClass = "bi-terminal-fill", TargetUrl = "/Admin/Logs", BadgeColor = "dark", AllowedRolesCsv = "Admin", SortOrder = 6 }
             };
 
             bool changed = false;
@@ -100,9 +101,10 @@ namespace ManagerStudentCaltholic.Services
                 else
                 {
                     // TASK-02.2: Đồng bộ quyền mặc định từ Teacher sang ProbationaryTeacher nếu chưa cấu hình thủ công
-                    // FEAT-P6-02 (Patch #3): Loại trừ ACD_ATTENDANCE_SCORE_REVIEW (chỉ Admin & GLV Chủ nhiệm HEAD)
+                    // FEAT-P6-02 (Patch #3): Loại trừ ACD_ATTENDANCE_SCORE_REVIEW (chỉ Admin & GLV Chủ nhiệm HEAD) & ACD_PRINT_REPORTS
                     if (string.IsNullOrEmpty(existing.UpdatedBy) &&
-                        !string.Equals(rule.FeatureCode, "ACD_ATTENDANCE_SCORE_REVIEW", StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(rule.FeatureCode, "ACD_ATTENDANCE_SCORE_REVIEW", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(rule.FeatureCode, "ACD_PRINT_REPORTS", StringComparison.OrdinalIgnoreCase))
                     {
                         var existingTokens = existing.AllowedRolesCsv
                             .Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -149,8 +151,8 @@ namespace ManagerStudentCaltholic.Services
                         changed = true;
                     }
 
-                    if ((rule.MasterCode == "COMMON" || rule.MasterCode == "GOVERNANCE") &&
-                        string.IsNullOrEmpty(existing.UpdatedBy) &&
+                    // Đồng bộ SortOrder theo Mục 2.3 (sắp xếp theo tần suất sử dụng) cho các bản ghi chưa sửa thủ công
+                    if (string.IsNullOrEmpty(existing.UpdatedBy) &&
                         existing.SortOrder != rule.SortOrder)
                     {
                         existing.SortOrder = rule.SortOrder;
@@ -160,12 +162,6 @@ namespace ManagerStudentCaltholic.Services
                     if (rule.FeatureCode == "GOV_SYSTEM_LOGS" && existing.Description != rule.Description)
                     {
                         existing.Description = rule.Description;
-                        changed = true;
-                    }
-
-                    if (rule.MasterCode == "ACADEMIC" && existing.SortOrder != rule.SortOrder)
-                    {
-                        existing.SortOrder = rule.SortOrder;
                         changed = true;
                     }
                 }
@@ -353,7 +349,8 @@ namespace ManagerStudentCaltholic.Services
                         TargetUrl = finalTargetUrl,
                         BadgeColor = rule.BadgeColor,
                         SacramentClassesOnly = rule.SacramentClassesOnly,
-                        SeasonMode = rule.SeasonMode
+                        SeasonMode = rule.SeasonMode,
+                        GroupTitle = ResolveFeatureGroupTitle(rule.FeatureCode)
                     });
                 }
 
@@ -623,6 +620,19 @@ namespace ManagerStudentCaltholic.Services
 
             return true;
         }
+
+        private static string? ResolveFeatureGroupTitle(string featureCode) => featureCode switch
+        {
+            "ATT_QR_SCAN" or "ATT_CLASS_BOOK" or "ATT_ABSENCE_REQ" => "Tác Vụ Điểm Danh Thường Xuyên",
+            "ATT_MASS_CAMPAIGN" or "ATT_MONTHLY_STAT" or "ATT_STATISTICS" => "Chiến Dịch & Thống Kê Chuyên Cần",
+            "ACD_STUDENTS" or "ACD_CLASSES" or "ACD_LESSON_PLANS" or "ACD_FACILITIES" => "Nhóm Lớp Học & Thiếu Nhi",
+            "ACD_GRADEBOOK" or "ACD_ATTENDANCE_SCORE_REVIEW" or "ACD_PRINT_REPORTS" => "Nhóm Sổ Điểm & In Ấn Báo Cáo",
+            "SAC_REGISTRY" or "SAC_EVALUATION" => "Sổ Bộ & Xét Duyệt Bí Tích",
+            "SAC_ADMISSIONS" or "SAC_PROMOTION" => "Tác Vụ Theo Mùa (Đầu & Cuối Năm)",
+            "GOV_USERS" or "GOV_ROTATION" or "GOV_FEATURE_PERMS" => "Nhóm Nhân Sự & Phân Quyền",
+            "GOV_ACADEMIC_YEARS" or "GOV_POPUP_MANAGER" or "GOV_SYSTEM_LOGS" => "Nhóm Cấu Hình & Hệ Thống",
+            _ => null
+        };
 
         private static bool IsSacramentClassName(string? className, string? gradeLevel)
         {

@@ -1,6 +1,7 @@
 ﻿@model ManagerStudentCaltholic.Models.ViewModels.SystemLogsViewModel
 @using System.Text.Json
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Services
 @{
     ViewData["Title"] = "System Health & Nhật Ký Hệ Thống (Admin)";
     var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -42,6 +43,9 @@
         <div>
             <h4 class="fw-bold text-dark mb-1">
                 <i class="bi bi-terminal-plus text-danger me-2"></i>System Health Dashboard &amp; Nhật Ký Hệ Thống
+                <span class="badge bg-dark-subtle text-dark border rounded-pill align-middle ms-2 font-monospace" style="font-size: 0.72rem;">
+                    @AppVersionInfo.DetailedDisplayText
+                </span>
             </h4>
             <p class="text-muted small mb-0">
                 Giám sát trạng thái PostgreSQL, Redis Cache, hàng đợi tác vụ nền Hangfire, lưu lượng truy cập và điều tra lỗi Structured Logging (Serilog).

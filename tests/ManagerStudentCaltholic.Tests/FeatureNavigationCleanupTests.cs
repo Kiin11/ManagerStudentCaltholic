@@ -1,8 +1,12 @@
 using System.Security.Claims;
+using ManagerStudentCaltholic.Controllers;
 using ManagerStudentCaltholic.Data;
+using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -78,12 +82,13 @@ public class FeatureNavigationCleanupTests
         Assert.Equal(FeatureSeasonMode.EndOfYear, rules["SAC_PROMOTION"].SeasonMode);
         Assert.Equal(FeatureSeasonMode.EndOfYear, rules["GOV_ROTATION"].SeasonMode);
 
-        Assert.Equal(1, rules["ACD_GRADEBOOK"].SortOrder);
-        Assert.Equal(2, rules["ACD_ATTENDANCE_SCORE_REVIEW"].SortOrder);
-        Assert.Equal(3, rules["ACD_STUDENTS"].SortOrder);
-        Assert.Equal(4, rules["ACD_CLASSES"].SortOrder);
-        Assert.Equal(5, rules["ACD_LESSON_PLANS"].SortOrder);
-        Assert.Equal(6, rules["ACD_FACILITIES"].SortOrder);
+        Assert.Equal(1, rules["ACD_STUDENTS"].SortOrder);
+        Assert.Equal(2, rules["ACD_CLASSES"].SortOrder);
+        Assert.Equal(3, rules["ACD_LESSON_PLANS"].SortOrder);
+        Assert.Equal(4, rules["ACD_FACILITIES"].SortOrder);
+        Assert.Equal(5, rules["ACD_GRADEBOOK"].SortOrder);
+        Assert.Equal(6, rules["ACD_ATTENDANCE_SCORE_REVIEW"].SortOrder);
+        Assert.Equal(7, rules["ACD_PRINT_REPORTS"].SortOrder);
 
         Assert.Contains("Hangfire", rules["GOV_SYSTEM_LOGS"].Description);
     }
@@ -290,8 +295,8 @@ public class FeatureNavigationCleanupTests
         Assert.Equal(2, rules["GOV_ROTATION"].SortOrder);
         Assert.Equal(3, rules["GOV_FEATURE_PERMS"].SortOrder);
         Assert.Equal(4, rules["GOV_ACADEMIC_YEARS"].SortOrder);
-        Assert.Equal(5, rules["GOV_SYSTEM_LOGS"].SortOrder);
-        Assert.Equal(6, rules["GOV_POPUP_MANAGER"].SortOrder);
+        Assert.Equal(5, rules["GOV_POPUP_MANAGER"].SortOrder);
+        Assert.Equal(6, rules["GOV_SYSTEM_LOGS"].SortOrder);
     }
 
     [Fact]
@@ -346,6 +351,147 @@ public class FeatureNavigationCleanupTests
         var mobDashIdx = mobileHeaderContent.IndexOf("asp-controller=\"Dashboard\" asp-action=\"Index\"", StringComparison.Ordinal);
         var mobGovIdx = mobileHeaderContent.IndexOf("Quản Trị Hệ Thống", StringComparison.Ordinal);
         Assert.True(mobDashIdx > 0 && mobGovIdx > 0 && mobDashIdx < mobGovIdx);
+    }
+
+    [Fact]
+    public async Task EnsureDefaultRulesSeeded_AppliesSection23Ordering_AndSeedsPrintReportsExcludingProbationaryTeacher()
+    {
+        await using var db = CreateInMemoryContext(nameof(EnsureDefaultRulesSeeded_AppliesSection23Ordering_AndSeedsPrintReportsExcludingProbationaryTeacher));
+        var service = new FeatureNavigationService(db, NullLogger<FeatureNavigationService>.Instance, () => new DateTime(2026, 12, 22));
+        await service.EnsureDefaultRulesSeededAsync();
+
+        var rules = await db.FeaturePermissionRules.AsNoTracking().ToDictionaryAsync(r => r.FeatureCode);
+
+        // ATTENDANCE
+        Assert.Equal(1, rules["ATT_QR_SCAN"].SortOrder);
+        Assert.Equal(2, rules["ATT_CLASS_BOOK"].SortOrder);
+        Assert.Equal(3, rules["ATT_ABSENCE_REQ"].SortOrder);
+        Assert.Equal(4, rules["ATT_MASS_CAMPAIGN"].SortOrder);
+        Assert.Equal(5, rules["ATT_MONTHLY_STAT"].SortOrder);
+        Assert.Equal(6, rules["ATT_STATISTICS"].SortOrder);
+
+        // ACADEMIC
+        Assert.Equal(1, rules["ACD_STUDENTS"].SortOrder);
+        Assert.Equal(2, rules["ACD_CLASSES"].SortOrder);
+        Assert.Equal(3, rules["ACD_LESSON_PLANS"].SortOrder);
+        Assert.Equal(4, rules["ACD_FACILITIES"].SortOrder);
+        Assert.Equal(5, rules["ACD_GRADEBOOK"].SortOrder);
+        Assert.Equal(6, rules["ACD_ATTENDANCE_SCORE_REVIEW"].SortOrder);
+        Assert.Equal(7, rules["ACD_PRINT_REPORTS"].SortOrder);
+        Assert.DoesNotContain(UserRole.ProbationaryTeacher, rules["ACD_PRINT_REPORTS"].AllowedRolesCsv, StringComparison.OrdinalIgnoreCase);
+
+        // Re-running seed must still NOT copy ProbationaryTeacher into ACD_PRINT_REPORTS
+        await service.EnsureDefaultRulesSeededAsync();
+        var printRule = await db.FeaturePermissionRules.AsNoTracking().FirstAsync(r => r.FeatureCode == "ACD_PRINT_REPORTS");
+        Assert.DoesNotContain(UserRole.ProbationaryTeacher, printRule.AllowedRolesCsv, StringComparison.OrdinalIgnoreCase);
+
+        // SACRAMENT
+        Assert.Equal(1, rules["SAC_REGISTRY"].SortOrder);
+        Assert.Equal(2, rules["SAC_EVALUATION"].SortOrder);
+        Assert.Equal(3, rules["SAC_ADMISSIONS"].SortOrder);
+        Assert.Equal(4, rules["SAC_PROMOTION"].SortOrder);
+
+        // GOVERNANCE
+        Assert.Equal(1, rules["GOV_USERS"].SortOrder);
+        Assert.Equal(2, rules["GOV_ROTATION"].SortOrder);
+        Assert.Equal(3, rules["GOV_FEATURE_PERMS"].SortOrder);
+        Assert.Equal(4, rules["GOV_ACADEMIC_YEARS"].SortOrder);
+        Assert.Equal(5, rules["GOV_POPUP_MANAGER"].SortOrder);
+        Assert.Equal(6, rules["GOV_SYSTEM_LOGS"].SortOrder);
+    }
+
+    [Fact]
+    public async Task WorkspaceCards_AssignExpectedGroupTitles_AcrossAttendanceAcademicSacramentGovernance()
+    {
+        await using var db = CreateInMemoryContext(nameof(WorkspaceCards_AssignExpectedGroupTitles_AcrossAttendanceAcademicSacramentGovernance));
+        db.AcademicYears.Add(CreateStandardYear());
+        await db.SaveChangesAsync();
+
+        // Start-of-year so SAC_ADMISSIONS is visible
+        var service = new FeatureNavigationService(db, NullLogger<FeatureNavigationService>.Instance, () => new DateTime(2026, 8, 15));
+        var adminVm = await service.GetAuthorizedWorkspaceAsync(BuildPrincipal(1, UserRole.Admin, "admin"), "ACADEMIC");
+
+        var byCode = adminVm.Masters.SelectMany(m => m.Features).ToDictionary(f => f.FeatureCode);
+
+        Assert.Equal("Tác Vụ Điểm Danh Thường Xuyên", byCode["ATT_QR_SCAN"].GroupTitle);
+        Assert.Equal("Tác Vụ Điểm Danh Thường Xuyên", byCode["ATT_ABSENCE_REQ"].GroupTitle);
+        Assert.Equal("Chiến Dịch & Thống Kê Chuyên Cần", byCode["ATT_MASS_CAMPAIGN"].GroupTitle);
+
+        Assert.Equal("Nhóm Lớp Học & Thiếu Nhi", byCode["ACD_STUDENTS"].GroupTitle);
+        Assert.Equal("Nhóm Sổ Điểm & In Ấn Báo Cáo", byCode["ACD_GRADEBOOK"].GroupTitle);
+        Assert.Equal("Nhóm Sổ Điểm & In Ấn Báo Cáo", byCode["ACD_PRINT_REPORTS"].GroupTitle);
+
+        Assert.Equal("Sổ Bộ & Xét Duyệt Bí Tích", byCode["SAC_REGISTRY"].GroupTitle);
+        Assert.Equal("Tác Vụ Theo Mùa (Đầu & Cuối Năm)", byCode["SAC_ADMISSIONS"].GroupTitle);
+
+        Assert.Equal("Nhóm Nhân Sự & Phân Quyền", byCode["GOV_USERS"].GroupTitle);
+        Assert.Equal("Nhóm Cấu Hình & Hệ Thống", byCode["GOV_SYSTEM_LOGS"].GroupTitle);
+    }
+
+    [Fact]
+    public async Task PrintReportsController_Index_FiltersClassesByRole()
+    {
+        await using var db = CreateInMemoryContext(nameof(PrintReportsController_Index_FiltersClassesByRole));
+        var year = CreateStandardYear();
+        db.AcademicYears.Add(year);
+
+        var classA = new ClassRoom { Id = 1, Name = "Thêm Sức 3A", GradeLevel = "Thêm Sức", AcademicYearId = year.Id };
+        var classB = new ClassRoom { Id = 2, Name = "Khai Tâm 1A", GradeLevel = "Khai Tâm", AcademicYearId = year.Id };
+        db.Classes.AddRange(classA, classB);
+
+        var teacher = new User { Id = 42, Username = "glv1", PasswordHash = "x", FirstName = "GLV", Role = UserRole.Teacher, IsActive = true };
+        db.Users.Add(teacher);
+        db.ClassTeachers.Add(new ClassTeacher { ClassRoomId = classA.Id, UserId = teacher.Id, RoleInClass = "HEAD" });
+        await db.SaveChangesAsync();
+
+        var controller = new PrintReportsController(db, new GradeCalculationService());
+
+        // Admin sees all classes
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = BuildPrincipal(1, UserRole.Admin, "admin") }
+        };
+        var adminResult = Assert.IsType<ViewResult>(await controller.Index());
+        var adminVm = Assert.IsType<PrintReportsIndexViewModel>(adminResult.Model);
+        Assert.Equal(2, adminVm.Classes.Count);
+        Assert.True(adminVm.Classes.Single(c => c.Id == classA.Id).IsSacramentClass);
+        Assert.False(adminVm.Classes.Single(c => c.Id == classB.Id).IsSacramentClass);
+
+        // Teacher sees only assigned class
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = BuildPrincipal(42, UserRole.Teacher, "glv1") }
+        };
+        var teacherResult = Assert.IsType<ViewResult>(await controller.Index());
+        var teacherVm = Assert.IsType<PrintReportsIndexViewModel>(teacherResult.Model);
+        Assert.Single(teacherVm.Classes);
+        Assert.Equal(classA.Id, teacherVm.Classes[0].Id);
+        Assert.Equal(classA.Id, teacherVm.SelectedClassId);
+    }
+
+    [Fact]
+    public void AppVersionInfo_ParsesInformationalVersion_AndVersionIsRenderedInViews()
+    {
+        var (v1, h1) = AppVersionInfo.ParseInformationalVersion("3.5.0+abcdef1234567890");
+        Assert.Equal("3.5.0", v1);
+        Assert.Equal("abcdef1", h1);
+
+        var (v2, h2) = AppVersionInfo.ParseInformationalVersion("3.5.0");
+        Assert.Equal("3.5.0", v2);
+        Assert.Null(h2);
+
+        var (v3, h3) = AppVersionInfo.ParseInformationalVersion(null);
+        Assert.Equal("1.0.0", v3);
+        Assert.Null(h3);
+
+        Assert.StartsWith("v3.5.0", AppVersionInfo.DisplayText);
+
+        var repoRoot = FindRepoRoot();
+        Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_Layout.cshtml")));
+        Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileHeader.cshtml")));
+        Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Home", "Index.cshtml")));
+        Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Logs", "Index.cshtml")));
+        Assert.Contains("AppVersionInfo.DisplayText", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Program.cs")));
     }
 
     private static string FindRepoRoot()
