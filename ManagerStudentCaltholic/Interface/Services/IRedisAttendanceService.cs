@@ -52,19 +52,6 @@ namespace ManagerStudentCaltholic.Interface.Services
         Task<(bool Success, string Message, bool IsForbidden)> UndoScanCheckInAsync(UndoScanRequestDto dto, ClaimsPrincipal? caller);
 
         /// <summary>
-        /// LOG-CON-01: Thực thi đồng bộ hàng đợi Offline dưới khóa tuần tự theo phân vùng lớp/ngày để tránh race condition với Write-Behind Flush
-        /// </summary>
-        Task ExecuteWithPartitionsFlushLockAsync(
-            IEnumerable<(int ClassId, DateTime DateUtc)> partitions,
-            Func<Task> action,
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// LOG-CON-01: Cập nhật/hủy cache ClassSheet an toàn sau khi SyncOfflineQueue ghi thẳng PostgreSQL
-        /// </summary>
-        Task FinalizePartitionsAfterExternalSyncAsync(IEnumerable<(int ClassId, DateTime DateUtc)> partitions);
-
-        /// <summary>
         /// TASK-P3-12.4 / TASK-INF-08: Đồng bộ hàng loạt (Batch Upsert) dữ liệu điểm danh còn cờ IsDirty từ Redis về PostgreSQL
         /// (chạy theo chu kỳ gom nhóm Write-Behind ~5s qua BackgroundService, khi tắt ứng dụng, khi bấm Flush thủ công và dự phòng mỗi 2 phút qua Hangfire).
         /// </summary>
@@ -76,7 +63,7 @@ namespace ManagerStudentCaltholic.Interface.Services
         Task<(int ClassesSynced, int RecordsUpserted)> FlushClassToDatabaseAsync(int classId, DateTime targetDate);
 
         /// <summary>
-        /// TASK-INF-08: Đồng bộ theo lô một tập phân vùng (ClassId, DateUtc) cụ thể từ Redis xuống PostgreSQL (dùng cho Background Write-Behind và tiền đồng bộ trước SyncOfflineQueue).
+        /// TASK-INF-08: Đồng bộ theo lô một tập phân vùng (ClassId, DateUtc) cụ thể từ Redis xuống PostgreSQL (dùng cho Background Write-Behind).
         /// </summary>
         Task<(int ClassesSynced, int RecordsUpserted)> SyncDirtyClassesForPartitionsAsync(IEnumerable<(int ClassId, DateTime DateUtc)> partitions);
 

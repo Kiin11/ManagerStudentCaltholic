@@ -209,8 +209,7 @@
     <div class="offcanvas-footer p-3 border-top bg-white flex-shrink-0">
         @if (isAuthenticated)
         {
-            <form asp-controller="Account" asp-action="Logout" method="post" class="m-0"
-                  onsubmit="if(window.ParishOfflineEngine) { ParishOfflineEngine.clearCacheOnLogout(); }">
+            <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
                 @Html.AntiForgeryToken()
                 <button type="submit" class="btn btn-outline-danger w-100 rounded-pill py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
                     <i class="bi bi-box-arrow-right fs-5"></i>

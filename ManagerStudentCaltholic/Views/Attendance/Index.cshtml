@@ -178,38 +178,11 @@
 
     <!-- Alert Box Thông Báo Toast/Inline -->
     <div id="attendanceAlert" class="alert d-none shadow-sm border-0" role="alert"></div>
-    <!-- THANH TRẠNG THÁI OFFLINE-FIRST & ĐỒNG BỘ INDEXEDDB (FEAT-P3-06) -->
-    <div id="offlineAttendanceStatusBar" class="alert alert-light border shadow-sm rounded-3 py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center">
-        <div class="d-flex align-items-center gap-2 small">
-            <i class="bi bi-cloud-check-fill text-primary fs-5"></i>
-            <div>
-                <span class="fw-bold text-dark">Bộ nhớ Điểm danh Offline (IndexedDB):</span>
-                <span class="badge bg-primary-subtle text-primary border ms-1" id="badgeOfflineCachedCount">0 thiếu nhi</span>
-                <span class="ms-2 text-muted">Chờ đồng bộ:</span>
-                <span class="badge bg-secondary rounded-pill" id="badgeOfflinePendingCount">0</span>
-            </div>
-        </div>
-        <div class="d-flex align-items-center gap-2 mt-2 mt-sm-0">
-            <button type="button" id="btnOfflineManualSync" class="btn btn-sm btn-warning fw-bold rounded-pill px-3 d-none"
-                    onclick="ParishOfflineEngine.syncPendingAttendances(true)">
-                <i class="bi bi-cloud-arrow-up-fill me-1"></i> Đồng Bộ Ngay
-            </button>
-            <a asp-controller="MassCampaigns" asp-action="Index" asp-route-classId="@Model.ClassId"
-               id="btnMassCampaigns" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold shadow-sm">
-                <i class="bi bi-calendar2-heart-fill me-1"></i> Chiến Dịch Đi Lễ 1 Tháng (Lớp Bí Tích)
-            </a>
-        </div>
-    </div>
-
-    <!-- Thanh tiến trình đồng bộ Background Sync -->
-    <div id="offlineSyncProgressWrap" class="card border-0 shadow-sm rounded-3 mb-3 p-3 bg-primary-subtle d-none">
-        <div class="d-flex justify-content-between align-items-center mb-1">
-            <span class="small fw-bold text-primary" id="offlineSyncProgressText">Đang đồng bộ dữ liệu điểm danh...</span>
-            <span class="spinner-border spinner-border-sm text-primary"></span>
-        </div>
-        <div class="progress" style="height: 8px;">
-            <div id="offlineSyncProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: 25%"></div>
-        </div>
+    <div class="d-flex justify-content-end mb-3">
+        <a asp-controller="MassCampaigns" asp-action="Index" asp-route-classId="@Model.ClassId"
+           id="btnMassCampaigns" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold shadow-sm">
+            <i class="bi bi-calendar2-heart-fill me-1"></i> Chiến Dịch Đi Lễ 1 Tháng (Lớp Bí Tích)
+        </a>
     </div>
 
     <!-- Bảng Điểm Danh Chuyên Cần -->
@@ -757,14 +730,6 @@
                     rowBadgeHideTimers.delete(enrollmentId);
                 }, 1800);
                 rowBadgeHideTimers.set(enrollmentId, timer);
-            } else if (state === 'offline') {
-                badge.className = 'badge rounded-pill bg-info-subtle text-info-emphasis border border-info-subtle quick-save-badge';
-                badge.textContent = text || '⚡ Đã lưu Offline';
-                const timer = setTimeout(() => {
-                    badge.classList.add('d-none');
-                    rowBadgeHideTimers.delete(enrollmentId);
-                }, 2200);
-                rowBadgeHideTimers.set(enrollmentId, timer);
             } else {
                 badge.className = 'badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle quick-save-badge';
                 badge.textContent = text || 'Lỗi lưu!';
@@ -785,11 +750,9 @@
 
             setRowSaveBadge(row, enrollmentId, 'saving', 'Đang lưu...');
 
-            if (!navigator.onLine && typeof ParishOfflineEngine !== 'undefined') {
-                await ParishOfflineEngine.saveBatchAttendanceOffline(classId, date, [item]);
-                if (rowSaveSequenceMap.get(seqKey) === seq) {
-                    setRowSaveBadge(row, enrollmentId, 'offline', '⚡ Đã lưu Offline');
-                }
+            if (!navigator.onLine) {
+                setRowSaveBadge(row, enrollmentId, 'error', 'Mất mạng!');
+                showAlert('Thiết bị đang mất kết nối mạng. Vui lòng kiểm tra Wi-Fi/4G và thử lại.', false);
                 return;
             }
 
@@ -869,12 +832,7 @@
                     return;
                 }
 
-                if (typeof ParishOfflineEngine !== 'undefined') {
-                    await ParishOfflineEngine.saveBatchAttendanceOffline(classId, date, [item]);
-                    setRowSaveBadge(row, enrollmentId, 'offline', '⚡ Đã lưu Offline');
-                } else {
-                    setRowSaveBadge(row, enrollmentId, 'error', 'Lỗi kết nối!');
-                }
+                setRowSaveBadge(row, enrollmentId, 'error', 'Lỗi kết nối!');
             }
         }
 
@@ -958,48 +916,6 @@
             box.appendChild(closeBtn);
             box.classList.remove('d-none');
             window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-
-        // Tự động lưu danh sách học sinh của lớp đang hiển thị vào IndexedDB ngay khi mở trang
-        document.addEventListener('DOMContentLoaded', function () {
-            const domStudents = [];
-            document.querySelectorAll('#tableAttendance [data-enrollment-id]').forEach(r => {
-                const enrollmentId = parseInt(r.getAttribute('data-enrollment-id'));
-                const code = r.getAttribute('data-student-code') || r.querySelector('.student-code-badge')?.textContent?.trim() || '';
-                const fullName = r.getAttribute('data-student-name') || r.querySelector('.student-fullname-text')?.textContent?.trim() || '';
-                const studentId = parseInt(r.getAttribute('data-student-id') || r.querySelector('button[data-student-id]')?.getAttribute('data-student-id') || '0');
-                domStudents.push({
-                    enrollmentId: enrollmentId,
-                    studentId: studentId,
-                    studentCode: code,
-                    christianName: '',
-                    fullName: fullName,
-                    gender: 'Nam'
-                });
-            });
-
-            if (typeof ParishOfflineEngine !== 'undefined' && domStudents.length > 0) {
-                ParishOfflineEngine.cacheStudentsFromDomTable(
-                    @Model.ClassId,
-                    @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ClassName ?? string.Empty)),
-                    @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.GradeLevel ?? string.Empty)),
-                    domStudents);
-            }
-        });
-
-        // Tự động lưu cache danh sách học sinh của lớp đang mở vào LocalStorage
-        function cacheCurrentClassAttendance(classId, className, studentsData) {
-            try {
-                const cachePayload = {
-                    classId: classId,
-                    className: className,
-                    cachedAt: new Date().toISOString(),
-                    students: studentsData
-                };
-                localStorage.setItem(`offline_class_${classId}`, JSON.stringify(cachePayload));
-            } catch (e) {
-                console.warn("Không thể lưu LocalStorage:", e);
-            }
         }
 
         function autoBalanceClassWeight() {

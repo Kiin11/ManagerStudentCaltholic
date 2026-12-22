@@ -19,20 +19,14 @@
             <div class="hud-interactive-overlay">
                 <!-- 1. THANH TRẠNG THÁI & CHỌN NHANH BUỔI QUÉT TRÊN ĐẦU CAMERA -->
                 <div class="hud-top-section">
-                    <!-- Hàng 1: Trạng thái kết nối & Bộ nhớ Offline -->
+                    <!-- Hàng 1: Trạng thái kết nối -->
                     <div class="d-flex justify-content-between align-items-center mb-2 px-1">
                         <div class="d-flex align-items-center gap-2">
                             <span id="hudNetworkBadge" class="badge rounded-pill bg-dark bg-opacity-75 border border-success text-success px-2 py-1 small">
                                 <i class="bi bi-wifi me-1"></i><span id="hudNetworkText">Trực tuyến</span>
                             </span>
-                            <span id="hudOfflinePendingBadge" class="badge rounded-pill bg-dark bg-opacity-75 border border-secondary text-light px-2 py-1 small" title="Lượt quét chờ đồng bộ trong IndexedDB">
-                                <i class="bi bi-database me-1"></i><span id="hudPendingCount">0</span> chờ sync
-                            </span>
                         </div>
                         <div class="d-flex align-items-center gap-1">
-                            <button type="button" id="btnHudManualSync" class="btn btn-warning btn-sm rounded-pill py-0 px-2 fw-bold d-none shadow-sm" onclick="ParishOfflineEngine.syncPendingAttendances(true)">
-                                <i class="bi bi-arrow-repeat me-1"></i>Sync ngay
-                            </button>
                             <a asp-action="Index" class="btn btn-sm btn-dark bg-opacity-75 border border-white border-opacity-25 rounded-circle text-white p-2 shadow-sm" title="Trở về Sổ Lớp">
                                 <i class="bi bi-x-lg"></i>
                             </a>
@@ -604,10 +598,9 @@
         };
 
         document.addEventListener("DOMContentLoaded", function () {
-            // Tải trước danh sách offline nếu có mạng
-            if (navigator.onLine && typeof ParishOfflineEngine !== "undefined") {
-                ParishOfflineEngine.prefetchStudentsCache();
-            }
+            // Dọn sạch IndexedDB offline cũ (nếu còn từ phiên bản trước)
+            try { if (window.indexedDB) indexedDB.deleteDatabase('ParishOfflineDB'); } catch {}
+            try { localStorage.removeItem('parish_offline_last_cached'); } catch {}
 
             // Khởi động Camera quét liên tục
             startCamera();
@@ -630,29 +623,17 @@
         });
 
         // 1. CẬP NHẬT TRẠNG THÁI MẠNG TRÊN HUD
-        async function updateNetworkHudStatus() {
+        function updateNetworkHudStatus() {
             const isOnline = navigator.onLine;
             const badge = document.getElementById("hudNetworkBadge");
             const text = document.getElementById("hudNetworkText");
-            const syncBtn = document.getElementById("btnHudManualSync");
-            const pendingBadge = document.getElementById("hudPendingCount");
 
             if (isOnline) {
                 badge.className = "badge rounded-pill bg-dark bg-opacity-75 border border-success text-success px-2 py-1 small";
                 text.textContent = "Trực tuyến";
             } else {
-                badge.className = "badge rounded-pill bg-dark bg-opacity-75 border border-warning text-warning px-2 py-1 small";
-                text.textContent = "Ngoại tuyến (Offline)";
-            }
-
-            if (typeof ParishOfflineEngine !== "undefined") {
-                await ParishOfflineEngine.updateOfflineUiCounters();
-                if (typeof ParishOfflineEngine.getStorageStats === "function") {
-                    const stats = await ParishOfflineEngine.getStorageStats();
-                    const count = stats ? stats.pendingCount : 0;
-                    if (pendingBadge) pendingBadge.textContent = count;
-                    if (syncBtn) syncBtn.classList.toggle('d-none', count === 0 || !isOnline);
-                }
+                badge.className = "badge rounded-pill bg-dark bg-opacity-75 border border-danger text-danger px-2 py-1 small";
+                text.textContent = "Mất kết nối mạng";
             }
         }
 
@@ -879,11 +860,13 @@
             try {
                 let result = null;
 
-                // TRƯỜNG HỢP 1: Thiết bị Ngoại tuyến (Offline IndexedDB)
-                if (!navigator.onLine && typeof ParishOfflineEngine !== "undefined") {
-                    result = await ParishOfflineEngine.processOfflineQrScan(code, currentSessionMode);
+                if (!navigator.onLine) {
+                    result = {
+                        success: false,
+                        studentCode: code,
+                        message: "Thiết bị đang mất kết nối mạng. Vui lòng kiểm tra Wi-Fi/4G và thử lại!"
+                    };
                 } else {
-                    // TRƯỜNG HỢP 2: Thiết bị Trực tuyến
                     const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
                     const res = await fetch('/Attendance/ScanCheckIn', {
                         method: 'POST',
@@ -920,13 +903,8 @@
                     renderScanResult(result);
                 }
             } catch (err) {
-                console.warn("Mạng gặp sự cố khi quét, thử fallback IndexedDB:", err);
-                if (typeof ParishOfflineEngine !== "undefined") {
-                    const offlineRes = await ParishOfflineEngine.processOfflineQrScan(code, currentSessionMode);
-                    renderScanResult(offlineRes);
-                } else {
-                    showHudFeedback("ERROR", "Lỗi kết nối máy chủ: " + err.message);
-                }
+                console.warn("Lỗi kết nối khi quét QR:", err);
+                showHudFeedback("ERROR", "Lỗi kết nối máy chủ: " + err.message);
             } finally {
                 // Cho phép quét tiếp mã mới sau 350ms mà không đứng hình Camera
                 setTimeout(() => { isScanInFlight = false; }, 350);
@@ -1129,26 +1107,9 @@
                 let success = false;
                 let message = "";
 
-                // Hoàn tác Ngoại tuyến nếu kết quả từ Offline; nếu đã tự đồng bộ lên server khi có mạng lại -> gọi Undo trên Server
-                if (dataToUndo.isOfflineSaved && typeof ParishOfflineEngine !== "undefined" && dataToUndo.clientRecordId) {
-                    const offRes = await ParishOfflineEngine.undoOfflineQrScan(dataToUndo.clientRecordId);
-                    const undoneLocally = offRes === true || (offRes && offRes.success === true);
-                    if (undoneLocally) {
-                        success = true;
-                        message = (offRes && offRes.message) ? offRes.message : "Đã hoàn tác lượt quét ngoại tuyến!";
-                    } else if (navigator.onLine) {
-                        const srvRes = await callServerUndoCheckIn(dataToUndo);
-                        success = srvRes.success;
-                        message = srvRes.message;
-                    } else {
-                        success = false;
-                        message = (offRes && offRes.message) ? offRes.message : "Không thể hoàn tác lượt quét ngoại tuyến.";
-                    }
-                } else {
-                    const srvRes = await callServerUndoCheckIn(dataToUndo);
-                    success = srvRes.success;
-                    message = srvRes.message;
-                }
+                const srvRes = await callServerUndoCheckIn(dataToUndo);
+                success = srvRes.success;
+                message = srvRes.message;
 
                 if (success) {
                     playBeep(true, false, 440, 0.2); // Âm hoàn tác

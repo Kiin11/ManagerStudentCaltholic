@@ -37,9 +37,6 @@ namespace ManagerStudentCaltholic.Models.DTOs
 
         public static string TeacherAuthorizedClassIds(long userId, int academicYearId) =>
             $"ATT:AUTH:TEACHER:{userId}:YEAR:{academicYearId}";
-
-        public static string OfflineStudentsCache(int academicYearId) =>
-            $"ATT:OFFLINE:STUDENTS:YEAR:{academicYearId}";
     }
 
     /// <summary>
