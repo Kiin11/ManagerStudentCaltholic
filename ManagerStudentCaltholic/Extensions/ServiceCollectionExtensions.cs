@@ -448,8 +448,15 @@ namespace ManagerStudentCaltholic.Extensions
                 options.Cookie.Name = "Parish-Antiforgery";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Strict;
-                options.Cookie.SecurePolicy = ResolveCookieSecurePolicy(configuration, environment);
+                // Giữ SameAsRequest ở AntiforgeryOptions để tránh DefaultAntiforgery.CheckSSLConfig ném InvalidOperationException (HTTP 500)
+                // khi internal HTTP health probe (deploy.sh) gọi /Account/Login trên cổng 8080; cờ '; Secure' trên Production được ép bởi CookiePolicyOptions bên dưới.
+                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 options.HeaderName = "X-CSRF-TOKEN"; // Hỗ trợ Fetch / Ajax gửi qua Header
+            });
+
+            services.Configure<CookiePolicyOptions>(options =>
+            {
+                options.Secure = ResolveCookieSecurePolicy(configuration, environment);
             });
 
             return services;

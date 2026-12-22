@@ -10,6 +10,7 @@ using ManagerStudentCaltholic.Models.Options;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -243,21 +244,53 @@ public class RoadmapMediumPriorityTests
         var devCookie = devSp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
             .Get(CookieAuthenticationDefaults.AuthenticationScheme);
         Assert.Equal(CookieSecurePolicy.SameAsRequest, devCookie.Cookie.SecurePolicy);
+        var devCookiePolicy = devSp.GetRequiredService<IOptions<CookiePolicyOptions>>().Value;
+        Assert.Equal(CookieSecurePolicy.SameAsRequest, devCookiePolicy.Secure);
         var devAntiforgery = devSp.GetRequiredService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value;
         Assert.Equal(CookieSecurePolicy.SameAsRequest, devAntiforgery.Cookie.SecurePolicy);
 
         // Production
-        var prodServices = new ServiceCollection();
-        prodServices.AddLogging();
-        var prodEnv = new FakeHostEnvironment(Environments.Production);
-        prodServices.AddHybridAuthentication(baseConfig, prodEnv);
-        prodServices.AddStrictSecurityConfigurations(baseConfig, prodEnv);
-        await using var prodSp = prodServices.BuildServiceProvider();
+        var tempKeysDir = Path.Combine(Path.GetTempPath(), $"parish-dp-test-{Guid.NewGuid():N}");
+        try
+        {
+            var prodConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["JwtSettings:SecretKey"] = "SuperSecretUnitTestKey_AtLeast_32_Bytes_Long!",
+                    ["JwtSettings:Issuer"] = "TestIssuer",
+                    ["JwtSettings:Audience"] = "TestAudience",
+                    ["Security:DataProtectionKeysPath"] = tempKeysDir
+                })
+                .Build();
 
-        var prodCookie = prodSp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
-            .Get(CookieAuthenticationDefaults.AuthenticationScheme);
-        Assert.Equal(CookieSecurePolicy.Always, prodCookie.Cookie.SecurePolicy);
-        var prodAntiforgery = prodSp.GetRequiredService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value;
-        Assert.Equal(CookieSecurePolicy.Always, prodAntiforgery.Cookie.SecurePolicy);
+            var prodServices = new ServiceCollection();
+            prodServices.AddLogging();
+            var prodEnv = new FakeHostEnvironment(Environments.Production);
+            prodServices.AddHybridAuthentication(prodConfig, prodEnv);
+            prodServices.AddStrictSecurityConfigurations(prodConfig, prodEnv);
+            await using var prodSp = prodServices.BuildServiceProvider();
+
+            var prodCookie = prodSp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+                .Get(CookieAuthenticationDefaults.AuthenticationScheme);
+            Assert.Equal(CookieSecurePolicy.Always, prodCookie.Cookie.SecurePolicy);
+            var prodCookiePolicy = prodSp.GetRequiredService<IOptions<CookiePolicyOptions>>().Value;
+            Assert.Equal(CookieSecurePolicy.Always, prodCookiePolicy.Secure);
+            var prodAntiforgery = prodSp.GetRequiredService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value;
+            Assert.Equal(CookieSecurePolicy.SameAsRequest, prodAntiforgery.Cookie.SecurePolicy);
+
+            // Đảm bảo internal HTTP health probe (/Account/Login qua cổng 8080) không bị Antiforgery ném InvalidOperationException
+            var antiforgeryService = prodSp.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>();
+            var plainHttpContext = new DefaultHttpContext { RequestServices = prodSp };
+            plainHttpContext.Request.Scheme = "http";
+            var tokens = antiforgeryService.GetAndStoreTokens(plainHttpContext);
+            Assert.False(string.IsNullOrEmpty(tokens.RequestToken));
+        }
+        finally
+        {
+            if (Directory.Exists(tempKeysDir))
+            {
+                Directory.Delete(tempKeysDir, recursive: true);
+            }
+        }
     }
 }

@@ -185,6 +185,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseRouting();
+app.UseCookiePolicy();
 
 // 3. Active Rate Limiter, Authentication & Authorization 
 app.UseRateLimiter();
