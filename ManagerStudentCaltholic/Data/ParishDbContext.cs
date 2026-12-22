@@ -77,6 +77,9 @@ namespace ManagerStudentCaltholic.Data
         public DbSet<AttendanceGradingConfig> AttendanceGradingConfigs => Set<AttendanceGradingConfig>();
         public DbSet<GradeAuditLog> GradeAuditLogs => Set<GradeAuditLog>();
 
+        // --- Attendance Formula Sample Preset & PDF (FEAT-ATT-SAMPLE) ---
+        public DbSet<AttendanceFormulaConfig> AttendanceFormulaConfigs => Set<AttendanceFormulaConfig>();
+
         // --- In-App Event Popup Banner & Auto Background (FEAT-EVT-POPUP) ---
         public DbSet<InAppPopup> InAppPopups => Set<InAppPopup>();
         public DbSet<InAppPopupBackgroundSchedule> InAppPopupBackgroundSchedules => Set<InAppPopupBackgroundSchedule>();
@@ -1040,6 +1043,53 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(s => new { s.PopupId, s.ScheduleType, s.SortOrder });
                 entity.HasIndex(s => s.IsoWeekNumber);
                 entity.HasIndex(s => s.CloudFileId);
+            });
+
+            // FEAT-ATT-SAMPLE (TASK-ATT-08): Cấu hình công thức chấm điểm chuyên cần 2 tầng (PARISH_SAMPLE & CLASS_CUSTOM)
+            // Lưu ý: KHÔNG thêm HasQueryFilter(!e.ClassRoom.IsDeleted) vì ClassId = NULL với bản ghi PARISH_SAMPLE.
+            modelBuilder.Entity<AttendanceFormulaConfig>(entity =>
+            {
+                entity.ToTable("AttendanceFormulaConfigs");
+                entity.HasKey(e => e.Id);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ReferencePdfFile)
+                      .WithMany()
+                      .HasForeignKey(e => e.ReferencePdfFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ScopeType).HasMaxLength(20).IsRequired().HasDefaultValue(AttendanceFormulaScopeType.ParishSample);
+                entity.Property(e => e.FormulaJson).IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.Semester })
+                      .IsUnique()
+                      .HasDatabaseName("UX_AttendanceFormulaConfigs_ParishSample")
+                      .HasFilter("\"ScopeType\" = 'PARISH_SAMPLE' AND \"ClassId\" IS NULL");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.Semester, e.ClassId })
+                      .IsUnique()
+                      .HasDatabaseName("UX_AttendanceFormulaConfigs_ClassCustom")
+                      .HasFilter("\"ScopeType\" = 'CLASS_CUSTOM' AND \"ClassId\" IS NOT NULL");
+
+                entity.HasIndex(e => e.ClassId);
+                entity.HasIndex(e => e.ReferencePdfFileId);
             });
         }
 

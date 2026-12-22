@@ -8,6 +8,24 @@ namespace ManagerStudentCaltholic.Models.Entities
     public class GradeConfiguration
     {
         public const string ScoreTypeAttendance = "ATTENDANCE";
+        public const string ScoreTypeAttendanceClass = "ATTENDANCE_CLASS";
+        public const string ScoreTypeAttendanceSundayMass = "ATTENDANCE_SUN_MASS";
+        public const string ScoreTypeAttendanceThursdayBonus = "ATTENDANCE_THU_BONUS";
+
+        public static bool IsAttendanceSubColumnScoreType(string? scoreType)
+        {
+            if (string.IsNullOrWhiteSpace(scoreType)) return false;
+            return string.Equals(scoreType, ScoreTypeAttendanceClass, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(scoreType, ScoreTypeAttendanceSundayMass, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(scoreType, ScoreTypeAttendanceThursdayBonus, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsAttendanceManagedScoreType(string? scoreType)
+        {
+            if (string.IsNullOrWhiteSpace(scoreType)) return false;
+            return string.Equals(scoreType, ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase)
+                || IsAttendanceSubColumnScoreType(scoreType);
+        }
 
         public int Id { get; set; }
 

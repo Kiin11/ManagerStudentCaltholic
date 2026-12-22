@@ -147,6 +147,11 @@ namespace ManagerStudentCaltholic.Controllers
                 return "private, max-age=300";
             }
 
+            if (string.Equals(category, CloudMediaCategory.AttendanceRulePdf, StringComparison.OrdinalIgnoreCase))
+            {
+                return "private, max-age=3600";
+            }
+
             return "private, no-cache";
         }
 
@@ -244,6 +249,9 @@ namespace ManagerStudentCaltholic.Controllers
                     if (isLeadership) return true;
                     if (!isStaff) return false;
                     return await CanAccessAbsenceDocAsync(media, currentUserId, isBranchHead, isProbationary, managedGrade, ct);
+
+                case CloudMediaCategory.AttendanceRulePdf:
+                    return isStaff;
 
                 default:
                     return false;
