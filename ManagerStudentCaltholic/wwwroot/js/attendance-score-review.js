@@ -1125,7 +1125,7 @@
 
         if (!els.queueTableBody) return;
         if (queue.length === 0) {
-            els.queueTableBody.innerHTML = '<tr><td colspan="10" class="text-center text-muted py-4">Chưa có học sinh nào trong danh sách Bước 5.</td></tr>';
+            els.queueTableBody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">Chưa có học sinh nào trong danh sách Bước 5.</td></tr>';
             return;
         }
 
@@ -1149,7 +1149,6 @@
                     <td class="text-center text-success fw-semibold">${thuVal}</td>
                     <td class="text-center fw-bold">${Number(item.finalDryRunScore).toFixed(2)}${tag}</td>
                     <td class="text-center fw-semibold text-primary">${item.tempSemesterAverage !== null && item.tempSemesterAverage !== undefined ? Number(item.tempSemesterAverage).toFixed(2) : '---'}</td>
-                    <td class="text-center">${escapeHtml(item.tempRank || '---')}</td>
                     <td class="text-center">
                         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1 asr-q-edit" data-sid="${item.studentId}">Sửa</button>
                         <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 asr-q-remove" data-sid="${item.studentId}">Xóa</button>
