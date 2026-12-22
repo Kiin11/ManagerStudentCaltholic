@@ -1,23 +1,21 @@
 -- =========================================================================================
--- FEAT-ATT-SAMPLE & ATTENDANCE RULE 2026-2027 MIGRATION SCRIPT - PGADMIN POSTGRESQL COMPATIBLE
+-- FEAT-ATT-SAMPLE MIGRATION SCRIPT - PGADMIN POSTGRESQL COMPATIBLE
 -- Ngày tạo: 2026-12-22
 -- Mục đích:
 --   1. Tạo bảng "AttendanceFormulaConfigs" lưu công thức chấm điểm chuyên cần 2 tầng:
 --        - 'PARISH_SAMPLE' ("ClassId" IS NULL): Mẫu chuẩn toàn Giáo xứ theo (Niên khóa, Học kỳ)
 --          kèm liên kết file PDF quy định gốc ("ReferencePdfFileId" -> "CloudMediaFiles").
 --        - 'CLASS_CUSTOM'  ("ClassId" IS NOT NULL): Tùy chỉnh riêng từng lớp do GLV Chủ nhiệm thiết lập.
---   2. Tạo partial unique index chống trùng lặp cho 3 cột phụ chuyên cần trên "GradeConfigurations":
---        - 'ATTENDANCE_CLASS'     ("CC Đi học",    WeightFactor = 0)
---        - 'ATTENDANCE_SUN_MASS'  ("CC Đi lễ CN",  WeightFactor = 0)
---        - 'ATTENDANCE_THU_BONUS' ("Cộng Lễ T5",   WeightFactor = 0, cộng vào ĐTB HK sau khi tính)
---   3. Khởi tạo idempotent 3 cột phụ cho các lớp/học kỳ hiện đã có cột 'ATTENDANCE' trong niên khóa hiện hành.
---   4. Seed mẫu chuẩn 'PARISH_SAMPLE' (Quy ước tính điểm 2026 - 2027) cho HK1 & HK2 của niên khóa hiện hành.
+--   2. Seed mẫu chuẩn 'PARISH_SAMPLE' (Quy ước tính điểm 2026 - 2027) cho HK1 & HK2 của niên khóa hiện hành:
+--        - Cột phụ 1 (CC Đi học Giáo lý CN): đủ bảng Có Phép (0..9) + Không Phép (thường 8/6/4 & nhắc có xin đúng hạn 9/7/5).
+--        - Cột phụ 2 (CC Đi lễ Chúa nhật CN): quy đổi 2 buổi không XH = 1 buổi XH; miễn cho Tiền KT, KT 1A, 1B.
+--        - Cột phụ 3 (Cộng Lễ Thứ 5): +0.25đ/buổi (tối đa +2.50đ / 10 buổi, ≥11 buổi đạt quà lưu niệm),
+--          cộng vào Điểm TB Chuyên cần sau khi tính, chặn trần 10.0 (điểm dư không cộng dồn HK sau).
 --
 -- Lưu ý:
+--   - Sổ điểm (/Grades) & bảng "GradeConfigurations" GIỮ NGUYÊN 1 cột duy nhất ("ScoreType" = 'ATTENDANCE').
 --   - Script viết 100% chuẩn PostgreSQL / PL/pgSQL, idempotent, chạy trực tiếp trên pgAdmin Query Tool
 --     (không sử dụng meta-command của psql CLI).
---   - Sau khi chạy, xóa Redis cache grade_configs (ParishQLGL:grade_configs:*) hoặc đợi hết TTL
---     để Sổ điểm (/Grades) hiển thị ngay 3 cột phụ.
 -- =========================================================================================
 
 BEGIN;
@@ -108,34 +106,7 @@ CREATE INDEX IF NOT EXISTS "IX_AttendanceFormulaConfigs_ReferencePdfFileId"
     ON "AttendanceFormulaConfigs" ("ReferencePdfFileId");
 
 -- -----------------------------------------------------------------------------------------
--- 2. UNIQUE INDEXES CHO 3 CỘT PHỤ CHUYÊN CẦN TRÊN "GradeConfigurations"
--- -----------------------------------------------------------------------------------------
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceClass_PerClass"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "ClassRoomId")
-    WHERE "ScoreType" = 'ATTENDANCE_CLASS' AND "ClassRoomId" IS NOT NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceClass_Global"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "GradeLevel")
-    WHERE "ScoreType" = 'ATTENDANCE_CLASS' AND "ClassRoomId" IS NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceSunMass_PerClass"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "ClassRoomId")
-    WHERE "ScoreType" = 'ATTENDANCE_SUN_MASS' AND "ClassRoomId" IS NOT NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceSunMass_Global"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "GradeLevel")
-    WHERE "ScoreType" = 'ATTENDANCE_SUN_MASS' AND "ClassRoomId" IS NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceThuBonus_PerClass"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "ClassRoomId")
-    WHERE "ScoreType" = 'ATTENDANCE_THU_BONUS' AND "ClassRoomId" IS NOT NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "UX_GradeConfigurations_AttendanceThuBonus_Global"
-    ON "GradeConfigurations" ("AcademicYearId", "Semester", "GradeLevel")
-    WHERE "ScoreType" = 'ATTENDANCE_THU_BONUS' AND "ClassRoomId" IS NULL;
-
--- -----------------------------------------------------------------------------------------
--- 3. SEED MẪU CHUẨN "PARISH_SAMPLE" (QUY ƯỚC TÍNH ĐIỂM 2026 - 2027) CHO NIÊN KHÓA HIỆN HÀNH
+-- 2. SEED MẪU CHUẨN "PARISH_SAMPLE" (QUY ƯỚC TÍNH ĐIỂM 2026 - 2027) CHO NIÊN KHÓA HIỆN HÀNH
 -- -----------------------------------------------------------------------------------------
 DO $$
 DECLARE
@@ -163,8 +134,13 @@ DECLARE
             { "minAbsent": 8, "maxAbsent": 8, "score": 5.00 },
             { "minAbsent": 9, "maxAbsent": 9, "score": 4.00 }
           ],
-          "extraExcusedPenaltyPerSession": 1.0,
-          "unexcusedPenaltyPerSession": 2.0,
+          "extraExcusedPenaltyPerSession": 0.0,
+          "unexcusedTiers": [
+            { "absentCount": 1, "score": 8.0, "remindedScore": 9.0 },
+            { "absentCount": 2, "score": 6.0, "remindedScore": 7.0 },
+            { "absentCount": 3, "score": 4.0, "remindedScore": 5.0 }
+          ],
+          "extraUnexcusedPenaltyPerSession": 2.0,
           "latePenaltyPerSession": 0.0,
           "excusedAlertThreshold": 9,
           "unexcusedParentAlertThreshold": 2,
@@ -193,7 +169,8 @@ DECLARE
           "enabled": true,
           "pointsPerSession": 0.25,
           "maxBonusPoints": 2.50,
-          "giftMinSessions": 11
+          "giftMinSessions": 11,
+          "applyMode": "ADD_TO_ATTENDANCE_AVG"
         }
       },
       "criteria": []
@@ -206,7 +183,7 @@ BEGIN
     LIMIT 1;
 
     IF v_year_id IS NULL THEN
-        RAISE NOTICE '[FEAT-ATT-SAMPLE] Chưa có Niên khóa IsCurrent = TRUE, bỏ qua bước seed PARISH_SAMPLE và 3 cột phụ.';
+        RAISE NOTICE '[FEAT-ATT-SAMPLE] Chưa có Niên khóa IsCurrent = TRUE, bỏ qua bước seed PARISH_SAMPLE.';
         RETURN;
     END IF;
 
@@ -244,40 +221,7 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- -----------------------------------------------------------------------------------------
-    -- 4. TỰ ĐỘNG TẠO 3 CỘT PHỤ CHO MỌI CỘT 'ATTENDANCE' HIỆN CÓ TRONG NIÊN KHÓA HIỆN HÀNH
-    -- -----------------------------------------------------------------------------------------
-    INSERT INTO "GradeConfigurations" (
-        "AcademicYearId", "GradeLevel", "ClassRoomId", "Semester",
-        "ScoreType", "DisplayName", "WeightFactor", "ColumnIndex",
-        "IsSacramentExam", "IsRequired", "CreatedAt"
-    )
-    SELECT
-        g."AcademicYearId", g."GradeLevel", g."ClassRoomId", g."Semester",
-        sub."ScoreType", sub."DisplayName", 0,
-        g."ColumnIndex" + sub."IndexOffset",
-        FALSE, FALSE, NOW()
-    FROM "GradeConfigurations" g
-    CROSS JOIN (
-        VALUES
-            ('ATTENDANCE_CLASS',     'CC Đi học',    10),
-            ('ATTENDANCE_SUN_MASS',  'CC Đi lễ CN',  11),
-            ('ATTENDANCE_THU_BONUS', 'Cộng Lễ T5',   12)
-    ) AS sub("ScoreType", "DisplayName", "IndexOffset")
-    WHERE g."AcademicYearId" = v_year_id
-      AND g."ScoreType" = 'ATTENDANCE'
-      AND NOT EXISTS (
-          SELECT 1 FROM "GradeConfigurations" ex
-          WHERE ex."AcademicYearId" = g."AcademicYearId"
-            AND ex."Semester" = g."Semester"
-            AND ex."ScoreType" = sub."ScoreType"
-            AND (
-                (g."ClassRoomId" IS NOT NULL AND ex."ClassRoomId" = g."ClassRoomId")
-                OR (g."ClassRoomId" IS NULL AND ex."ClassRoomId" IS NULL AND ex."GradeLevel" = g."GradeLevel")
-            )
-      );
-
-    RAISE NOTICE '[FEAT-ATT-SAMPLE] Đã đồng bộ bảng AttendanceFormulaConfigs, seed PARISH_SAMPLE và 3 cột phụ cho Niên khóa "%" (Id=%).',
+    RAISE NOTICE '[FEAT-ATT-SAMPLE] Đã tạo bảng AttendanceFormulaConfigs và seed PARISH_SAMPLE (Quy ước 2026-2027) cho Niên khóa "%" (Id=%).',
         v_year_name, v_year_id;
 END $$;
 
