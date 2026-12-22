@@ -1,5 +1,6 @@
 @model ManagerStudentCaltholic.Models.ViewModels.MasterWorkspaceViewModel
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Services
 @{
     var activeMaster = Model.Masters.FirstOrDefault(m => m.MasterCode == Model.ActiveMasterCode)
                        ?? Model.Masters.FirstOrDefault();
@@ -184,6 +185,10 @@
                     <span class="badge bg-black bg-opacity-15 border border-white border-opacity-25 rounded-pill px-3 py-1">
                         <i class="bi bi-calendar3 me-1"></i>Niên khóa: @Model.CurrentAcademicYearName
                     </span>
+                    <span class="badge bg-white bg-opacity-10 border border-white border-opacity-25 rounded-pill px-2 py-1 font-monospace"
+                          title="Phiên bản hệ thống: @AppVersionInfo.DetailedDisplayText">
+                        <i class="bi bi-tag-fill me-1"></i>@AppVersionInfo.DisplayText
+                    </span>
                     <span class="badge bg-warning text-dark rounded-pill px-3 py-1 fw-bold">
                         <i class="bi bi-shield-check me-1"></i>@Model.CurrentUserRoleDisplay
                     </span>
@@ -272,6 +277,10 @@
     <!-- 2. BÀN LÀM VIỆC NHANH: CÁC TÁC VỤ THUỘC PHÂN KHU MASTER ĐANG CHỌN TRÊN TOPBAR -->
     @if (activeMaster != null && activeMaster.Features.Any())
     {
+        var featureGroups = activeMaster.Features
+            .GroupBy(f => f.GroupTitle ?? string.Empty)
+            .ToList();
+
         <div class="mb-4">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h6 class="fw-bold text-uppercase text-secondary mb-0" style="letter-spacing: 0.04em; font-size: 0.8rem;">
@@ -280,45 +289,57 @@
                 <small class="text-muted d-none d-sm-inline">Bấm vào thẻ bất kỳ để mở trực tiếp chức năng</small>
             </div>
 
-            <div class="row g-3" id="workspaceFeatureGrid">
-                @foreach (var feat in activeMaster.Features)
+            <div id="workspaceFeatureGrid">
+                @foreach (var grp in featureGroups)
                 {
-                    <div class="col-12 col-md-6 col-xl-4 workspace-searchable-item">
-                        <a href="@feat.TargetUrl" class="card feature-launch-card shadow-sm h-100 p-3">
-                            <div class="d-flex align-items-start gap-3">
-                                <div class="rounded-4 bg-@feat.BadgeColor bg-opacity-10 text-@feat.BadgeColor d-flex align-items-center justify-content-center flex-shrink-0"
-                                     style="width: 50px; height: 50px; font-size: 1.4rem;">
-                                    <i class="bi @feat.IconClass"></i>
-                                </div>
-                                <div class="flex-grow-1 min-w-0">
-                                    <div class="d-flex justify-content-between align-items-start gap-2">
-                                        <h6 class="fw-bold text-dark mb-1 lh-sm text-break">@feat.DisplayName</h6>
-                                        <span class="launch-arrow flex-shrink-0">
-                                            <i class="bi bi-arrow-right-short fs-5"></i>
-                                        </span>
+                    if (!string.IsNullOrWhiteSpace(grp.Key) && featureGroups.Count > 1)
+                    {
+                        <div class="small fw-bold text-primary mb-2 mt-2 d-flex align-items-center gap-1 workspace-group-header">
+                            <i class="bi bi-collection-fill"></i>
+                            <span>@grp.Key</span>
+                        </div>
+                    }
+                    <div class="row g-3 @(featureGroups.Count > 1 ? "mb-3" : "")">
+                        @foreach (var feat in grp)
+                        {
+                            <div class="col-12 col-md-6 col-xl-4 workspace-searchable-item">
+                                <a href="@feat.TargetUrl" class="card feature-launch-card shadow-sm h-100 p-3">
+                                    <div class="d-flex align-items-start gap-3">
+                                        <div class="rounded-4 bg-@feat.BadgeColor bg-opacity-10 text-@feat.BadgeColor d-flex align-items-center justify-content-center flex-shrink-0"
+                                             style="width: 50px; height: 50px; font-size: 1.4rem;">
+                                            <i class="bi @feat.IconClass"></i>
+                                        </div>
+                                        <div class="flex-grow-1 min-w-0">
+                                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                                <h6 class="fw-bold text-dark mb-1 lh-sm text-break">@feat.DisplayName</h6>
+                                                <span class="launch-arrow flex-shrink-0">
+                                                    <i class="bi bi-arrow-right-short fs-5"></i>
+                                                </span>
+                                            </div>
+                                            <p class="text-muted small mb-0 text-break">@feat.Description</p>
+                                            @if (feat.SacramentClassesOnly)
+                                            {
+                                                <span class="badge bg-warning-subtle text-dark border mt-2" style="font-size: 0.68rem;">
+                                                    <i class="bi bi-stars me-1"></i>Lớp Bí tích (RL2, TS3, BĐ3, DB4)
+                                                </span>
+                                            }
+                                            @if (feat.SeasonMode != FeatureSeasonMode.Always)
+                                            {
+                                                string seasonLabel = feat.SeasonMode switch
+                                                {
+                                                    FeatureSeasonMode.StartOfYear => "Đầu năm học",
+                                                    FeatureSeasonMode.EndOfYear => "Cuối năm học",
+                                                    _ => "Theo đợt"
+                                                };
+                                                <span class="badge bg-info-subtle text-info-emphasis border mt-2" style="font-size: 0.68rem;">
+                                                    <i class="bi bi-calendar-event me-1"></i>@seasonLabel
+                                                </span>
+                                            }
+                                        </div>
                                     </div>
-                                    <p class="text-muted small mb-0 text-break">@feat.Description</p>
-                                    @if (feat.SacramentClassesOnly)
-                                    {
-                                        <span class="badge bg-warning-subtle text-dark border mt-2" style="font-size: 0.68rem;">
-                                            <i class="bi bi-stars me-1"></i>Lớp Bí tích (RL2, TS3, BĐ3, DB4)
-                                        </span>
-                                    }
-                                    @if (feat.SeasonMode != FeatureSeasonMode.Always)
-                                    {
-                                        string seasonLabel = feat.SeasonMode switch
-                                        {
-                                            FeatureSeasonMode.StartOfYear => "Đầu năm học",
-                                            FeatureSeasonMode.EndOfYear => "Cuối năm học",
-                                            _ => "Theo đợt"
-                                        };
-                                        <span class="badge bg-info-subtle text-info-emphasis border mt-2" style="font-size: 0.68rem;">
-                                            <i class="bi bi-calendar-event me-1"></i>@seasonLabel
-                                        </span>
-                                    }
-                                </div>
+                                </a>
                             </div>
-                        </a>
+                        }
                     </div>
                 }
             </div>

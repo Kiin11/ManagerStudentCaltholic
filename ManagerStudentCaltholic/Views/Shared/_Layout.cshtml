@@ -1,6 +1,7 @@
 @using System.Security.Claims
 @using ManagerStudentCaltholic.Models.Entities
 @using ManagerStudentCaltholic.Interface.Services
+@using ManagerStudentCaltholic.Services
 @inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
 @inject IFeatureNavigationService FeatureNavigationNavService
 @{
@@ -439,6 +440,18 @@
                                         </a>
                                     </li>
                                 }
+                                @if (isStaff && !User.IsInRole(UserRole.ProbationaryTeacher))
+                                {
+                                    var isPrintReportsActive = currentCtrl == "PrintReports";
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-blue @(isPrintReportsActive ? "active" : "")"
+                                           asp-controller="PrintReports" asp-action="Index"
+                                           title="In Phiếu Điểm / Giấy Khen">
+                                            <span class="yt-nav-icon"><i class="bi bi-printer-fill"></i></span>
+                                            <span class="yt-nav-label">In Phiếu Điểm / Giấy Khen</span>
+                                        </a>
+                                    </li>
+                                }
                                 <li class="yt-tree-item">
                                     <a class="yt-tree-link yt-accent-cyan @(isFacilitiesActive ? "active" : "")"
                                        asp-controller="Facilities" asp-action="Index"
@@ -619,8 +632,11 @@
         </nav>
 
         <!-- Sidebar Bottom Footer -->
-        <div class="yt-sidebar-footer">
+        <div class="yt-sidebar-footer d-flex flex-column align-items-center gap-1" title="Phiên bản hệ thống: @AppVersionInfo.DetailedDisplayText">
             <span>© 2026 GLGX Phú Trung</span>
+            <span class="badge bg-white text-secondary border rounded-pill fw-semibold font-monospace" style="font-size: 0.66rem;">
+                @AppVersionInfo.DisplayText
+            </span>
         </div>
     </aside>
 

@@ -22,6 +22,99 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         // =========================================================================
+        // Trang chọn lớp & in hàng loạt Phiếu điểm, Giấy khen, Chứng chỉ Bí tích
+        // =========================================================================
+        [HttpGet]
+        public async Task<IActionResult> Index(int? classId = null)
+        {
+            var currentYear = await _context.AcademicYears
+                .AsNoTracking()
+                .FirstOrDefaultAsync(y => y.IsCurrent);
+
+            var vm = new PrintReportsIndexViewModel
+            {
+                CurrentAcademicYearName = currentYear?.Name ?? "Chưa thiết lập"
+            };
+
+            if (currentYear == null)
+            {
+                return View(vm);
+            }
+
+            var query = _context.Classes
+                .AsNoTracking()
+                .Where(c => c.AcademicYearId == currentYear.Id);
+
+            bool isFullAccess = User.IsInRole(UserRole.Admin) ||
+                                User.IsInRole(UserRole.SpiritualDirector) ||
+                                User.IsInRole(UserRole.ExecutiveBoard);
+
+            if (!isFullAccess)
+            {
+                if (User.IsInRole(UserRole.BranchHead))
+                {
+                    var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
+                    if (!string.IsNullOrWhiteSpace(managedGrade))
+                    {
+                        query = query.Where(c => c.GradeLevel == managedGrade);
+                    }
+                    else
+                    {
+                        return View(vm);
+                    }
+                }
+                else
+                {
+                    var userIdStr = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                    if (!long.TryParse(userIdStr, out var uid))
+                    {
+                        return View(vm);
+                    }
+
+                    var assignedIds = await _context.ClassTeachers
+                        .AsNoTracking()
+                        .Where(ct => ct.UserId == uid)
+                        .Select(ct => ct.ClassRoomId)
+                        .ToListAsync();
+
+                    query = query.Where(c => assignedIds.Contains(c.Id));
+                }
+            }
+
+            var rawClasses = await query
+                .OrderBy(c => c.GradeLevel)
+                .ThenBy(c => c.Name)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Name,
+                    c.GradeLevel,
+                    StudentCount = c.Enrollments.Count(e => e.Student.IsActive)
+                })
+                .ToListAsync();
+
+            vm.Classes = rawClasses
+                .Select(c => new PrintClassOptionDto
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    GradeLevel = c.GradeLevel,
+                    StudentCount = c.StudentCount,
+                    IsSacramentClass = IsSacramentClass(c.Name, c.GradeLevel)
+                })
+                .ToList();
+
+            if (vm.Classes.Any())
+            {
+                vm.SelectedClassId = classId.HasValue && vm.Classes.Any(c => c.Id == classId.Value)
+                    ? classId.Value
+                    : vm.Classes.First().Id;
+            }
+
+            return View(vm);
+        }
+
+        // =========================================================================
         // In Phiếu Liên Lạc Gia Đình (Khổ A5)
         // =========================================================================
         [HttpGet]
@@ -194,6 +287,33 @@ namespace ManagerStudentCaltholic.Controllers
 
             return await _context.ClassTeachers
                 .AnyAsync(ct => ct.ClassRoomId == targetClass.Id && ct.UserId == uid);
+        }
+
+        private static bool IsSacramentClass(string? className, string? gradeLevel)
+        {
+            var normalizedName = (className ?? string.Empty).Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new System.Text.StringBuilder();
+            foreach (var ch in normalizedName)
+            {
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    sb.Append(ch);
+            }
+            var clean = sb.ToString().Normalize(System.Text.NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D').ToUpperInvariant();
+
+            var normalizedGrade = (gradeLevel ?? string.Empty).Normalize(System.Text.NormalizationForm.FormD);
+            sb.Clear();
+            foreach (var ch in normalizedGrade)
+            {
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    sb.Append(ch);
+            }
+            var grade = sb.ToString().Normalize(System.Text.NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D').ToUpperInvariant();
+
+            return clean.Contains("RUOC LE 2") || clean.StartsWith("RL2") || clean.Contains("RL 2") ||
+                   clean.Contains("THEM SUC 3") || clean.StartsWith("TS3") || clean.Contains("TS 3") ||
+                   clean.Contains("BAO DONG 3") || clean.StartsWith("BD3") || clean.Contains("BD 3") ||
+                   clean.Contains("DU BI 4") || clean.StartsWith("DB4") || clean.Contains("DB 4") ||
+                   grade.Contains("DU BI");
         }
     }
 }

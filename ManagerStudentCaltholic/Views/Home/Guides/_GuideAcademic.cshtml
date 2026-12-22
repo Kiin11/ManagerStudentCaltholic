@@ -15,6 +15,12 @@
             <a href="/Students/Index" class="btn btn-outline-success btn-sm rounded-pill px-3 fw-bold">
                 <i class="bi bi-people-fill me-1"></i> Hồ Sơ Thiếu Nhi
             </a>
+            @if (User.Identity?.IsAuthenticated == true && !User.IsInRole(ManagerStudentCaltholic.Models.Entities.UserRole.ProbationaryTeacher))
+            {
+                <a href="/PrintReports/Index" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
+                    <i class="bi bi-printer-fill me-1"></i> In Báo Cáo
+                </a>
+            }
         </div>
     </div>
 
