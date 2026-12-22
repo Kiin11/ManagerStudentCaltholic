@@ -22,6 +22,7 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public string TargetUrl { get; set; } = "/";
         public string BadgeColor { get; set; } = "primary";
         public bool SacramentClassesOnly { get; set; }
+        public string SeasonMode { get; set; } = FeatureSeasonMode.Always;
     }
 
     public class MasterWorkspaceViewModel
@@ -48,12 +49,17 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         // FEAT-P5-01: Lịch sử tra cứu gần đây của GLV & Danh sách Option chế độ xem
         public List<DTOs.RecentLookupItemDto> RecentStaffLookups { get; set; } = new();
         public List<LookupViewOption> LookupOptions { get; set; } = new();
+
+        // Danh sách FeatureCode đang trong mùa hiển thị & đang bật
+        public HashSet<string> SeasonallyActiveFeatureCodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public class FeaturePermissionManageViewModel
     {
         public List<FeaturePermissionRule> Rules { get; set; } = new();
         public List<ClassRoom> CurrentYearClasses { get; set; } = new();
+        public AcademicYear? CurrentAcademicYear { get; set; }
+        public DateTime CurrentVietnamDate { get; set; }
     }
 
     public class SaveFeaturePermissionItemDto
@@ -64,5 +70,8 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public string? SpecificClassIdsCsv { get; set; }
         public bool IsEnabled { get; set; }
         public int SortOrder { get; set; }
+        public string SeasonMode { get; set; } = FeatureSeasonMode.Always;
+        public DateTime? VisibleFromDate { get; set; }
+        public DateTime? VisibleToDate { get; set; }
     }
 }

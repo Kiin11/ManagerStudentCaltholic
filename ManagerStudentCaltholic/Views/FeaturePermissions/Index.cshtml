@@ -1,11 +1,13 @@
 ﻿@model ManagerStudentCaltholic.Models.ViewModels.FeaturePermissionManageViewModel
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Services
 @{
     ViewData["Title"] = "Phân Quyền Hiển Thị Nút Chức Năng (Master UI)";
     var masterGroups = Model.Rules.GroupBy(r => r.MasterCode).ToList();
     var allRoles = new[]
     {
         (Code: "ALL", Label: "Công khai (Mọi người)"),
+        (Code: FeatureSeasonMode.GuestRoleToken, Label: "Chỉ Khách / Phụ huynh"),
         (Code: UserRole.Admin, Label: "Admin"),
         (Code: UserRole.SpiritualDirector, Label: "Cha Tuyên Úy"),
         (Code: UserRole.ExecutiveBoard, Label: "Ban Điều Hành"),
@@ -13,6 +15,12 @@
         (Code: UserRole.Teacher, Label: "Giáo Lý Viên"),
         (Code: UserRole.ProbationaryTeacher, Label: "GLV Dự Bị")
     };
+    var startWindow = FeatureNavigationService.ResolveSeasonalWindow(FeatureSeasonMode.StartOfYear, Model.CurrentAcademicYear);
+    var endWindow = FeatureNavigationService.ResolveSeasonalWindow(FeatureSeasonMode.EndOfYear, Model.CurrentAcademicYear);
+    string FormatWindow((DateTime? From, DateTime? To) w, string fallback) =>
+        w.From.HasValue && w.To.HasValue
+            ? $"{w.From.Value:dd/MM/yyyy} – {w.To.Value:dd/MM/yyyy}"
+            : fallback;
 }
 @Html.AntiForgeryToken()
 
@@ -36,6 +44,22 @@
         </div>
     </div>
 
+    <div class="alert alert-info border-0 rounded-4 shadow-sm py-2 px-3 mb-4 small d-flex flex-wrap align-items-center gap-3">
+        <div>
+            <i class="bi bi-calendar-event-fill me-1"></i>
+            <strong>Niên khóa hiện hành:</strong> @(Model.CurrentAcademicYear?.Name ?? "Chưa thiết lập")
+            <span class="text-muted ms-1">(Hôm nay: @Model.CurrentVietnamDate.ToString("dd/MM/yyyy"))</span>
+        </div>
+        <div>
+            <span class="badge bg-success-subtle text-success border me-1">Đầu năm học</span>
+            <span>@FormatWindow(startWindow, "Tháng 07 – 10")</span>
+        </div>
+        <div>
+            <span class="badge bg-warning-subtle text-dark border me-1">Cuối năm học</span>
+            <span>@FormatWindow(endWindow, "Tháng 04 – 07")</span>
+        </div>
+    </div>
+
     @foreach (var grp in masterGroups)
     {
         <div class="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
@@ -52,6 +76,7 @@
                             <th class="ps-3" style="width: 75px;">Thứ tự</th>
                             <th style="min-width: 220px;">Nút Chức Năng</th>
                             <th>Các Vai Trò Được Phép Hiển Thị</th>
+                            <th style="min-width: 230px;">Hiển Thị Theo Mùa</th>
                             <th class="text-center" style="width: 150px;">Chỉ Lớp Bí Tích</th>
                             <th style="width: 170px;">Giới Hạn ID Lớp</th>
                             <th class="text-center pe-3" style="width: 100px;">Kích Hoạt</th>
@@ -64,6 +89,9 @@
                             .Split(',', StringSplitOptions.RemoveEmptyEntries)
                             .Select(s => s.Trim())
                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                            var seasonMode = string.IsNullOrWhiteSpace(rule.SeasonMode) ? FeatureSeasonMode.Always : rule.SeasonMode.Trim().ToUpperInvariant();
+                            bool isSeasonalRule = seasonMode != FeatureSeasonMode.Always;
+                            bool isInSeasonNow = FeatureNavigationService.IsRuleInSeason(rule, Model.CurrentAcademicYear, Model.CurrentVietnamDate);
 
                             <tr class="perm-rule-row" data-rule-id="@rule.Id">
                                 <td class="ps-3">
@@ -87,6 +115,39 @@
                                             </div>
                                         }
                                     </div>
+                                </td>
+                                <td>
+                                    <select class="form-select form-select-sm sel-season-mode mb-1" onchange="toggleSeasonDateInputs(this)">
+                                        <option value="@FeatureSeasonMode.Always" selected="@(seasonMode == FeatureSeasonMode.Always)">Quanh năm</option>
+                                        <option value="@FeatureSeasonMode.StartOfYear" selected="@(seasonMode == FeatureSeasonMode.StartOfYear)">Đầu năm học</option>
+                                        <option value="@FeatureSeasonMode.EndOfYear" selected="@(seasonMode == FeatureSeasonMode.EndOfYear)">Cuối năm học</option>
+                                        <option value="@FeatureSeasonMode.CustomRange" selected="@(seasonMode == FeatureSeasonMode.CustomRange)">Khoảng ngày tùy chỉnh</option>
+                                    </select>
+                                    <div class="season-date-range d-flex gap-1 @(isSeasonalRule ? "" : "d-none")">
+                                        <input type="date" class="form-control form-control-sm inp-visible-from"
+                                               value="@(rule.VisibleFromDate?.ToString("yyyy-MM-dd"))"
+                                               title="Từ ngày (tùy chọn, để trống để dùng mốc mặc định theo niên khóa)" />
+                                        <input type="date" class="form-control form-control-sm inp-visible-to"
+                                               value="@(rule.VisibleToDate?.ToString("yyyy-MM-dd"))"
+                                               title="Đến ngày (tùy chọn, để trống để dùng mốc mặc định theo niên khóa)" />
+                                    </div>
+                                    @if (isSeasonalRule)
+                                    {
+                                        <div class="mt-1">
+                                            @if (isInSeasonNow)
+                                            {
+                                                <span class="badge bg-success-subtle text-success border">
+                                                    <i class="bi bi-check-circle me-1"></i>Đang mở mùa
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="badge bg-warning-subtle text-dark border">
+                                                    <i class="bi bi-eye-slash me-1"></i>Ngoài mùa (đang ẩn)
+                                                </span>
+                                            }
+                                        </div>
+                                    }
                                 </td>
                                 <td class="text-center">
                                     <div class="form-check form-switch d-inline-block mb-0">
@@ -119,6 +180,20 @@
             return document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
         }
 
+        function toggleSeasonDateInputs(selectEl) {
+            const cell = selectEl.closest('td');
+            const rangeDiv = cell?.querySelector('.season-date-range');
+            if (!rangeDiv) return;
+            const isSeasonal = selectEl.value !== '@FeatureSeasonMode.Always';
+            rangeDiv.classList.toggle('d-none', !isSeasonal);
+            if (!isSeasonal) {
+                const fromInput = rangeDiv.querySelector('.inp-visible-from');
+                const toInput = rangeDiv.querySelector('.inp-visible-to');
+                if (fromInput) fromInput.value = '';
+                if (toInput) toInput.value = '';
+            }
+        }
+
         async function saveAllFeaturePermissions() {
             const payload = [];
             document.querySelectorAll('.perm-rule-row').forEach(row => {
@@ -127,6 +202,9 @@
                 const sacOnly = row.querySelector('.chk-sacrament-only').checked;
                 const specificCsv = row.querySelector('.inp-specific-classes').value.trim();
                 const isEnabled = row.querySelector('.chk-is-enabled').checked;
+                const seasonMode = row.querySelector('.sel-season-mode')?.value || '@FeatureSeasonMode.Always';
+                const visibleFromVal = row.querySelector('.inp-visible-from')?.value || '';
+                const visibleToVal = row.querySelector('.inp-visible-to')?.value || '';
 
                 const roles = [];
                 row.querySelectorAll('.chk-role:checked').forEach(chk => roles.push(chk.value));
@@ -137,7 +215,10 @@
                     sacramentClassesOnly: sacOnly,
                     specificClassIdsCsv: specificCsv,
                     isEnabled: isEnabled,
-                    sortOrder: sortOrder
+                    sortOrder: sortOrder,
+                    seasonMode: seasonMode,
+                    visibleFromDate: visibleFromVal ? visibleFromVal : null,
+                    visibleToDate: visibleToVal ? visibleToVal : null
                 });
             });
 

@@ -3,6 +3,15 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace ManagerStudentCaltholic.Models.Entities
 {
+    public static class FeatureSeasonMode
+    {
+        public const string Always = "ALWAYS";
+        public const string StartOfYear = "START_OF_YEAR";
+        public const string EndOfYear = "END_OF_YEAR";
+        public const string CustomRange = "CUSTOM_RANGE";
+        public const string GuestRoleToken = "GUEST";
+    }
+
     [Table("FeaturePermissionRules")]
     public class FeaturePermissionRule
     {
@@ -62,6 +71,23 @@ namespace ManagerStudentCaltholic.Models.Entities
         public int SortOrder { get; set; } = 1;
 
         public bool IsEnabled { get; set; } = true;
+
+        /// <summary>
+        /// Chế độ hiển thị theo mùa: ALWAYS | START_OF_YEAR | END_OF_YEAR | CUSTOM_RANGE
+        /// </summary>
+        [Required]
+        [MaxLength(30)]
+        public string SeasonMode { get; set; } = FeatureSeasonMode.Always;
+
+        /// <summary>
+        /// Ngày bắt đầu hiển thị (dùng cho CUSTOM_RANGE hoặc ghi đè cửa sổ mặc định)
+        /// </summary>
+        public DateTime? VisibleFromDate { get; set; }
+
+        /// <summary>
+        /// Ngày kết thúc hiển thị (dùng cho CUSTOM_RANGE hoặc ghi đè cửa sổ mặc định)
+        /// </summary>
+        public DateTime? VisibleToDate { get; set; }
 
         [MaxLength(100)]
         public string? UpdatedBy { get; set; }

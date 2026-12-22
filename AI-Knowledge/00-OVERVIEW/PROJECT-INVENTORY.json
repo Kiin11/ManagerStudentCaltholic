@@ -288,18 +288,6 @@
         "confidence":  "high"
     },
     {
-        "filePath":  "ManagerStudentCaltholic/Controllers/StudentPlacementController.cs",
-        "fileName":  "StudentPlacementController.cs",
-        "extension":  ".cs",
-        "language":  "C#",
-        "project":  "ManagerStudentCaltholic",
-        "module":  "Student \u0026 Class",
-        "category":  "Controllers",
-        "isGenerated":  false,
-        "isComplete":  true,
-        "confidence":  "high"
-    },
-    {
         "filePath":  "ManagerStudentCaltholic/Controllers/StudentRegistrationsController.cs",
         "fileName":  "StudentRegistrationsController.cs",
         "extension":  ".cs",

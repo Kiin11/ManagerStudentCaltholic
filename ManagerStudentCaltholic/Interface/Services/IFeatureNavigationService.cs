@@ -9,6 +9,7 @@ namespace ManagerStudentCaltholic.Interface.Services
         Task EnsureDefaultRulesSeededAsync();
         Task<MasterWorkspaceViewModel> GetAuthorizedWorkspaceAsync(ClaimsPrincipal user, string? activeMasterCode = "COMMON");
         Task<List<FeaturePermissionRule>> GetAllRulesForManagementAsync();
+        Task<HashSet<string>> GetSeasonallyActiveFeatureCodesAsync();
         Task<(bool Success, string Message)> UpdatePermissionRulesBatchAsync(
             List<SaveFeaturePermissionItemDto> items,
             string updatedBy,

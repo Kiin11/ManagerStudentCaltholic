@@ -295,12 +295,50 @@
                                             <i class="bi bi-stars me-1"></i>Lớp Bí tích (RL2, TS3, BĐ3, DB4)
                                         </span>
                                     }
+                                    @if (feat.SeasonMode != FeatureSeasonMode.Always)
+                                    {
+                                        string seasonLabel = feat.SeasonMode switch
+                                        {
+                                            FeatureSeasonMode.StartOfYear => "Đầu năm học",
+                                            FeatureSeasonMode.EndOfYear => "Cuối năm học",
+                                            _ => "Theo đợt"
+                                        };
+                                        <span class="badge bg-info-subtle text-info-emphasis border mt-2" style="font-size: 0.68rem;">
+                                            <i class="bi bi-calendar-event me-1"></i>@seasonLabel
+                                        </span>
+                                    }
                                 </div>
                             </div>
                         </a>
                     </div>
                 }
             </div>
+        </div>
+    }
+
+    @if (Model.IsAuthenticated && activeMaster?.MasterCode == "COMMON" && !User.IsInRole(UserRole.Parent))
+    {
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-4 px-3 py-2 bg-light border rounded-4 small">
+            <span class="text-muted fw-semibold me-1">
+                <i class="bi bi-box-arrow-up-right text-primary me-1"></i>Xem cổng Phụ huynh:
+            </span>
+            <a href="/TraCuu" class="link-primary text-decoration-none fw-semibold">
+                Tra cứu công khai
+            </a>
+            @if (Model.SeasonallyActiveFeatureCodes.Contains("COM_REGISTRATION"))
+            {
+                <span class="text-muted">&bull;</span>
+                <a href="/PublicRegistration/Index" class="link-success text-decoration-none fw-semibold">
+                    Đăng ký tuyển sinh
+                </a>
+            }
+            @if (Model.SeasonallyActiveFeatureCodes.Contains("COM_REG_STATUS"))
+            {
+                <span class="text-muted">&bull;</span>
+                <a href="/PublicRegistration/CheckStatus" class="link-info text-decoration-none fw-semibold">
+                    Tra cứu hồ sơ tuyển sinh
+                </a>
+            }
         </div>
     }
 

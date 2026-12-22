@@ -2,6 +2,7 @@
 @using ManagerStudentCaltholic.Models.Entities
 @using ManagerStudentCaltholic.Interface.Services
 @inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
+@inject IFeatureNavigationService FeatureNavigationNavService
 @{
     var currentCtrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home";
     var currentAct = ViewContext.RouteData.Values["action"]?.ToString() ?? "Index";
@@ -251,6 +252,7 @@
         bool openAcademicDefault = isAcademicGroupActive || isStaff;
         bool openSystemDefault = isSystemGroupActive;
         bool openMoreDefault = isMoreGroupActive || !isAuthenticated;
+        var seasonalActiveCodes = await FeatureNavigationNavService.GetSeasonallyActiveFeatureCodesAsync();
 
         <!-- ============================================================== -->
         <!-- GIAO DIỆN DESKTOP - TASKBAR TRÁI PHONG CÁCH YOUTUBE            -->
@@ -472,14 +474,17 @@
                                         <span class="yt-nav-label">Niên Khóa</span>
                                     </a>
                                 </li>
-                                <li class="yt-tree-item">
-                                    <a class="yt-tree-link yt-accent-cyan @(isStudentRegActive ? "active" : "")"
-                                       asp-controller="StudentRegistrations" asp-action="Index"
-                                       title="Duyệt Đơn Tuyển Sinh">
-                                        <span class="yt-nav-icon"><i class="bi @(isStudentRegActive ? "bi-person-vcard-fill" : "bi-person-vcard")"></i></span>
-                                        <span class="yt-nav-label">Duyệt Đơn Tuyển Sinh</span>
-                                    </a>
-                                </li>
+                                @if (seasonalActiveCodes.Contains("SAC_ADMISSIONS"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-cyan @(isStudentRegActive ? "active" : "")"
+                                           asp-controller="StudentRegistrations" asp-action="Index"
+                                           title="Duyệt Đơn Tuyển Sinh">
+                                            <span class="yt-nav-icon"><i class="bi @(isStudentRegActive ? "bi-person-vcard-fill" : "bi-person-vcard")"></i></span>
+                                            <span class="yt-nav-label">Duyệt Đơn Tuyển Sinh</span>
+                                        </a>
+                                    </li>
+                                }
                                 @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
                                 {
                                     <li class="yt-tree-item">
@@ -507,22 +512,28 @@
                                         </a>
                                     </li>
                                 }
-                                <li class="yt-tree-item">
-                                    <a class="yt-tree-link yt-accent-emerald @(isPromotionActive ? "active" : "")"
-                                       asp-controller="Promotion" asp-action="Index"
-                                       title="Kết Chuyển Niên Khóa">
-                                        <span class="yt-nav-icon"><i class="bi bi-arrow-up-right-circle"></i></span>
-                                        <span class="yt-nav-label">Kết Chuyển Niên Khóa</span>
-                                    </a>
-                                </li>
-                                <li class="yt-tree-item">
-                                    <a class="yt-tree-link yt-accent-rose @(isGovernanceActive ? "active" : "")"
-                                       asp-controller="Governance" asp-action="Index"
-                                       title="Bàn Giao & Nhiệm Kỳ">
-                                        <span class="yt-nav-icon"><i class="bi @(isGovernanceActive ? "bi-person-badge-fill" : "bi-person-badge")"></i></span>
-                                        <span class="yt-nav-label">Bàn Giao & Nhiệm Kỳ</span>
-                                    </a>
-                                </li>
+                                @if (seasonalActiveCodes.Contains("SAC_PROMOTION"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-emerald @(isPromotionActive ? "active" : "")"
+                                           asp-controller="Promotion" asp-action="Index"
+                                           title="Kết Chuyển Niên Khóa">
+                                            <span class="yt-nav-icon"><i class="bi bi-arrow-up-right-circle"></i></span>
+                                            <span class="yt-nav-label">Kết Chuyển Niên Khóa</span>
+                                        </a>
+                                    </li>
+                                }
+                                @if (seasonalActiveCodes.Contains("GOV_ROTATION"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-rose @(isGovernanceActive ? "active" : "")"
+                                           asp-controller="Governance" asp-action="Index"
+                                           title="Bàn Giao & Nhiệm Kỳ">
+                                            <span class="yt-nav-icon"><i class="bi @(isGovernanceActive ? "bi-person-badge-fill" : "bi-person-badge")"></i></span>
+                                            <span class="yt-nav-label">Bàn Giao & Nhiệm Kỳ</span>
+                                        </a>
+                                    </li>
+                                }
                             </ul>
                         </div>
                     </li>
@@ -586,14 +597,17 @@
                                     </a>
                                 </li>
                             }
-                            <li class="yt-tree-item">
-                                <a class="yt-tree-link yt-accent-cyan @(currentCtrl == "PublicRegistration" ? "active" : "")"
-                                   asp-controller="PublicRegistration" asp-action="Index" target="_blank"
-                                   title="Cổng Đăng Ký Tuyển Sinh">
-                                    <span class="yt-nav-icon"><i class="bi bi-globe"></i></span>
-                                    <span class="yt-nav-label">Cổng Tuyển Sinh</span>
-                                </a>
-                            </li>
+                            @if (seasonalActiveCodes.Contains("COM_REGISTRATION"))
+                            {
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-cyan @(currentCtrl == "PublicRegistration" ? "active" : "")"
+                                       asp-controller="PublicRegistration" asp-action="Index" target="_blank"
+                                       title="Cổng Đăng Ký Tuyển Sinh">
+                                        <span class="yt-nav-icon"><i class="bi bi-globe"></i></span>
+                                        <span class="yt-nav-label">Cổng Tuyển Sinh</span>
+                                    </a>
+                                </li>
+                            }
                         </ul>
                     </div>
                 </li>
@@ -738,12 +752,7 @@
                             {
                                 <li>
                                     <a class="dropdown-item py-2 text-danger" href="/Admin/Logs">
-                                        <i class="bi bi-terminal me-2"></i> Nhật Ký Hệ Thống
-                                    </a>
-                                </li>
-                                <li>
-                                    <a class="dropdown-item py-2 text-primary fw-semibold" href="/Admin/Hangfire" target="_blank">
-                                        <i class="bi bi-cpu-fill me-2"></i> Quản Lý Hàng Đợi (Hangfire)
+                                        <i class="bi bi-terminal me-2"></i> System Health &amp; Nhật Ký
                                     </a>
                                 </li>
                             }

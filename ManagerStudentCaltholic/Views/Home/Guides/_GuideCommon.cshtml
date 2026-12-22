@@ -12,9 +12,12 @@
             <a href="/TraCuu" class="btn btn-primary btn-sm rounded-pill px-3 fw-bold">
                 <i class="bi bi-search me-1"></i> Mở Cổng Tra Cứu Ngay
             </a>
-            <a href="/PublicRegistration/Index" class="btn btn-outline-success btn-sm rounded-pill px-3 fw-bold">
-                <i class="bi bi-person-plus me-1"></i> Đăng Ký Đầu Năm
-            </a>
+            @if (Model.SeasonallyActiveFeatureCodes.Contains("COM_REGISTRATION"))
+            {
+                <a href="/PublicRegistration/Index" class="btn btn-outline-success btn-sm rounded-pill px-3 fw-bold">
+                    <i class="bi bi-person-plus me-1"></i> Đăng Ký Đầu Năm
+                </a>
+            }
         </div>
     </div>
 
