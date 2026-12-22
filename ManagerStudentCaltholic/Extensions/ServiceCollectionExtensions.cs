@@ -9,9 +9,12 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using System.Globalization;
 using System.Net;
@@ -411,31 +414,54 @@ namespace ManagerStudentCaltholic.Extensions
             IConfiguration? configuration = null,
             IHostEnvironment? environment = null)
         {
-            // SEC-06: Lưu trữ bền vững Data Protection Key Ring tại đường dẫn/Docker Volume cô lập bên ngoài thư mục gốc ứng dụng
+            // SEC-06 + Persistent Sessions: Lưu bền vững Data Protection Key Ring vào PostgreSQL (bảng "DataProtectionKeys")
+            // để không bao giờ mất phiên đăng nhập khi recreate container/deploy/đổi VM. Filesystem chỉ đóng vai trò dự phòng + nguồn di trú 1 lần.
             var keysPath = ResolveDataProtectionKeysPath(configuration, environment);
-            var keysDirectory = new DirectoryInfo(keysPath);
-            if (!keysDirectory.Exists)
-            {
-                keysDirectory.Create();
-            }
-
-            if (!OperatingSystem.IsWindows())
-            {
-                try
-                {
-                    File.SetUnixFileMode(
-                        keysDirectory.FullName,
-                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                }
-                catch
-                {
-                    // Bỏ qua nếu filesystem/volume mount không hỗ trợ chmod
-                }
-            }
 
             services.AddDataProtection()
                 .SetApplicationName("ManagerStudentCaltholic")
-                .PersistKeysToFileSystem(keysDirectory);
+                .SetDefaultKeyLifetime(TimeSpan.FromDays(90));
+
+            services.AddSingleton<IConfigureOptions<KeyManagementOptions>>(sp =>
+                new ConfigureOptions<KeyManagementOptions>(options =>
+                {
+                    var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
+                    IXmlRepository? fileFallback = null;
+                    try
+                    {
+                        var keysDirectory = new DirectoryInfo(keysPath);
+                        if (!keysDirectory.Exists)
+                        {
+                            keysDirectory.Create();
+                        }
+
+                        if (!OperatingSystem.IsWindows())
+                        {
+                            try
+                            {
+                                File.SetUnixFileMode(
+                                    keysDirectory.FullName,
+                                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                            }
+                            catch
+                            {
+                                // Bỏ qua nếu filesystem/volume mount không hỗ trợ chmod
+                            }
+                        }
+
+                        fileFallback = new FileSystemXmlRepository(keysDirectory, loggerFactory);
+                    }
+                    catch (Exception ex)
+                    {
+                        loggerFactory.CreateLogger("DataProtection")
+                            .LogWarning(ex, "[DataProtection] Không thể khởi tạo thư mục dự phòng '{Path}', chỉ sử dụng PostgreSQL.", keysPath);
+                    }
+
+                    options.XmlRepository = new PostgresDataProtectionXmlRepository(
+                        sp.GetRequiredService<IServiceScopeFactory>(),
+                        loggerFactory.CreateLogger<PostgresDataProtectionXmlRepository>(),
+                        fileFallback);
+                }));
 
             // TASK-708: Tự động kiểm tra Anti-CSRF Token cho tất cả POST, PUT, DELETE
             services.AddControllersWithViews(options =>

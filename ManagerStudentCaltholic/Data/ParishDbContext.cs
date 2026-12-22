@@ -81,6 +81,9 @@ namespace ManagerStudentCaltholic.Data
         public DbSet<InAppPopup> InAppPopups => Set<InAppPopup>();
         public DbSet<InAppPopupBackgroundSchedule> InAppPopupBackgroundSchedules => Set<InAppPopupBackgroundSchedule>();
 
+        // --- Persistent Data Protection Key Ring ---
+        public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -1040,6 +1043,15 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(s => new { s.PopupId, s.ScheduleType, s.SortOrder });
                 entity.HasIndex(s => s.IsoWeekNumber);
                 entity.HasIndex(s => s.CloudFileId);
+            });
+
+            modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
+            {
+                entity.ToTable("DataProtectionKeys");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.FriendlyName).HasMaxLength(255);
+                entity.Property(e => e.Xml).IsRequired();
+                entity.Property(e => e.CreatedAtUtc).HasDefaultValueSql("NOW()");
             });
         }
 
