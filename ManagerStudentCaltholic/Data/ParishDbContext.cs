@@ -1059,6 +1059,16 @@ namespace ManagerStudentCaltholic.Data
                 }
             }
 
+            // PERF-06: Chuẩn hóa StudentCode chữ hoa lúc lưu DB để truy vấn tận dụng trực tiếp B-tree index chuẩn
+            foreach (var studentEntry in ChangeTracker.Entries<Student>())
+            {
+                if ((studentEntry.State == EntityState.Added || studentEntry.State == EntityState.Modified) &&
+                    !string.IsNullOrWhiteSpace(studentEntry.Entity.StudentCode))
+                {
+                    studentEntry.Entity.StudentCode = studentEntry.Entity.StudentCode.Trim().ToUpperInvariant();
+                }
+            }
+
             return base.SaveChangesAsync(cancellationToken);
         }
     }

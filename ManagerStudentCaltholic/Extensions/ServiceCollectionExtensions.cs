@@ -388,16 +388,49 @@ namespace ManagerStudentCaltholic.Extensions
         /// </summary>
         /// <param name="services"></param>
         /// <returns></returns>
+        internal static string ResolveDataProtectionKeysPath(IConfiguration? configuration, IHostEnvironment? environment)
+        {
+            var configuredPath = configuration?["Security:DataProtectionKeysPath"];
+            if (!string.IsNullOrWhiteSpace(configuredPath))
+            {
+                return configuredPath.Trim();
+            }
+
+            if (!OperatingSystem.IsWindows() && environment != null && !environment.IsDevelopment())
+            {
+                return "/var/lib/parish-dataprotection-keys";
+            }
+
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var baseDir = !string.IsNullOrWhiteSpace(localAppData) ? localAppData : Path.GetTempPath();
+            return Path.Combine(baseDir, "ManagerStudentCaltholic", "dataprotection-keys");
+        }
+
         public static IServiceCollection AddStrictSecurityConfigurations(
             this IServiceCollection services,
             IConfiguration? configuration = null,
             IHostEnvironment? environment = null)
         {
-            // Lưu trữ bền vững Data Protection Key Ring xuống ổ đĩa/Docker Volume để không mất khóa giải mã Cookie & Antiforgery khi restart/deploy
-            var keysDirectory = new DirectoryInfo(Path.Combine(Directory.GetCurrentDirectory(), "dataprotection-keys"));
+            // SEC-06: Lưu trữ bền vững Data Protection Key Ring tại đường dẫn/Docker Volume cô lập bên ngoài thư mục gốc ứng dụng
+            var keysPath = ResolveDataProtectionKeysPath(configuration, environment);
+            var keysDirectory = new DirectoryInfo(keysPath);
             if (!keysDirectory.Exists)
             {
                 keysDirectory.Create();
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    File.SetUnixFileMode(
+                        keysDirectory.FullName,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+                catch
+                {
+                    // Bỏ qua nếu filesystem/volume mount không hỗ trợ chmod
+                }
             }
 
             services.AddDataProtection()

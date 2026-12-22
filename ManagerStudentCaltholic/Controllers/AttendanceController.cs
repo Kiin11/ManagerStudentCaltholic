@@ -1757,7 +1757,7 @@ namespace ManagerStudentCaltholic.Controllers
             var validEnrollments = await _context.Enrollments
                 .AsNoTracking()
                 .Where(e => e.ClassRoom.AcademicYearId == currentYear.Id &&
-                            (enrollmentIds.Contains(e.Id) || studentCodes.Contains(e.Student.StudentCode.ToUpper())))
+                            (enrollmentIds.Contains(e.Id) || studentCodes.Contains(e.Student.StudentCode)))
                 .Select(e => new OfflineSyncEnrollmentProjection
                 {
                     Id = e.Id,
