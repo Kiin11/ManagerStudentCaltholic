@@ -117,6 +117,7 @@
      data-class-id="@Model.SelectedClassId"
      data-semester="@Model.SelectedSemester"
      data-is-admin="@Model.IsAdmin.ToString().ToLowerInvariant()"
+     data-can-manage-sample="@Model.CanManageParishSample.ToString().ToLowerInvariant()"
      data-is-locked="@Model.IsGradeLocked.ToString().ToLowerInvariant()"
      data-force-dryrun="@Model.ForceDryRunOnly.ToString().ToLowerInvariant()"
      data-initial-dryrun="@Model.InitialDryRunMode.ToString().ToLowerInvariant()"
@@ -230,39 +231,67 @@
         </div>
     </div>
 
-    <!-- BƯỚC 2: CẤU HÌNH CÔNG THỨC KẾT HỢP -->
+    <!-- BƯỚC 2: CẤU HÌNH CÔNG THỨC & MẪU CHUẨN GIÁO XỨ (FEAT-ATT-SAMPLE) -->
     <div class="asr-step-card p-3 mb-3">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-            <div class="asr-step-title">
-                <span class="badge bg-primary-subtle text-primary me-2">Bước 2</span>Cấu Hình Công Thức Tính Điểm Kết Hợp
-            </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
-                <div class="input-group input-group-sm" style="width: 155px;">
-                    <span class="input-group-text fw-semibold">Điểm gốc</span>
-                    <input type="number" id="asrBaseScore" class="form-control" min="0" max="10" step="0.5" value="10.0" />
+                <div class="asr-step-title mb-0">
+                    <span class="badge bg-primary-subtle text-primary me-2">Bước 2</span>Công Thức Tính Điểm Chuyên Cần
                 </div>
-                <div class="input-group input-group-sm" style="width: 170px;">
-                    <span class="input-group-text fw-semibold">Làm tròn</span>
-                    <select id="asrRoundingDecimals" class="form-select">
-                        <option value="1" selected>1 chữ số (0.1)</option>
-                        <option value="2">2 chữ số (0.25)</option>
-                    </select>
-                </div>
-                <button type="button" id="asrBtnSaveFormula" class="btn btn-sm btn-outline-primary rounded-pill px-3 asr-touch-44 fw-semibold">
-                    <i class="bi bi-sliders me-1"></i> Lưu công thức
+                <span id="asrFormulaSourceBadge" class="badge bg-success-subtle text-success-emphasis border border-success-subtle rounded-pill px-3 py-1">
+                    Đang tải nguồn công thức...
+                </span>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" id="asrBtnViewSamplePdf" class="btn btn-sm btn-outline-danger rounded-pill px-3 asr-touch-44 fw-semibold d-none">
+                    <i class="bi bi-file-earmark-pdf-fill me-1"></i> Xem PDF Quy định mẫu
+                </button>
+                <button type="button" id="asrBtnResetToSample" class="btn btn-sm btn-outline-warning text-dark rounded-pill px-3 asr-touch-44 fw-semibold d-none">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i> Khôi phục mẫu chuẩn
+                </button>
+                <button type="button" id="asrBtnOpenParishSampleAdmin" class="btn btn-sm btn-dark rounded-pill px-3 asr-touch-44 fw-semibold @(Model.CanManageParishSample ? "" : "d-none")">
+                    <i class="bi bi-shield-check me-1"></i> Quản trị Mẫu chuẩn &amp; PDF
                 </button>
             </div>
         </div>
 
-        <div class="small text-muted mb-2">
-            <i class="bi bi-shield-check text-success me-1"></i>
-            Hỗ trợ kết hợp <strong>Loại 1 (Theo từng buổi)</strong> + <strong>Loại 2 (Điều kiện <code>=</code>, <code>Từ-Đến</code>, <code>&gt;</code>, <code>&lt;</code>)</strong>. Điểm tối thiểu luôn được kẹp <strong>&ge; 0.0</strong> và tối đa <strong>&le; 10.0</strong>.
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 p-2 bg-light rounded-3 border">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <label for="asrFormulaModeSelect" class="small fw-semibold text-muted mb-0">Chế độ:</label>
+                <select id="asrFormulaModeSelect" class="form-select form-select-sm asr-touch-44 fw-semibold" style="min-width: 240px;">
+                    <option value="PARISH_STANDARD">Quy ước Giáo xứ 2026–2027 (3 cột phụ)</option>
+                    <option value="HYBRID_LEGACY">Nâng cao (Hybrid cũ)</option>
+                </select>
+                <div class="input-group input-group-sm" style="width: 155px;" id="asrLegacyBaseWrap">
+                    <span class="input-group-text fw-semibold">Điểm gốc</span>
+                    <input type="number" id="asrBaseScore" class="form-control asr-touch-44" min="0" max="10" step="0.5" value="10.0" />
+                </div>
+                <div class="input-group input-group-sm" style="width: 170px;">
+                    <span class="input-group-text fw-semibold">Làm tròn</span>
+                    <select id="asrRoundingDecimals" class="form-select asr-touch-44">
+                        <option value="2" selected>2 chữ số (0.25)</option>
+                        <option value="1">1 chữ số (0.1)</option>
+                    </select>
+                </div>
+            </div>
+            <button type="button" id="asrBtnSaveFormula" class="btn btn-sm btn-outline-primary rounded-pill px-3 asr-touch-44 fw-semibold">
+                <i class="bi bi-sliders me-1"></i> Lưu công thức lớp
+            </button>
+        </div>
+
+        <div id="asrFormulaHelpNote" class="small text-muted mb-2">
+            <i class="bi bi-info-circle-fill text-primary me-1"></i>
+            <strong>Điểm Chuyên cần</strong> = Trung bình cộng <strong>(CC Đi học + CC Đi lễ CN) / 2</strong> (riêng Tiền Khai Tâm, Khai Tâm 1A, 1B chỉ tính CC Đi học) <strong>+ Cộng Lễ Thứ 5</strong> (chặn tối đa <strong>10.0</strong>, điểm dư không cộng dồn HK sau).
         </div>
 
         <div id="asrFormulaWarnings" class="alert alert-warning py-2 px-3 small rounded-3 d-none mb-2"></div>
 
-        <!-- Vùng render 3 tiêu chí (Desktop: 3 cột ngang, Mobile: Accordion xếp dọc) -->
-        <div id="asrCriteriaContainer" class="@(isMobile ? "accordion" : "row g-3")"></div>
+        <!-- Vùng render 3 cột phụ theo Quy ước Giáo xứ 2026-2027 -->
+        <div id="asrParishRuleContainer" class="@(isMobile ? "accordion" : "row g-3")"></div>
+
+        <!-- Vùng render 3 tiêu chí Hybrid cũ (ẩn mặc định khi ở PARISH_STANDARD) -->
+        <div id="asrCriteriaContainer" class="@(isMobile ? "accordion" : "row g-3") d-none"></div>
     </div>
 
     <!-- BƯỚC 3: CHỌN HỌC SINH & XEM THỐNG KÊ CHUYÊN CẦN -->
@@ -369,8 +398,38 @@
                     <div class="d-flex flex-wrap align-items-baseline gap-2 my-1">
                         <span id="asrSuggestedScoreValue" class="asr-score-big">--</span>
                         <span class="fw-bold text-muted">/ 10</span>
-                        <span id="asrClampBadge" class="badge bg-warning text-dark d-none">Đã làm tròn về 0.0 (chặn âm)</span>
+                        <span id="asrClampBadge" class="badge bg-warning text-dark d-none">Đã kẹp biên</span>
+                        <span id="asrThuGiftBadge" class="badge bg-success text-white d-none">
+                            <i class="bi bi-gift-fill me-1"></i>Đạt quà Lễ Thứ 5 (&ge;11 buổi)
+                        </span>
                     </div>
+
+                    <!-- 3 cột phụ + điểm TB trước thưởng -->
+                    <div id="asrSubScoresStrip" class="d-flex flex-wrap gap-2 my-2 d-none">
+                        <span class="badge bg-white text-dark border px-2 py-1">
+                            CC Đi học: <strong class="text-primary" id="asrSubClassScore">--</strong>
+                        </span>
+                        <span class="badge bg-white text-dark border px-2 py-1">
+                            CC Lễ CN: <strong class="text-primary" id="asrSubSunMassScore">--</strong>
+                        </span>
+                        <span class="badge bg-white text-dark border px-2 py-1">
+                            TB (Học+Lễ): <strong class="text-dark" id="asrSubAvgBeforeBonus">--</strong>
+                        </span>
+                        <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle px-2 py-1">
+                            Cộng Lễ T5: <strong id="asrSubThuBonusScore">+0.00</strong>
+                        </span>
+                    </div>
+
+                    <!-- Toggle per-student: Vắng không phép có nhắc & xin đúng hạn -->
+                    <div id="asrRemindedWrap" class="form-check bg-white border border-warning-subtle rounded-3 px-3 py-2 my-2 d-none">
+                        <input class="form-check-input" type="checkbox" id="asrUnexcusedRemindedCheck" />
+                        <label class="form-check-label small fw-semibold text-dark" for="asrUnexcusedRemindedCheck">
+                            Vắng không phép có <strong>nhắc và xin đúng hạn</strong> (1b: 9.0 • 2b: 7.0 • 3b: 5.0)
+                        </label>
+                    </div>
+
+                    <div id="asrDisciplineAlerts" class="alert alert-danger py-2 px-3 small rounded-3 my-2 d-none"></div>
+
                     <div class="fw-semibold text-primary small">
                         ĐTB Học kỳ tạm tính: <strong id="asrPreviewSemesterAvg">--</strong> / 10
                         <span class="text-muted">• Xếp loại dự kiến:</span> <strong id="asrPreviewRank">--</strong>
@@ -442,18 +501,21 @@
                         <table class="table table-sm table-bordered table-hover align-middle small mb-0">
                             <thead class="table-light text-center">
                                 <tr>
-                                    <th style="width: 48px;">STT</th>
+                                    <th style="width: 44px;">STT</th>
                                     <th>Mã TN</th>
                                     <th class="text-start">Tên Thánh &amp; Họ Tên</th>
-                                    <th>Điểm Chuyên cần</th>
+                                    <th>CC Đi học</th>
+                                    <th>CC Lễ CN</th>
+                                    <th>Cộng Lễ T5</th>
+                                    <th>Chuyên cần</th>
                                     <th>ĐTB HK Tạm</th>
                                     <th>Xếp loại</th>
-                                    <th style="width: 130px;">Thao tác</th>
+                                    <th style="width: 122px;">Thao tác</th>
                                 </tr>
                             </thead>
                             <tbody id="asrQueueTableBody">
                                 <tr>
-                                    <td colspan="7" class="text-center text-muted py-4">Chưa có học sinh nào trong danh sách Bước 5.</td>
+                                    <td colspan="10" class="text-center text-muted py-4">Chưa có học sinh nào trong danh sách Bước 5.</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -501,12 +563,12 @@
 
                 <div class="d-grid gap-2 mb-3">
                     <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
-                        <input type="radio" name="asrPrecheckWeight" value="1" class="form-check-input me-2" checked />
-                        <strong>Hệ số 1</strong> <span class="text-muted small">(Khuyến nghị — tương đương cột 15 phút)</span>
+                        <input type="radio" name="asrPrecheckWeight" value="1" class="form-check-input me-2" />
+                        <strong>Hệ số 1</strong> <span class="text-muted small">(Tương đương cột 15 phút)</span>
                     </label>
                     <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
-                        <input type="radio" name="asrPrecheckWeight" value="2" class="form-check-input me-2" />
-                        <strong>Hệ số 2</strong> <span class="text-muted small">(Tương đương cột Kiểm tra 1 tiết)</span>
+                        <input type="radio" name="asrPrecheckWeight" value="2" class="form-check-input me-2" checked />
+                        <strong>Hệ số 2</strong> <span class="text-muted small">(Khuyến nghị theo Quy ước 2026–2027: <code>(TBKT + THI×2 + CC×2)/5</code>)</span>
                     </label>
                     <label class="btn btn-outline-primary text-start p-3 rounded-3 asr-touch-44">
                         <input type="radio" name="asrPrecheckWeight" value="3" class="form-check-input me-2" />
@@ -528,6 +590,73 @@
         </div>
     </div>
 </div>
+
+<!-- MODAL XEM FILE PDF QUY ĐỊNH MẪU (FEAT-ATT-SAMPLE) -->
+<div class="modal fade" id="asrReferencePdfModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl @(isMobile ? "modal-fullscreen-sm-down" : "modal-dialog-centered")">
+        <div class="modal-content rounded-4 border-0 shadow-lg">
+            <div class="modal-header bg-danger text-white rounded-top-4 py-2 px-3">
+                <h5 class="modal-title fw-bold mb-0 fs-6">
+                    <i class="bi bi-file-earmark-pdf-fill me-2"></i><span id="asrPdfModalTitle">PDF Quy định tính điểm mẫu</span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body p-2 bg-light">
+                <iframe id="asrPdfIframe" src="" title="PDF Quy định mẫu" class="w-100 rounded-3 border bg-white" style="height: 70vh;"></iframe>
+            </div>
+            <div class="modal-footer py-2 px-3 justify-content-between">
+                <div class="small text-muted" id="asrPdfModalHint">Nếu trình duyệt di động không hiển thị khung PDF, hãy mở tab mới hoặc tải xuống.</div>
+                <div class="d-flex flex-wrap gap-2">
+                    <a id="asrPdfOpenTabLink" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary rounded-pill asr-touch-44 d-inline-flex align-items-center px-3">
+                        <i class="bi bi-box-arrow-up-right me-1"></i> Mở tab mới
+                    </a>
+                    <a id="asrPdfDownloadLink" href="#" class="btn btn-sm btn-danger rounded-pill asr-touch-44 d-inline-flex align-items-center px-3">
+                        <i class="bi bi-download me-1"></i> Tải PDF
+                    </a>
+                    <button type="button" class="btn btn-sm btn-secondary rounded-pill asr-touch-44 px-3" data-bs-dismiss="modal">Đóng</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL QUẢN TRỊ MẪU CHUẨN GIÁO XỨ & UPLOAD PDF (Chỉ Admin / Ban Điều Hành) -->
+@if (Model.CanManageParishSample)
+{
+    <div class="modal fade" id="asrParishSampleModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog @(isMobile ? "modal-fullscreen-sm-down" : "modal-dialog-centered")">
+            <div class="modal-content rounded-4 border-0 shadow-lg">
+                <div class="modal-header bg-dark text-white rounded-top-4">
+                    <h5 class="modal-title fw-bold mb-0 fs-6">
+                        <i class="bi bi-shield-check me-2 text-warning"></i>Quản Trị Mẫu Chuẩn Giáo Xứ (HK <span id="asrAdminSampleSemLabel">@Model.SelectedSemester</span>)
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="alert alert-info small rounded-3 py-2 px-3 mb-3">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        Khi nhấn lưu, toàn bộ cấu hình công thức đang hiển thị tại <strong>Bước 2</strong> sẽ trở thành <strong>Mẫu chuẩn toàn Giáo xứ</strong> cho Học kỳ này. Các lớp đã tùy chỉnh riêng sẽ không bị ghi đè.
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold mb-1">File PDF Quy định hiện tại</label>
+                        <div id="asrCurrentSamplePdfInfo" class="small text-muted border rounded-3 p-2 bg-light">Chưa đính kèm file PDF nào.</div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="asrSamplePdfInput" class="form-label small fw-semibold mb-1">Tải lên file PDF quy định mới (tùy chọn, tối đa 15 MB)</label>
+                        <input type="file" id="asrSamplePdfInput" class="form-control asr-touch-44" accept="application/pdf,.pdf" />
+                        <div class="form-text small">Tệp được lưu trữ an toàn trên Google Drive (<code>CloudMediaFiles</code> — danh mục <code>ATTENDANCE_RULE_PDF</code>).</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 px-4 pb-4">
+                    <button type="button" class="btn btn-light rounded-pill px-3 asr-touch-44" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="asrBtnSaveParishSample" class="btn btn-dark rounded-pill px-4 fw-bold asr-touch-44">
+                        <i class="bi bi-cloud-upload-fill me-1"></i> Lưu Mẫu Chuẩn Giáo Xứ
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 @section Scripts {
     <script src="~/js/attendance-score-review.js" asp-append-version="true"></script>
