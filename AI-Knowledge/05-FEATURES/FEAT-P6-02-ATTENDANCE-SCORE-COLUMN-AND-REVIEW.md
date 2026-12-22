@@ -419,3 +419,11 @@ Tuân thủ kiến trúc phân nhánh `@if (isMobile)` tại `Views/Shared/_Layo
 4. **Công thức Kết hợp, Chống Chồng Chéo, Làm Tròn & Kẹp Biên $\ge 0$:** Hỗ trợ kết hợp đồng thời quy tắc **Theo từng buổi** và điều kiện **`=`, `Trong khoảng`, `>`, `<`** với chế độ `BEST_SINGLE_MATCH` / `FIRST_MATCH` / `SUM_ALL_MATCHED`, cảnh báo khi `< K` bao gồm mốc `0`, làm tròn 1 chữ số thập phân và **không bao giờ cho ra điểm `< 0.0`**.
 5. **Múi giờ `UTC+7` & Chuyển lớp Giữa kỳ:** Khung thời gian `From - To` quy đổi đúng biên ngày Việt Nam (`UTC+7`) sang `UTC` và thống kê chuyên cần gom theo `(StudentId, AcademicYearId)` để không làm mất buổi đi lễ/học của thiếu nhi mới chuyển lớp.
 6. **Lưu bền vững Bước 4 $\rightarrow$ Bước 5 & Tính lại ĐTB Học kỳ:** F5 tải lại trang không làm mất danh sách học sinh đã lưu tạm ở Bước 5; khi bấm **Lưu vào Sổ điểm** (hoặc **Chốt & Lưu thật**), dữ liệu được ghi chính thức vào PostgreSQL (`GradeRecords` + `AttendanceScoreAuditLogs`), xóa sạch key Redis của phiên và tự động tính lại **Điểm Trung bình Học kỳ** (thiếu cột chuyên cần thì không tính ĐTB HK; sửa điểm thành phần sau đó trên `/Grades` tự động kế thừa cột chuyên cần đã lưu).
+
+---
+
+## 11. Mở rộng Mẫu chuẩn Giáo xứ & Quy ước 2026–2027 (`FEAT-ATT-SAMPLE`)
+
+- Chi tiết đầy đủ xem tại `AI-Knowledge/05-FEATURES/FEAT-ATT-SAMPLE-FORMULA-PRESET.md`.
+- Bổ sung bảng `AttendanceFormulaConfigs` (`PARISH_SAMPLE` / `CLASS_CUSTOM`) lưu mẫu công thức chuẩn toàn Giáo xứ kèm `ReferencePdfFileId` (`CloudMediaFiles`, category `ATTENDANCE_RULE_PDF`) và bản tùy chỉnh riêng từng lớp.
+- Hỗ trợ chế độ `FormulaMode = "PARISH_STANDARD"` với 3 cột phụ hiển thị trong `AttendanceScoreReview` (CC Đi học gồm Có phép + Không phép/nhắc xin đúng hạn, CC Đi lễ CN quy đổi 2 buổi không XH = 1 buổi XH và tự động miễn cho Tiền KT/KT 1A/1B, Cộng Lễ T5 cộng vào TB Chuyên cần sau khi tính và chặn trần 10.0). **Sổ điểm `/Grades/Index` và `GradeConfigurations` vẫn giữ duy nhất 1 cột `ATTENDANCE`.**
