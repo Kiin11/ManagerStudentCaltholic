@@ -23,96 +23,168 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public const string Subtract = "SUBTRACT";
     }
 
+    public static class AttendanceFormulaModes
+    {
+        public const string ParishStandard = "PARISH_STANDARD";
+        public const string HybridLegacy = "HYBRID_LEGACY";
+    }
+
+    public class ClassExcusedTierDto
+    {
+        public int MinAbsent { get; set; }
+        public int MaxAbsent { get; set; }
+        public decimal Score { get; set; } = 10.0m;
+    }
+
+    public class ClassUnexcusedTierDto
+    {
+        public int AbsentCount { get; set; }
+        public decimal Score { get; set; } = 8.0m;
+        public decimal RemindedScore { get; set; } = 9.0m;
+    }
+
+    public class ClassAbsenceRuleDto
+    {
+        public decimal BaseScore { get; set; } = 10.0m;
+        public List<ClassExcusedTierDto> ExcusedTiers { get; set; } = new();
+        public decimal ExtraExcusedPenaltyPerSession { get; set; } = 0.0m;
+        public List<ClassUnexcusedTierDto> UnexcusedTiers { get; set; } = new();
+        public decimal ExtraUnexcusedPenaltyPerSession { get; set; } = 2.0m;
+        public decimal LatePenaltyPerSession { get; set; } = 0.0m;
+        public int ExcusedAlertThreshold { get; set; } = 9;
+        public int UnexcusedParentAlertThreshold { get; set; } = 2;
+        public int UnexcusedBoardAlertThreshold { get; set; } = 3;
+    }
+
+    public class SundayMassTierDto
+    {
+        public int MinEffective { get; set; }
+        public int MaxEffective { get; set; }
+        public decimal Score { get; set; }
+    }
+
+    public class SundayMassRuleDto
+    {
+        public bool IncludeSundayMass { get; set; } = true;
+        public string? ExcludeBeforeDate { get; set; } // yyyy-MM-dd (optional, e.g. skip 5 weeks in September)
+        public int NonLinedUpDivisor { get; set; } = 2;
+        public decimal MinScoreWhenAnyAttended { get; set; } = 1.0m;
+        public List<SundayMassTierDto> Tiers { get; set; } = new();
+    }
+
+    public class ThursdayBonusRuleDto
+    {
+        public bool Enabled { get; set; } = true;
+        public decimal PointsPerSession { get; set; } = 0.25m;
+        public decimal MaxBonusPoints { get; set; } = 2.50m;
+        public int GiftMinSessions { get; set; } = 11;
+        public string ApplyMode { get; set; } = "ADD_TO_ATTENDANCE_AVG";
+    }
+
+    public class ParishStandardAttendanceRuleDto
+    {
+        public bool AutoExemptLowerKhaiTam { get; set; } = true;
+        public ClassAbsenceRuleDto ClassRule { get; set; } = new();
+        public SundayMassRuleDto SundayMassRule { get; set; } = new();
+        public ThursdayBonusRuleDto ThursdayBonusRule { get; set; } = new();
+
+        public static ParishStandardAttendanceRuleDto Create2026Preset(bool includeSundayMass = true)
+        {
+            return new ParishStandardAttendanceRuleDto
+            {
+                AutoExemptLowerKhaiTam = true,
+                ClassRule = new ClassAbsenceRuleDto
+                {
+                    BaseScore = 10.0m,
+                    ExcusedTiers = new List<ClassExcusedTierDto>
+                    {
+                        new() { MinAbsent = 0, MaxAbsent = 2, Score = 10.0m },
+                        new() { MinAbsent = 3, MaxAbsent = 3, Score = 9.25m },
+                        new() { MinAbsent = 4, MaxAbsent = 4, Score = 8.50m },
+                        new() { MinAbsent = 5, MaxAbsent = 5, Score = 7.75m },
+                        new() { MinAbsent = 6, MaxAbsent = 6, Score = 7.00m },
+                        new() { MinAbsent = 7, MaxAbsent = 7, Score = 6.00m },
+                        new() { MinAbsent = 8, MaxAbsent = 8, Score = 5.00m },
+                        new() { MinAbsent = 9, MaxAbsent = 9, Score = 4.00m }
+                    },
+                    ExtraExcusedPenaltyPerSession = 0.0m,
+                    UnexcusedTiers = new List<ClassUnexcusedTierDto>
+                    {
+                        new() { AbsentCount = 1, Score = 8.0m, RemindedScore = 9.0m },
+                        new() { AbsentCount = 2, Score = 6.0m, RemindedScore = 7.0m },
+                        new() { AbsentCount = 3, Score = 4.0m, RemindedScore = 5.0m }
+                    },
+                    ExtraUnexcusedPenaltyPerSession = 2.0m,
+                    LatePenaltyPerSession = 0.0m,
+                    ExcusedAlertThreshold = 9,
+                    UnexcusedParentAlertThreshold = 2,
+                    UnexcusedBoardAlertThreshold = 3
+                },
+                SundayMassRule = new SundayMassRuleDto
+                {
+                    IncludeSundayMass = includeSundayMass,
+                    ExcludeBeforeDate = null,
+                    NonLinedUpDivisor = 2,
+                    MinScoreWhenAnyAttended = 1.0m,
+                    Tiers = new List<SundayMassTierDto>
+                    {
+                        new() { MinEffective = 12, MaxEffective = 999, Score = 10.0m },
+                        new() { MinEffective = 11, MaxEffective = 11, Score = 9.0m },
+                        new() { MinEffective = 10, MaxEffective = 10, Score = 8.0m },
+                        new() { MinEffective = 9, MaxEffective = 9, Score = 7.0m },
+                        new() { MinEffective = 8, MaxEffective = 8, Score = 6.0m },
+                        new() { MinEffective = 7, MaxEffective = 7, Score = 5.0m },
+                        new() { MinEffective = 6, MaxEffective = 6, Score = 4.0m },
+                        new() { MinEffective = 5, MaxEffective = 5, Score = 3.0m },
+                        new() { MinEffective = 4, MaxEffective = 4, Score = 2.0m },
+                        new() { MinEffective = 1, MaxEffective = 3, Score = 1.0m },
+                        new() { MinEffective = 0, MaxEffective = 0, Score = 0.0m }
+                    }
+                },
+                ThursdayBonusRule = new ThursdayBonusRuleDto
+                {
+                    Enabled = true,
+                    PointsPerSession = 0.25m,
+                    MaxBonusPoints = 2.50m,
+                    GiftMinSessions = 11,
+                    ApplyMode = "ADD_TO_ATTENDANCE_AVG"
+                }
+            };
+        }
+    }
+
     public class AttendanceHybridFormulaDto
     {
+        /// <summary>
+        /// Mặc định parameterless = HYBRID_LEGACY để tương thích ngược toàn bộ JSON cũ & unit tests hiện có.
+        /// CreateDefault / CreateParishStandard trả về PARISH_STANDARD (Quy ước tính điểm 2026-2027).
+        /// </summary>
+        public string FormulaMode { get; set; } = AttendanceFormulaModes.HybridLegacy;
         public int AttendanceColumnWeight { get; set; } = 1;
         public decimal BaseScore { get; set; } = 8.0m;
         public decimal MinScore { get; set; } = 0.0m;
         public decimal MaxScore { get; set; } = 10.0m;
         public int RoundingDecimals { get; set; } = 1;
+        public ParishStandardAttendanceRuleDto? ParishRule { get; set; }
         public List<AttendanceFormulaCriterionDto> Criteria { get; set; } = new();
 
-        public static AttendanceHybridFormulaDto CreateDefault(int weight = 1)
+        public static AttendanceHybridFormulaDto CreateParishStandard(int weight = 2, bool includeSundayMass = true)
         {
             return new AttendanceHybridFormulaDto
             {
+                FormulaMode = AttendanceFormulaModes.ParishStandard,
                 AttendanceColumnWeight = Math.Clamp(weight, 1, 5),
                 BaseScore = 10.0m,
                 MinScore = 0.0m,
                 MaxScore = 10.0m,
-                RoundingDecimals = 1,
-                Criteria = new List<AttendanceFormulaCriterionDto>
-                {
-                    new()
-                    {
-                        Id = "thursday_mass",
-                        Label = "Đi lễ Thứ 5",
-                        Enabled = true,
-                        PerSessionRules = new List<AttendancePerSessionRuleDto>
-                        {
-                            new() { Enabled = true, TargetStatus = "PRESENT", Operation = AttendanceFormulaOperations.Add, PointsPerSession = 0.1m }
-                        },
-                        ConditionalRules = new AttendanceConditionalRuleGroupDto
-                        {
-                            Enabled = false,
-                            TargetStatus = "PRESENT",
-                            MatchMode = AttendanceFormulaMatchModes.BestSingleMatch,
-                            Conditions = new List<AttendanceConditionItemDto>
-                            {
-                                new() { Operator = AttendanceFormulaOperators.BetweenOp, MinValue = 1, MaxValue = 3, Operation = AttendanceFormulaOperations.Add, Points = 0.25m },
-                                new() { Operator = AttendanceFormulaOperators.BetweenOp, MinValue = 4, MaxValue = 6, Operation = AttendanceFormulaOperations.Add, Points = 0.5m },
-                                new() { Operator = AttendanceFormulaOperators.GreaterThanOp, Value = 6, Operation = AttendanceFormulaOperations.Add, Points = 1.0m }
-                            }
-                        }
-                    },
-                    new()
-                    {
-                        Id = "sunday_class",
-                        Label = "Học Giáo lý Chúa Nhật",
-                        Enabled = true,
-                        PerSessionRules = new List<AttendancePerSessionRuleDto>
-                        {
-                            new() { Enabled = true, TargetStatus = "ABSENT_UNEXCUSED", Operation = AttendanceFormulaOperations.Subtract, PointsPerSession = 0.5m },
-                            new() { Enabled = true, TargetStatus = "LATE", Operation = AttendanceFormulaOperations.Subtract, PointsPerSession = 0.2m }
-                        },
-                        ConditionalRules = new AttendanceConditionalRuleGroupDto
-                        {
-                            Enabled = false,
-                            TargetStatus = "ABSENT_UNEXCUSED",
-                            MatchMode = AttendanceFormulaMatchModes.BestSingleMatch,
-                            Conditions = new List<AttendanceConditionItemDto>
-                            {
-                                new() { Operator = AttendanceFormulaOperators.EqualsOp, Value = 0, Operation = AttendanceFormulaOperations.Add, Points = 0.5m },
-                                new() { Operator = AttendanceFormulaOperators.GreaterThanOp, Value = 3, Operation = AttendanceFormulaOperations.Subtract, Points = 1.0m }
-                            }
-                        }
-                    },
-                    new()
-                    {
-                        Id = "sunday_mass",
-                        Label = "Đi lễ Chúa Nhật",
-                        Enabled = true,
-                        PerSessionRules = new List<AttendancePerSessionRuleDto>
-                        {
-                            new() { Enabled = true, TargetStatus = "ABSENT_UNEXCUSED", Operation = AttendanceFormulaOperations.Subtract, PointsPerSession = 0.5m },
-                            new() { Enabled = true, TargetStatus = "LATE", Operation = AttendanceFormulaOperations.Subtract, PointsPerSession = 0.2m }
-                        },
-                        ConditionalRules = new AttendanceConditionalRuleGroupDto
-                        {
-                            Enabled = false,
-                            TargetStatus = "PRESENT",
-                            MatchMode = AttendanceFormulaMatchModes.BestSingleMatch,
-                            Conditions = new List<AttendanceConditionItemDto>
-                            {
-                                new() { Operator = AttendanceFormulaOperators.BetweenOp, MinValue = 1, MaxValue = 3, Operation = AttendanceFormulaOperations.Add, Points = 0.3m },
-                                new() { Operator = AttendanceFormulaOperators.BetweenOp, MinValue = 4, MaxValue = 6, Operation = AttendanceFormulaOperations.Add, Points = 0.6m },
-                                new() { Operator = AttendanceFormulaOperators.GreaterThanOp, Value = 6, Operation = AttendanceFormulaOperations.Add, Points = 1.0m }
-                            }
-                        }
-                    }
-                }
+                RoundingDecimals = 2,
+                ParishRule = ParishStandardAttendanceRuleDto.Create2026Preset(includeSundayMass),
+                Criteria = new List<AttendanceFormulaCriterionDto>()
             };
         }
+
+        public static AttendanceHybridFormulaDto CreateDefault(int weight = 2, bool includeSundayMass = true)
+            => CreateParishStandard(weight, includeSundayMass);
     }
 
     public class AttendanceFormulaCriterionDto
@@ -161,6 +233,7 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public int SundayClassLate { get; set; }
         public int SundayClassAbsentExcused { get; set; }
         public int SundayClassAbsentUnexcused { get; set; }
+        public bool SundayClassUnexcusedRemindedOnTime { get; set; }
 
         // Đi lễ Chúa Nhật
         public int SundayMassLinedUp { get; set; }
@@ -174,10 +247,18 @@ namespace ManagerStudentCaltholic.Models.DTOs
     {
         public decimal RawScore { get; set; }
         public decimal SuggestedScore { get; set; }
+        public decimal? ClassAttendanceScore { get; set; }
+        public decimal? SundayMassAttendanceScore { get; set; }
+        public decimal? AttendanceAverageBeforeBonus { get; set; }
+        public decimal ThursdayBonusScore { get; set; }
+        public bool SundayMassIncluded { get; set; } = true;
+        public int EffectiveSundayMassSessions { get; set; }
+        public bool EligibleForThursdayGift { get; set; }
         public bool WasClampedToZero { get; set; }
         public bool WasClampedToMax { get; set; }
         public string Breakdown { get; set; } = string.Empty;
         public List<string> Warnings { get; set; } = new();
+        public List<string> DisciplineAlerts { get; set; } = new();
     }
 
     public class RedisAttendanceReviewItemDto
@@ -192,6 +273,12 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public string FullName { get; set; } = string.Empty;
         public int AttendanceColumnWeight { get; set; } = 1;
         public bool IsAssumedWeight { get; set; }
+        public decimal? ClassAttendanceScore { get; set; }
+        public decimal? SundayMassAttendanceScore { get; set; }
+        public decimal? AttendanceAverageBeforeBonus { get; set; }
+        public decimal ThursdayBonusScore { get; set; }
+        public bool SundayMassIncluded { get; set; } = true;
+        public bool UnexcusedRemindedOnTime { get; set; }
         public decimal SuggestedScore { get; set; }
         public decimal FinalDryRunScore { get; set; }
         public bool IsManualOverride { get; set; }
@@ -223,6 +310,22 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public bool IsGradeLocked { get; set; }
     }
 
+    public class AttendanceFormulaSourceInfoDto
+    {
+        public string ScopeType { get; set; } = "DEFAULT"; // PARISH_SAMPLE | CLASS_CUSTOM | DEFAULT
+        public string ScopeLabel { get; set; } = "Mặc định hệ thống (Quy ước 2026–2027)";
+        public bool IsClassCustom { get; set; }
+        public bool HasParishSample { get; set; }
+        public long? ReferencePdfFileId { get; set; }
+        public string? ReferencePdfFileName { get; set; }
+        public string? ReferencePdfUrl { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+        public bool CanManageParishSample { get; set; }
+        public bool CanCustomizeClassFormula { get; set; }
+        public bool IsSundayMassExemptDefault { get; set; }
+    }
+
     public class AttendanceReviewPageViewModel
     {
         public int AcademicYearId { get; set; }
@@ -232,6 +335,7 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public string SelectedGradeLevel { get; set; } = string.Empty;
         public int SelectedSemester { get; set; } = 1;
         public bool IsAdmin { get; set; }
+        public bool CanManageParishSample { get; set; }
         public bool IsHomeroomTeacher { get; set; }
         public bool IsGradeLocked { get; set; }
         public bool ForceDryRunOnly { get; set; }
@@ -250,6 +354,7 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public string GradeLevel { get; set; } = string.Empty;
         public int Semester { get; set; }
         public bool IsAdmin { get; set; }
+        public bool CanManageParishSample { get; set; }
         public bool IsGradeLocked { get; set; }
         public bool CanSaveRealToDb { get; set; }
         public bool IsDryRun { get; set; }
@@ -267,8 +372,9 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public string FromDate { get; set; } = string.Empty; // yyyy-MM-dd
         public string ToDate { get; set; } = string.Empty;   // yyyy-MM-dd
 
-        // Bước 2: Công thức kết hợp
+        // Bước 2: Công thức kết hợp & Nguồn mẫu chuẩn (FEAT-ATT-SAMPLE)
         public AttendanceHybridFormulaDto Formula { get; set; } = new();
+        public AttendanceFormulaSourceInfoDto FormulaSource { get; set; } = new();
 
         // Bước 5: Danh sách đang lưu tạm trên Redis (TTL 12h)
         public List<RedisAttendanceReviewItemDto> ReviewQueue { get; set; } = new();
@@ -376,6 +482,22 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public int AttendanceColumnWeight { get; set; } = 1;
 
         public bool IsAssumedWeight { get; set; }
+
+        [Range(0.0, 10.0)]
+        public decimal? ClassAttendanceScore { get; set; }
+
+        [Range(0.0, 10.0)]
+        public decimal? SundayMassAttendanceScore { get; set; }
+
+        [Range(0.0, 10.0)]
+        public decimal? AttendanceAverageBeforeBonus { get; set; }
+
+        [Range(0.0, 5.0)]
+        public decimal ThursdayBonusScore { get; set; }
+
+        public bool SundayMassIncluded { get; set; } = true;
+
+        public bool UnexcusedRemindedOnTime { get; set; }
     }
 
     public class BatchDryRunToRedisRequestDto
@@ -428,5 +550,50 @@ namespace ManagerStudentCaltholic.Models.DTOs
 
         public bool FromDryRun { get; set; }
         public AttendanceHybridFormulaDto? FormulaSnapshot { get; set; }
+    }
+
+    public class ParishSampleConfigResponseDto
+    {
+        public int AcademicYearId { get; set; }
+        public int Semester { get; set; }
+        public bool Exists { get; set; }
+        public AttendanceHybridFormulaDto Formula { get; set; } = new();
+        public long? ReferencePdfFileId { get; set; }
+        public string? ReferencePdfFileName { get; set; }
+        public string? ReferencePdfUrl { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+    }
+
+    public class SaveParishAttendanceSampleFormDto
+    {
+        [Range(1, 2)]
+        public int Semester { get; set; } = 1;
+
+        [Required]
+        public string FormulaJson { get; set; } = string.Empty;
+
+        public IFormFile? ReferencePdfFile { get; set; }
+    }
+
+    public class SaveClassCustomFormulaRequestDto
+    {
+        [Range(1, int.MaxValue)]
+        public int ClassId { get; set; }
+
+        [Range(1, 2)]
+        public int Semester { get; set; } = 1;
+
+        [Required]
+        public AttendanceHybridFormulaDto Formula { get; set; } = new();
+    }
+
+    public class ResetClassFormulaRequestDto
+    {
+        [Range(1, int.MaxValue)]
+        public int ClassId { get; set; }
+
+        [Range(1, 2)]
+        public int Semester { get; set; } = 1;
     }
 }

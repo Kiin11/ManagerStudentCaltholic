@@ -23,6 +23,7 @@ namespace ManagerStudentCaltholic.Services
         private readonly IRedisAttendanceReviewService _redisReview;
         private readonly IGradeCalculationService _gradeCalc;
         private readonly ICacheService _cacheService;
+        private readonly IAttendanceFormulaConfigService? _formulaConfigService;
         private readonly ILogger<AttendanceScoreReviewService> _logger;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -37,13 +38,15 @@ namespace ManagerStudentCaltholic.Services
             IRedisAttendanceReviewService redisReview,
             IGradeCalculationService gradeCalc,
             ICacheService cacheService,
-            ILogger<AttendanceScoreReviewService> logger)
+            ILogger<AttendanceScoreReviewService> logger,
+            IAttendanceFormulaConfigService? formulaConfigService = null)
         {
             _context = context;
             _redisReview = redisReview;
             _gradeCalc = gradeCalc;
             _cacheService = cacheService;
             _logger = logger;
+            _formulaConfigService = formulaConfigService;
         }
 
         private static long GetUserId(ClaimsPrincipal user)
@@ -55,6 +58,10 @@ namespace ManagerStudentCaltholic.Services
         private static bool IsAdminUser(ClaimsPrincipal user) =>
             user?.Identity?.IsAuthenticated == true && user.IsInRole(UserRole.Admin);
 
+        private static bool IsAdminOrBoardUser(ClaimsPrincipal user) =>
+            user?.Identity?.IsAuthenticated == true
+            && (user.IsInRole(UserRole.Admin) || user.IsInRole(UserRole.ExecutiveBoard));
+
         /// <summary>
         /// Patch #3: Chỉ tài khoản có Role = Teacher (không phải ProbationaryTeacher / BranchHead / Parent)
         /// mới được xét tư cách Chủ nhiệm (RoleInClass = 'HEAD').
@@ -65,7 +72,7 @@ namespace ManagerStudentCaltholic.Services
         public async Task<bool> CanAccessPageAsync(ClaimsPrincipal user)
         {
             if (user?.Identity?.IsAuthenticated != true) return false;
-            if (IsAdminUser(user)) return true;
+            if (IsAdminOrBoardUser(user)) return true;
             if (!IsOfficialTeacherRole(user)) return false;
 
             long uid = GetUserId(user);
@@ -90,7 +97,7 @@ namespace ManagerStudentCaltholic.Services
         public async Task<bool> CanAccessClassAsync(ClaimsPrincipal user, int classId, int academicYearId)
         {
             if (user?.Identity?.IsAuthenticated != true || classId <= 0 || academicYearId <= 0) return false;
-            if (IsAdminUser(user))
+            if (IsAdminOrBoardUser(user))
             {
                 return await _context.Classes
                     .AsNoTracking()
@@ -118,7 +125,7 @@ namespace ManagerStudentCaltholic.Services
                 return new List<AttendanceReviewClassOptionDto>();
             }
 
-            if (IsAdminUser(user))
+            if (IsAdminOrBoardUser(user))
             {
                 return await _context.Classes
                     .AsNoTracking()
@@ -177,11 +184,11 @@ namespace ManagerStudentCaltholic.Services
                 return (false, "Chưa có niên khóa nào được kích hoạt.", null);
             }
 
-            bool isAdmin = IsAdminUser(user);
+            bool isAdminOrBoard = IsAdminOrBoardUser(user);
             var allowedClasses = await GetAllowedClassesAsync(user, currentYear.Id);
             if (allowedClasses.Count == 0)
             {
-                return (false, "Chỉ Giáo lý viên Chủ nhiệm (GLV Trưởng lớp) và Quản trị viên mới được phép truy cập công cụ xem xét điểm chuyên cần.", null);
+                return (false, "Chỉ Giáo lý viên Chủ nhiệm (GLV Trưởng lớp), Ban Điều Hành và Quản trị viên mới được phép truy cập công cụ xem xét điểm chuyên cần.", null);
             }
 
             AttendanceReviewClassOptionDto? selected = classId.HasValue
@@ -193,7 +200,7 @@ namespace ManagerStudentCaltholic.Services
                 return (false, "Bạn không có quyền truy cập lớp học này (chỉ Chủ nhiệm lớp mới được thao tác).", null);
             }
 
-            bool forceDryRun = isAdmin || selected.IsGradeLocked;
+            bool forceDryRun = isAdminOrBoard || selected.IsGradeLocked;
             string fullName = user.FindFirst("FullName")?.Value ?? user.Identity?.Name ?? "Giáo lý viên";
 
             var model = new AttendanceReviewPageViewModel
@@ -204,13 +211,18 @@ namespace ManagerStudentCaltholic.Services
                 SelectedClassName = selected.ClassName,
                 SelectedGradeLevel = selected.GradeLevel,
                 SelectedSemester = normalizedSemester,
-                IsAdmin = isAdmin,
-                IsHomeroomTeacher = !isAdmin,
+                IsAdmin = isAdminOrBoard,
+                CanManageParishSample = isAdminOrBoard,
+                IsHomeroomTeacher = !isAdminOrBoard,
                 IsGradeLocked = selected.IsGradeLocked,
                 ForceDryRunOnly = forceDryRun,
                 InitialDryRunMode = forceDryRun,
                 CurrentUserFullName = fullName,
-                CurrentUserRoleLabel = isAdmin ? "Quản trị viên (Chỉ Dry-run)" : "GLV Chủ nhiệm",
+                CurrentUserRoleLabel = user.IsInRole(UserRole.Admin)
+                    ? "Quản trị viên (Chỉ Dry-run)"
+                    : user.IsInRole(UserRole.ExecutiveBoard)
+                        ? "Ban Điều Hành (Quản trị Mẫu & Dry-run)"
+                        : "GLV Chủ nhiệm",
                 AllowedClasses = allowedClasses
             };
 
@@ -244,9 +256,9 @@ namespace ManagerStudentCaltholic.Services
                 return (false, StatusCodes.Status404NotFound, "Không tìm thấy lớp học.", null);
             }
 
-            bool isAdmin = IsAdminUser(user);
+            bool isAdminOrBoard = IsAdminOrBoardUser(user);
             long uid = GetUserId(user);
-            bool canSaveReal = !isAdmin && !targetClass.IsGradeLocked;
+            bool canSaveReal = !isAdminOrBoard && !targetClass.IsGradeLocked;
             bool isDryRun = !canSaveReal || (requestedDryRun == true);
 
             // Pre-check cột Chuyên cần trên GradeConfigurations
@@ -294,7 +306,50 @@ namespace ManagerStudentCaltholic.Services
                 ? dryMeta.ToDate.Value.Date
                 : (dbConfig?.ToDate.Date ?? defaultTo);
 
-            AttendanceHybridFormulaDto formula = ResolveEffectiveFormula(dbConfig, isDryRun ? dryMeta : null, resolvedWeight ?? 1);
+            // FEAT-ATT-SAMPLE: Nạp công thức 2 tầng (CLASS_CUSTOM -> PARISH_SAMPLE -> legacy -> mặc định 2026-2027)
+            AttendanceHybridFormulaDto formula;
+            AttendanceFormulaSourceInfoDto formulaSource;
+
+            if (_formulaConfigService != null)
+            {
+                var legacyFallback = dbConfig != null
+                    ? new AttendanceGradingConfigFallbackDto
+                    {
+                        FormulaJson = dbConfig.FormulaJson,
+                        UpdatedAt = dbConfig.UpdatedAt,
+                        UpdatedBy = dbConfig.UpdatedBy
+                    }
+                    : null;
+
+                (formula, formulaSource) = await _formulaConfigService.GetEffectiveConfigAsync(
+                    currentYear.Id,
+                    normalizedSemester,
+                    targetClass.Id,
+                    targetClass.Name,
+                    targetClass.GradeLevel,
+                    resolvedWeight ?? 2,
+                    user,
+                    targetClass.IsGradeLocked,
+                    legacyFallback);
+
+                if (isDryRun && dryMeta?.Formula != null)
+                {
+                    formula = dryMeta.Formula;
+                    formula.AttendanceColumnWeight = resolvedWeight ?? 2;
+                }
+            }
+            else
+            {
+                formula = ResolveEffectiveFormula(dbConfig, isDryRun ? dryMeta : null, resolvedWeight ?? 2);
+                formulaSource = new AttendanceFormulaSourceInfoDto
+                {
+                    ScopeType = "DEFAULT",
+                    ScopeLabel = "Mặc định hệ thống (Quy ước 2026–2027)",
+                    CanManageParishSample = isAdminOrBoard,
+                    CanCustomizeClassFormula = canSaveReal,
+                    IsSundayMassExemptDefault = AttendanceHybridFormulaEngine.IsSundayMassExemptClass(targetClass.Name, targetClass.GradeLevel)
+                };
+            }
 
             // Khôi phục hàng đợi Bước 5 từ Redis (TTL 12h)
             var queue = await _redisReview.GetReviewQueueAsync(currentYear.Id, normalizedSemester, targetClass.Id, uid, isDryRun);
@@ -307,7 +362,8 @@ namespace ManagerStudentCaltholic.Services
                 ClassName = targetClass.Name,
                 GradeLevel = targetClass.GradeLevel,
                 Semester = normalizedSemester,
-                IsAdmin = isAdmin,
+                IsAdmin = isAdminOrBoard,
+                CanManageParishSample = isAdminOrBoard,
                 IsGradeLocked = targetClass.IsGradeLocked,
                 CanSaveRealToDb = canSaveReal,
                 IsDryRun = isDryRun,
@@ -321,6 +377,7 @@ namespace ManagerStudentCaltholic.Services
                 FromDate = effectiveFrom.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ToDate = effectiveTo.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 Formula = formula,
+                FormulaSource = formulaSource,
                 ReviewQueue = queue,
                 RedisTtlHours = 12
             };
@@ -364,9 +421,9 @@ namespace ManagerStudentCaltholic.Services
                 return (true, StatusCodes.Status200OK, "Lớp đã có sẵn cột điểm Chuyên cần.", existing.Id, existing.WeightFactor, false);
             }
 
-            bool isAdmin = IsAdminUser(user);
+            bool isAdminOrBoard = IsAdminOrBoardUser(user);
             long uid = GetUserId(user);
-            bool mustUseDryRun = request.IsDryRun || isAdmin || targetClass.IsGradeLocked;
+            bool mustUseDryRun = request.IsDryRun || isAdminOrBoard || targetClass.IsGradeLocked;
 
             // Trường hợp 3 (Patch #2): Admin / Dry-run / Khóa sổ -> chỉ lưu Hệ số giả định lên Redis (TTL 12h)
             if (mustUseDryRun)
@@ -480,9 +537,9 @@ namespace ManagerStudentCaltholic.Services
                 return (false, StatusCodes.Status404NotFound, "Không tìm thấy lớp học.", warnings);
             }
 
-            bool isAdmin = IsAdminUser(user);
+            bool isAdminOrBoard = IsAdminOrBoardUser(user);
             long uid = GetUserId(user);
-            bool saveToDryRunOnly = request.IsDryRun || isAdmin || targetClass.IsGradeLocked;
+            bool saveToDryRunOnly = request.IsDryRun || isAdminOrBoard || targetClass.IsGradeLocked;
 
             if (saveToDryRunOnly)
             {
@@ -555,7 +612,13 @@ namespace ManagerStudentCaltholic.Services
                 await tx.CommitAsync();
             });
 
-            return (true, StatusCodes.Status200OK, "Đã lưu khung thời gian & công thức mặc định cho lớp thành công.", warnings);
+            // Đồng bộ lưu bản CLASS_CUSTOM vào AttendanceFormulaConfigs khi Chủ nhiệm lưu công thức thật
+            if (request.Formula != null && _formulaConfigService != null)
+            {
+                await _formulaConfigService.SaveClassCustomAsync(user, currentYear.Id, request.Semester, targetClass.Id, request.Formula);
+            }
+
+            return (true, StatusCodes.Status200OK, "Đã lưu khung thời gian & công thức tùy chỉnh cho lớp thành công.", warnings);
         }
 
         public async Task<(bool Success, int StatusCode, string? ErrorMessage, AttendanceStudentsQueryResponseDto? Data)> GetStudentsWithStatsAsync(
@@ -595,7 +658,7 @@ namespace ManagerStudentCaltholic.Services
             }
 
             long uid = GetUserId(user);
-            bool effectiveDryRun = isDryRun || IsAdminUser(user) || targetClass.IsGradeLocked;
+            bool effectiveDryRun = isDryRun || IsAdminOrBoardUser(user) || targetClass.IsGradeLocked;
 
             var items = await BuildStudentStatsListInternalAsync(
                 currentYear.Id,
@@ -691,7 +754,7 @@ namespace ManagerStudentCaltholic.Services
                 return (false, StatusCodes.Status404NotFound, "Không tìm thấy học sinh trong danh sách lớp chủ nhiệm.", null);
             }
 
-            bool effectiveDryRun = request.IsDryRun || IsAdminUser(user) || targetClass.IsGradeLocked;
+            bool effectiveDryRun = request.IsDryRun || IsAdminOrBoardUser(user) || targetClass.IsGradeLocked;
             var (tempAvg, tempRank) = await ComputePreviewSemesterAverageAsync(
                 currentYear.Id,
                 targetClass,
@@ -712,6 +775,12 @@ namespace ManagerStudentCaltholic.Services
                 FullName = $"{enrollment.Student.ChristianName} {enrollment.Student.FirstName} {enrollment.Student.LastName}".Trim(),
                 AttendanceColumnWeight = Math.Clamp(request.AttendanceColumnWeight, 1, 5),
                 IsAssumedWeight = request.IsAssumedWeight,
+                ClassAttendanceScore = request.ClassAttendanceScore.HasValue ? Math.Round(request.ClassAttendanceScore.Value, 2, MidpointRounding.AwayFromZero) : null,
+                SundayMassAttendanceScore = request.SundayMassAttendanceScore.HasValue ? Math.Round(request.SundayMassAttendanceScore.Value, 2, MidpointRounding.AwayFromZero) : null,
+                AttendanceAverageBeforeBonus = request.AttendanceAverageBeforeBonus.HasValue ? Math.Round(request.AttendanceAverageBeforeBonus.Value, 2, MidpointRounding.AwayFromZero) : null,
+                ThursdayBonusScore = Math.Round(Math.Clamp(request.ThursdayBonusScore, 0m, 5m), 2, MidpointRounding.AwayFromZero),
+                SundayMassIncluded = request.SundayMassIncluded,
+                UnexcusedRemindedOnTime = request.UnexcusedRemindedOnTime,
                 SuggestedScore = Math.Round(request.SuggestedScore, 2, MidpointRounding.AwayFromZero),
                 FinalDryRunScore = Math.Round(request.FinalScore, 2, MidpointRounding.AwayFromZero),
                 IsManualOverride = request.IsManualOverride,
@@ -770,7 +839,7 @@ namespace ManagerStudentCaltholic.Services
 
             long uid = GetUserId(user);
             var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, uid);
-            bool effectiveDryRun = request.IsDryRun || IsAdminUser(user) || targetClass.IsGradeLocked;
+            bool effectiveDryRun = request.IsDryRun || IsAdminOrBoardUser(user) || targetClass.IsGradeLocked;
 
             var students = await BuildStudentStatsListInternalAsync(
                 currentYear.Id,
@@ -818,6 +887,12 @@ namespace ManagerStudentCaltholic.Services
                     FullName = st.DisplayName,
                     AttendanceColumnWeight = weight,
                     IsAssumedWeight = request.IsAssumedWeight,
+                    ClassAttendanceScore = calc.ClassAttendanceScore,
+                    SundayMassAttendanceScore = calc.SundayMassAttendanceScore,
+                    AttendanceAverageBeforeBonus = calc.AttendanceAverageBeforeBonus,
+                    ThursdayBonusScore = calc.ThursdayBonusScore,
+                    SundayMassIncluded = calc.SundayMassIncluded,
+                    UnexcusedRemindedOnTime = st.Stats.SundayClassUnexcusedRemindedOnTime,
                     SuggestedScore = calc.SuggestedScore,
                     FinalDryRunScore = calc.SuggestedScore,
                     IsManualOverride = false,
@@ -896,8 +971,8 @@ namespace ManagerStudentCaltholic.Services
                 return (false, StatusCodes.Status400BadRequest, "Yêu cầu chốt điểm không hợp lệ.", 0);
             }
 
-            // Patch #3: Admin tuyệt đối không được lưu thật vào PostgreSQL (chỉ chạy Dry-run)
-            if (IsAdminUser(user) || !IsOfficialTeacherRole(user))
+            // Patch #3: Admin & Ban Điều Hành tuyệt đối không được lưu thật vào PostgreSQL (chỉ chạy Dry-run & quản trị mẫu)
+            if (IsAdminOrBoardUser(user) || !IsOfficialTeacherRole(user))
             {
                 return (false, StatusCodes.Status403Forbidden, "Chỉ Giáo lý viên Chủ nhiệm của lớp mới có quyền chốt lưu điểm thật vào Sổ điểm.", 0);
             }
@@ -1290,6 +1365,39 @@ namespace ManagerStudentCaltholic.Services
             var queue = await _redisReview.GetReviewQueueAsync(academicYearId, semester, targetClass.Id, userId, isDryRun);
             var queuedStudentIds = queue.Select(q => q.StudentId).ToHashSet();
 
+            // Kiểm tra tùy chọn bỏ qua tuần đầu (excludeBeforeDate) riêng cho Lễ Chúa Nhật trong công thức hiệu lực
+            DateTime? sundayMassStartDateVn = null;
+            if (_formulaConfigService != null)
+            {
+                var effConfig = await _context.AttendanceFormulaConfigs
+                    .AsNoTracking()
+                    .Where(c => c.AcademicYearId == academicYearId
+                             && c.Semester == semester
+                             && ((c.ScopeType == AttendanceFormulaScopeType.ClassCustom && c.ClassId == targetClass.Id)
+                                 || (c.ScopeType == AttendanceFormulaScopeType.ParishSample && c.ClassId == null)))
+                    .OrderByDescending(c => c.ScopeType == AttendanceFormulaScopeType.ClassCustom)
+                    .Select(c => c.FormulaJson)
+                    .FirstOrDefaultAsync();
+
+                if (!string.IsNullOrWhiteSpace(effConfig))
+                {
+                    try
+                    {
+                        var parsed = JsonSerializer.Deserialize<AttendanceHybridFormulaDto>(effConfig, JsonOptions);
+                        var exclStr = parsed?.ParishRule?.SundayMassRule?.ExcludeBeforeDate;
+                        if (!string.IsNullOrWhiteSpace(exclStr)
+                            && DateTime.TryParseExact(exclStr.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedExcl))
+                        {
+                            sundayMassStartDateVn = parsedExcl.Date;
+                        }
+                    }
+                    catch
+                    {
+                        // Bỏ qua nếu JSON không hợp lệ
+                    }
+                }
+            }
+
             var result = new List<AttendanceStudentStatsItemDto>(enrollments.Count);
             foreach (var e in enrollments)
             {
@@ -1333,26 +1441,32 @@ namespace ManagerStudentCaltholic.Services
                         }
                         else if (a.DayOfWeek == DayOfWeek.Sunday)
                         {
-                            // Lễ Chúa Nhật (tách riêng Xếp hàng LINED_UP và Có mặt PRESENT)
-                            if (a.MassStatus == AttendanceStatus.LinedUp)
+                            var vnDay = NormalizeAttendanceRecordToVietnamDate(a.AttendanceDate);
+                            bool countForSundayMass = !sundayMassStartDateVn.HasValue || vnDay >= sundayMassStartDateVn.Value;
+
+                            if (countForSundayMass)
                             {
-                                counters.SundayMassLinedUp++;
-                            }
-                            else if (a.MassStatus == AttendanceStatus.Present)
-                            {
-                                counters.SundayMassPresent++;
-                            }
-                            else if (a.MassStatus == AttendanceStatus.Late)
-                            {
-                                counters.SundayMassLate++;
-                            }
-                            else if (a.MassStatus == AttendanceStatus.AbsentPermitted)
-                            {
-                                counters.SundayMassAbsentExcused++;
-                            }
-                            else
-                            {
-                                counters.SundayMassAbsentUnexcused++;
+                                // Lễ Chúa Nhật (tách riêng Xếp hàng LINED_UP và Có mặt PRESENT)
+                                if (a.MassStatus == AttendanceStatus.LinedUp)
+                                {
+                                    counters.SundayMassLinedUp++;
+                                }
+                                else if (a.MassStatus == AttendanceStatus.Present)
+                                {
+                                    counters.SundayMassPresent++;
+                                }
+                                else if (a.MassStatus == AttendanceStatus.Late)
+                                {
+                                    counters.SundayMassLate++;
+                                }
+                                else if (a.MassStatus == AttendanceStatus.AbsentPermitted)
+                                {
+                                    counters.SundayMassAbsentExcused++;
+                                }
+                                else
+                                {
+                                    counters.SundayMassAbsentUnexcused++;
+                                }
                             }
 
                             // Học Giáo lý Chúa Nhật
@@ -1535,10 +1649,14 @@ namespace ManagerStudentCaltholic.Services
             RedisDryRunMetaDto? dryMeta,
             int weight)
         {
-            if (dryMeta?.Formula != null && dryMeta.Formula.Criteria.Count > 0)
+            if (dryMeta?.Formula != null)
             {
-                dryMeta.Formula.AttendanceColumnWeight = weight;
-                return dryMeta.Formula;
+                if ((string.Equals(dryMeta.Formula.FormulaMode, AttendanceFormulaModes.ParishStandard, StringComparison.OrdinalIgnoreCase) && dryMeta.Formula.ParishRule != null)
+                    || dryMeta.Formula.Criteria.Count > 0)
+                {
+                    dryMeta.Formula.AttendanceColumnWeight = weight;
+                    return dryMeta.Formula;
+                }
             }
 
             if (dbConfig != null && !string.IsNullOrWhiteSpace(dbConfig.FormulaJson))
@@ -1546,7 +1664,8 @@ namespace ManagerStudentCaltholic.Services
                 try
                 {
                     var parsed = JsonSerializer.Deserialize<AttendanceHybridFormulaDto>(dbConfig.FormulaJson, JsonOptions);
-                    if (parsed != null && parsed.Criteria.Count > 0)
+                    if (parsed != null && ((string.Equals(parsed.FormulaMode, AttendanceFormulaModes.ParishStandard, StringComparison.OrdinalIgnoreCase) && parsed.ParishRule != null)
+                        || parsed.Criteria.Count > 0))
                     {
                         parsed.AttendanceColumnWeight = weight;
                         return parsed;

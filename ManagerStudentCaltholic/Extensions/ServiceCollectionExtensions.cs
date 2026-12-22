@@ -227,6 +227,7 @@ namespace ManagerStudentCaltholic.Extensions
 
             // FEAT-P6-02: Xem xét, Gợi ý & Chốt Điểm Chuyên Cần (Redis Dry-run/Draft TTL 12h + Nghiệp vụ 5 bước)
             services.AddSingleton<IRedisAttendanceReviewService, RedisAttendanceReviewService>();
+            services.AddScoped<IAttendanceFormulaConfigService, AttendanceFormulaConfigService>();
             services.AddScoped<IAttendanceScoreReviewService, AttendanceScoreReviewService>();
 
             // FEAT-EVT-POPUP: Dịch vụ In-App Popup Banner & Đổi Ảnh Nền theo Tuần/Mùa (UTC+7 + Redis Cache metadata)

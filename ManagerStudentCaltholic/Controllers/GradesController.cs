@@ -20,6 +20,7 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly ICacheService _cacheService;
         private readonly IClassEvaluationService _classEvaluationService;
         private readonly IAttendanceScoreReviewService _attendanceReviewService;
+        private readonly IAttendanceFormulaConfigService? _attendanceFormulaConfigService;
 
         public GradesController(
             ParishDbContext context,
@@ -27,7 +28,8 @@ namespace ManagerStudentCaltholic.Controllers
             ILogger<GradesController> logger,
             ICacheService cacheService,
             IClassEvaluationService classEvaluationService,
-            IAttendanceScoreReviewService attendanceReviewService)
+            IAttendanceScoreReviewService attendanceReviewService,
+            IAttendanceFormulaConfigService? attendanceFormulaConfigService = null)
         {
             _context = context;
             _gradeService = gradeService;
@@ -35,6 +37,7 @@ namespace ManagerStudentCaltholic.Controllers
             _cacheService = cacheService;
             _classEvaluationService = classEvaluationService;
             _attendanceReviewService = attendanceReviewService;
+            _attendanceFormulaConfigService = attendanceFormulaConfigService;
         }
 
         private long CurrentUserId
@@ -797,7 +800,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// Chỉ cho phép Admin (chế độ Dry-run) và GLV Chủ nhiệm (UserRole = Teacher + ClassTeachers.RoleInClass = 'HEAD').
         /// </summary>
         [HttpGet]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         public async Task<IActionResult> AttendanceScoreReview(int? classId, int semester = 1)
         {
             var (success, error, model) = await _attendanceReviewService.BuildPageViewModelAsync(User, classId, semester);
@@ -810,7 +813,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         public async Task<IActionResult> GetAttendanceReviewInit(int classId, int semester = 1, bool? dryRun = null)
         {
             var (success, statusCode, error, data) = await _attendanceReviewService.GetInitialStateAsync(User, classId, semester, dryRun);
@@ -823,7 +826,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> EnsureAttendanceScoreColumn([FromBody] EnsureAttendanceColumnRequestDto request)
         {
@@ -852,7 +855,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> SaveAttendanceGradingConfig([FromBody] SaveTimeWindowAndFormulaRequestDto request)
         {
@@ -871,7 +874,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         public async Task<IActionResult> GetAttendanceReviewStudents(
             int classId,
             int semester,
@@ -893,7 +896,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> SaveAttendanceReviewItemToRedis([FromBody] SaveReviewItemToRedisRequestDto request)
         {
@@ -912,7 +915,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> BatchDryRunAttendanceScoresToRedis([FromBody] BatchDryRunToRedisRequestDto request)
         {
@@ -931,7 +934,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> RemoveAttendanceReviewItemFromRedis([FromBody] RemoveReviewItemRequestDto request)
         {
@@ -950,7 +953,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = $"{UserRole.Admin},{UserRole.Teacher}")]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> EndAttendanceDryRun([FromBody] EndDryRunRequestDto request)
         {
@@ -991,6 +994,141 @@ namespace ManagerStudentCaltholic.Controllers
                 message,
                 data = new { committedCount }
             });
+        }
+
+        // --- FEAT-ATT-SAMPLE (TASK-ATT-09): Quản trị Mẫu chuẩn Giáo xứ (PDF) & Tùy chỉnh / Khôi phục lớp ---
+
+        [HttpGet]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard},{UserRole.Teacher}")]
+        public async Task<IActionResult> GetParishAttendanceSample(int semester = 1)
+        {
+            if (_attendanceFormulaConfigService == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Dịch vụ cấu hình mẫu chưa được đăng ký." });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            if (currentYear == null)
+            {
+                return BadRequest(new { success = false, message = "Chưa có niên khóa hiện hành." });
+            }
+
+            var data = await _attendanceFormulaConfigService.GetParishSampleAsync(currentYear.Id, semester);
+            return Ok(new { success = true, data });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard}")]
+        [ValidateAntiForgeryToken]
+        [RequestSizeLimit(20 * 1024 * 1024)]
+        public async Task<IActionResult> SaveParishAttendanceSample([FromForm] SaveParishAttendanceSampleFormDto form, CancellationToken ct)
+        {
+            if (_attendanceFormulaConfigService == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Dịch vụ cấu hình mẫu chưa được đăng ký." });
+            }
+
+            if (form == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu mẫu chuẩn không hợp lệ." });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent, ct);
+            if (currentYear == null)
+            {
+                return BadRequest(new { success = false, message = "Chưa có niên khóa hiện hành." });
+            }
+
+            AttendanceHybridFormulaDto? formula;
+            try
+            {
+                formula = System.Text.Json.JsonSerializer.Deserialize<AttendanceHybridFormulaDto>(
+                    form.FormulaJson,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch
+            {
+                return BadRequest(new { success = false, message = "Định dạng JSON công thức mẫu không hợp lệ." });
+            }
+
+            if (formula == null)
+            {
+                return BadRequest(new { success = false, message = "Công thức mẫu không được để trống." });
+            }
+
+            var (success, statusCode, message, data) = await _attendanceFormulaConfigService.SaveParishSampleAsync(
+                User, currentYear.Id, form.Semester, formula, form.ReferencePdfFile, ct);
+
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message, data });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = UserRole.Teacher)]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveClassCustomFormula([FromBody] SaveClassCustomFormulaRequestDto request)
+        {
+            if (_attendanceFormulaConfigService == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Dịch vụ cấu hình mẫu chưa được đăng ký." });
+            }
+
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu công thức tùy chỉnh lớp không hợp lệ." });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            if (currentYear == null)
+            {
+                return BadRequest(new { success = false, message = "Chưa có niên khóa hiện hành." });
+            }
+
+            var (success, statusCode, message, source) = await _attendanceFormulaConfigService.SaveClassCustomAsync(
+                User, currentYear.Id, request.Semester, request.ClassId, request.Formula);
+
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message, data = new { formulaSource = source } });
+        }
+
+        [HttpPost]
+        [Authorize(Roles = UserRole.Teacher)]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ResetClassFormulaToSample([FromBody] ResetClassFormulaRequestDto request)
+        {
+            if (_attendanceFormulaConfigService == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Dịch vụ cấu hình mẫu chưa được đăng ký." });
+            }
+
+            if (request == null || !ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Yêu cầu khôi phục mẫu chuẩn không hợp lệ." });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            if (currentYear == null)
+            {
+                return BadRequest(new { success = false, message = "Chưa có niên khóa hiện hành." });
+            }
+
+            var (success, statusCode, message, formula, source) = await _attendanceFormulaConfigService.ResetClassToParishSampleAsync(
+                User, currentYear.Id, request.Semester, request.ClassId);
+
+            if (!success)
+            {
+                return StatusCode(statusCode, new { success = false, message });
+            }
+
+            return Ok(new { success = true, message, data = new { formula, formulaSource = source } });
         }
 
         #endregion
