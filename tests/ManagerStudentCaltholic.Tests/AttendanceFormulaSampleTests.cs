@@ -407,5 +407,97 @@ public class AttendanceFormulaSampleTests
         Assert.Contains("CC Đi học: 8.50", record.Note);
         Assert.Contains("CC Lễ CN: 6.00", record.Note);
         Assert.Contains("Cộng Lễ T5: +1.00", record.Note);
+
+        // Kiểm chứng bảng phụ StudentAttendanceScoreDetails gắn khóa theo StudentId
+        var detail = await db.StudentAttendanceScoreDetails.SingleAsync();
+        Assert.Equal(500, detail.StudentId);
+        Assert.Equal(1, detail.AcademicYearId);
+        Assert.Equal(1, detail.Semester);
+        Assert.Equal(record.Id, detail.GradeRecordId);
+        Assert.Equal(8.50m, detail.ClassAttendanceScore);
+        Assert.Equal(6.00m, detail.SundayMassAttendanceScore);
+        Assert.Equal(1.00m, detail.ThursdayBonusScore);
+        Assert.Equal(8.25m, detail.FinalAttendanceScore);
+        Assert.False(detail.IsManualOverride);
+    }
+
+    [Fact]
+    public async Task ManualPerComponentOverride_UpsertsStudentAttendanceScoreDetails_AndReloadsInStats()
+    {
+        await using var db = CreateInMemoryContext(nameof(ManualPerComponentOverride_UpsertsStudentAttendanceScoreDetails_AndReloadsInStats));
+        using var redis = CreateInMemoryRedisReviewService();
+        var formulaSvc = new AttendanceFormulaConfigService(db, new FakeGoogleDriveStorageService(db), NullLogger<AttendanceFormulaConfigService>.Instance);
+        var reviewSvc = new AttendanceScoreReviewService(db, redis, _gradeCalc, new NoOpCacheService(), NullLogger<AttendanceScoreReviewService>.Instance, formulaSvc);
+
+        var year = new AcademicYear { Id = 1, Name = "2026-2027", StartDate = new DateTime(2026, 9, 1), EndDate = new DateTime(2027, 5, 31), IsCurrent = true };
+        var cls = new ClassRoom { Id = 10, Name = "Thêm Sức 1", GradeLevel = GradeLevel.ThemSuc, AcademicYearId = 1 };
+        var student = new Student { Id = 777, StudentCode = "TS1777", ChristianName = "Maria", FirstName = "Lê", LastName = "Bình", DateOfBirth = new DateTime(2014, 5, 5), IsActive = true };
+        var enr = new Enrollment { Id = 9777, StudentId = 777, ClassRoomId = 10, AcademicYearId = 1 };
+
+        db.AcademicYears.Add(year);
+        db.Classes.Add(cls);
+        db.ClassTeachers.Add(new ClassTeacher { Id = 1, ClassRoomId = 10, AcademicYearId = 1, UserId = 50, TeacherName = "Head", RoleInClass = "HEAD" });
+        db.Students.Add(student);
+        db.Enrollments.Add(enr);
+        await db.SaveChangesAsync();
+
+        var head = BuildPrincipal(50, UserRole.Teacher, "head");
+
+        // Lần 1: Lưu tự động
+        await reviewSvc.SaveSingleItemToQueueAsync(head, new SaveReviewItemToRedisRequestDto
+        {
+            ClassId = 10, Semester = 1, StudentId = 777, EnrollmentId = 9777, IsDryRun = false,
+            AttendanceColumnWeight = 2,
+            ClassAttendanceScore = 7.00m, SundayMassAttendanceScore = 5.00m,
+            AttendanceAverageBeforeBonus = 6.00m, ThursdayBonusScore = 0.00m,
+            SundayMassIncluded = true, SuggestedScore = 6.00m, FinalScore = 6.00m
+        });
+        var commit1 = await reviewSvc.CommitQueueToGradebookAsync(head, new CommitAttendanceScoresRequestDto
+        {
+            ClassId = 10, Semester = 1, FromDryRun = false
+        }, "127.0.0.1");
+        Assert.True(commit1.Success);
+
+        // Lần 2: Sửa tay từng cột thành phần (Đi học 9.0, Đi lễ CN 8.0, Cộng Lễ T5 +1.0 -> Chuyên cần 9.5)
+        await reviewSvc.SaveSingleItemToQueueAsync(head, new SaveReviewItemToRedisRequestDto
+        {
+            ClassId = 10, Semester = 1, StudentId = 777, EnrollmentId = 9777, IsDryRun = false,
+            AttendanceColumnWeight = 2,
+            ClassAttendanceScore = 9.00m, SundayMassAttendanceScore = 8.00m,
+            AttendanceAverageBeforeBonus = 8.50m, ThursdayBonusScore = 1.00m,
+            SundayMassIncluded = true, UnexcusedRemindedOnTime = true,
+            IsManualOverride = true, ManualNote = "Bổ sung phiếu đi lễ và đơn xin phép",
+            SuggestedScore = 6.00m, FinalScore = 9.50m,
+            Breakdown = "[Sửa tay] CC Đi học: 9.00 | CC Lễ CN: 8.00 => TB: 8.50 | Cộng Lễ T5: +1.00 => Chuyên cần: 9.50/10"
+        });
+        var commit2 = await reviewSvc.CommitQueueToGradebookAsync(head, new CommitAttendanceScoresRequestDto
+        {
+            ClassId = 10, Semester = 1, FromDryRun = false
+        }, "127.0.0.1");
+        Assert.True(commit2.Success);
+
+        // Đảm bảo chỉ có duy nhất 1 dòng trong StudentAttendanceScoreDetails (upsert theo StudentId + Year + Semester)
+        var detail = await db.StudentAttendanceScoreDetails.SingleAsync();
+        Assert.Equal(777, detail.StudentId);
+        Assert.Equal(9.00m, detail.ClassAttendanceScore);
+        Assert.Equal(8.00m, detail.SundayMassAttendanceScore);
+        Assert.Equal(8.50m, detail.AttendanceAverageBeforeBonus);
+        Assert.Equal(1.00m, detail.ThursdayBonusScore);
+        Assert.Equal(9.50m, detail.FinalAttendanceScore);
+        Assert.True(detail.IsManualOverride);
+        Assert.True(detail.UnexcusedRemindedOnTime);
+        Assert.Equal("Bổ sung phiếu đi lễ và đơn xin phép", detail.ManualNote);
+
+        // GetStudentsWithStatsAsync phải trả về lại đúng điểm thành phần đã lưu
+        var statsRes = await reviewSvc.GetStudentsWithStatsAsync(
+            head, 10, 1, new DateTime(2026, 9, 1), new DateTime(2027, 1, 15), null, onlyMissing: false, isDryRun: false);
+        Assert.True(statsRes.Success);
+        var st = Assert.Single(statsRes.Data!.Students);
+        Assert.Equal(9.00m, st.ExistingDbClassScore);
+        Assert.Equal(8.00m, st.ExistingDbSundayMassScore);
+        Assert.Equal(1.00m, st.ExistingDbThursdayBonusScore);
+        Assert.True(st.ExistingDbIsManualOverride);
+        Assert.Equal("Bổ sung phiếu đi lễ và đơn xin phép", st.ExistingDbManualNote);
+        Assert.True(st.ExistingDbUnexcusedRemindedOnTime);
     }
 }

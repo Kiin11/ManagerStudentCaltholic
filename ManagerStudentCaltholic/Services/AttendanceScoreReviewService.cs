@@ -1153,8 +1153,17 @@ namespace ManagerStudentCaltholic.Services
                     committedCount++;
                 }
 
-                // Lưu GradeRecords trước để có Id gắn vào GradeAuditLogs
+                // Lưu GradeRecords trước để có Id gắn vào GradeAuditLogs và bảng phụ StudentAttendanceScoreDetails
                 await _context.SaveChangesAsync();
+
+                var committedStudentIds = pendingAudits.Select(p => p.Item.StudentId).Distinct().ToList();
+                var existingDetailsByStudent = committedStudentIds.Count > 0
+                    ? await _context.StudentAttendanceScoreDetails
+                        .Where(d => committedStudentIds.Contains(d.StudentId)
+                                 && d.AcademicYearId == currentYear.Id
+                                 && d.Semester == request.Semester)
+                        .ToDictionaryAsync(d => d.StudentId)
+                    : new Dictionary<long, StudentAttendanceScoreDetail>();
 
                 foreach (var (rec, oldScore, item) in pendingAudits)
                 {
@@ -1176,6 +1185,66 @@ namespace ManagerStudentCaltholic.Services
                         IpAddress = SafeTruncate(ipAddress, 45),
                         CreatedAt = nowUtc
                     });
+
+                    // Upsert chi tiết từng cột thành phần vào bảng phụ StudentAttendanceScoreDetails (khóa theo StudentId + Niên khóa + Học kỳ)
+                    decimal? normClassScore = item.ClassAttendanceScore.HasValue
+                        ? Math.Round(Math.Clamp(item.ClassAttendanceScore.Value, 0.0m, 10.0m), 2, MidpointRounding.AwayFromZero)
+                        : null;
+                    decimal? normSunMassScore = item.SundayMassAttendanceScore.HasValue
+                        ? Math.Round(Math.Clamp(item.SundayMassAttendanceScore.Value, 0.0m, 10.0m), 2, MidpointRounding.AwayFromZero)
+                        : null;
+                    decimal? normAvgBefore = item.AttendanceAverageBeforeBonus.HasValue
+                        ? Math.Round(Math.Clamp(item.AttendanceAverageBeforeBonus.Value, 0.0m, 10.0m), 2, MidpointRounding.AwayFromZero)
+                        : null;
+                    decimal normThuBonus = Math.Round(Math.Clamp(item.ThursdayBonusScore, 0.0m, 5.0m), 2, MidpointRounding.AwayFromZero);
+
+                    if (existingDetailsByStudent.TryGetValue(item.StudentId, out var detail))
+                    {
+                        detail.EnrollmentId = rec.EnrollmentId;
+                        detail.ClassRoomId = targetClass.Id;
+                        detail.GradeRecordId = rec.Id;
+                        detail.ClassAttendanceScore = normClassScore;
+                        detail.SundayMassAttendanceScore = normSunMassScore;
+                        detail.AttendanceAverageBeforeBonus = normAvgBefore;
+                        detail.ThursdayBonusScore = normThuBonus;
+                        detail.FinalAttendanceScore = rec.Score ?? 0.0m;
+                        detail.SundayMassIncluded = item.SundayMassIncluded;
+                        detail.UnexcusedRemindedOnTime = item.UnexcusedRemindedOnTime;
+                        detail.IsManualOverride = item.IsManualOverride;
+                        detail.ManualNote = SafeTruncate(item.ManualNote, 255);
+                        detail.BreakdownSummary = SafeTruncate(item.Breakdown, 500);
+                        detail.UpdatedByUserId = uid > 0 ? uid : null;
+                        detail.UpdatedBy = SafeTruncate(updatedBy, 100);
+                        detail.UpdatedAt = nowUtc;
+                    }
+                    else
+                    {
+                        detail = new StudentAttendanceScoreDetail
+                        {
+                            StudentId = item.StudentId,
+                            EnrollmentId = rec.EnrollmentId,
+                            AcademicYearId = currentYear.Id,
+                            ClassRoomId = targetClass.Id,
+                            Semester = request.Semester,
+                            GradeRecordId = rec.Id,
+                            ClassAttendanceScore = normClassScore,
+                            SundayMassAttendanceScore = normSunMassScore,
+                            AttendanceAverageBeforeBonus = normAvgBefore,
+                            ThursdayBonusScore = normThuBonus,
+                            FinalAttendanceScore = rec.Score ?? 0.0m,
+                            SundayMassIncluded = item.SundayMassIncluded,
+                            UnexcusedRemindedOnTime = item.UnexcusedRemindedOnTime,
+                            IsManualOverride = item.IsManualOverride,
+                            ManualNote = SafeTruncate(item.ManualNote, 255),
+                            BreakdownSummary = SafeTruncate(item.Breakdown, 500),
+                            UpdatedByUserId = uid > 0 ? uid : null,
+                            UpdatedBy = SafeTruncate(updatedBy, 100),
+                            CreatedAt = nowUtc,
+                            UpdatedAt = nowUtc
+                        };
+                        _context.StudentAttendanceScoreDetails.Add(detail);
+                        existingDetailsByStudent[item.StudentId] = detail;
+                    }
                 }
 
                 await _context.SaveChangesAsync();
@@ -1398,6 +1467,16 @@ namespace ManagerStudentCaltholic.Services
                 }
             }
 
+            // Đọc chi tiết cột thành phần đã lưu trong bảng phụ StudentAttendanceScoreDetails (theo StudentId + Niên khóa + Học kỳ)
+            var savedDetailsByStudent = studentIds.Count > 0
+                ? await _context.StudentAttendanceScoreDetails
+                    .AsNoTracking()
+                    .Where(d => studentIds.Contains(d.StudentId)
+                             && d.AcademicYearId == academicYearId
+                             && d.Semester == semester)
+                    .ToDictionaryAsync(d => d.StudentId)
+                : new Dictionary<long, StudentAttendanceScoreDetail>();
+
             var result = new List<AttendanceStudentStatsItemDto>(enrollments.Count);
             foreach (var e in enrollments)
             {
@@ -1508,6 +1587,12 @@ namespace ManagerStudentCaltholic.Services
                 string fullName = $"{e.FirstName} {e.LastName}".Trim();
                 string displayName = $"{e.ChristianName} {fullName}".Trim();
 
+                savedDetailsByStudent.TryGetValue(e.StudentId, out var savedDetail);
+                if (savedDetail != null)
+                {
+                    counters.SundayClassUnexcusedRemindedOnTime = savedDetail.UnexcusedRemindedOnTime;
+                }
+
                 result.Add(new AttendanceStudentStatsItemDto
                 {
                     StudentId = e.StudentId,
@@ -1518,6 +1603,12 @@ namespace ManagerStudentCaltholic.Services
                     FullName = fullName,
                     DisplayName = displayName,
                     ExistingDbAttendanceScore = existingAttendanceScore,
+                    ExistingDbClassScore = savedDetail?.ClassAttendanceScore,
+                    ExistingDbSundayMassScore = savedDetail?.SundayMassAttendanceScore,
+                    ExistingDbThursdayBonusScore = savedDetail?.ThursdayBonusScore,
+                    ExistingDbIsManualOverride = savedDetail?.IsManualOverride ?? false,
+                    ExistingDbManualNote = savedDetail?.ManualNote,
+                    ExistingDbUnexcusedRemindedOnTime = savedDetail?.UnexcusedRemindedOnTime ?? false,
                     HasExistingDbScore = existingAttendanceScore.HasValue,
                     IsInReviewQueue = queuedStudentIds.Contains(e.StudentId),
                     Stats = counters,
