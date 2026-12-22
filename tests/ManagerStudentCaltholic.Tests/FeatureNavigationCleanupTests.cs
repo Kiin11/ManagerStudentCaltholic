@@ -261,6 +261,93 @@ public class FeatureNavigationCleanupTests
         Assert.DoesNotContain("href=\"/Attendance/Index\"", academicGuideContent);
     }
 
+    [Fact]
+    public async Task EnsureDefaultRulesSeeded_MovesDashboardToTopOfCommon_AndReindexesGovernance()
+    {
+        await using var db = CreateInMemoryContext(nameof(EnsureDefaultRulesSeeded_MovesDashboardToTopOfCommon_AndReindexesGovernance));
+
+        db.FeaturePermissionRules.AddRange(
+            new FeaturePermissionRule { FeatureCode = "GOV_DASHBOARD", MasterCode = "GOVERNANCE", DisplayName = "Dashboard", TargetUrl = "/Dashboard/Index", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 1, IsEnabled = true },
+            new FeaturePermissionRule { FeatureCode = "GOV_USERS", MasterCode = "GOVERNANCE", DisplayName = "Users", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 2, IsEnabled = true },
+            new FeaturePermissionRule { FeatureCode = "COM_ANNOUNCEMENTS", MasterCode = "COMMON", DisplayName = "Announcements", AllowedRolesCsv = "Admin,Teacher", SortOrder = 4, IsEnabled = true }
+        );
+        await db.SaveChangesAsync();
+
+        var service = new FeatureNavigationService(db, NullLogger<FeatureNavigationService>.Instance, () => new DateTime(2026, 12, 22));
+        await service.EnsureDefaultRulesSeededAsync();
+
+        var rules = await db.FeaturePermissionRules.AsNoTracking().ToDictionaryAsync(r => r.FeatureCode);
+
+        Assert.Equal("COMMON", rules["GOV_DASHBOARD"].MasterCode);
+        Assert.Equal(1, rules["GOV_DASHBOARD"].SortOrder);
+        Assert.Equal(2, rules["COM_ANNOUNCEMENTS"].SortOrder);
+        Assert.Equal(3, rules["COM_PARENT_MSG"].SortOrder);
+        Assert.Equal(4, rules["COM_LOOKUP"].SortOrder);
+        Assert.Equal(5, rules["COM_REGISTRATION"].SortOrder);
+        Assert.Equal(6, rules["COM_REG_STATUS"].SortOrder);
+
+        Assert.Equal(1, rules["GOV_USERS"].SortOrder);
+        Assert.Equal(2, rules["GOV_ROTATION"].SortOrder);
+        Assert.Equal(3, rules["GOV_FEATURE_PERMS"].SortOrder);
+        Assert.Equal(4, rules["GOV_ACADEMIC_YEARS"].SortOrder);
+        Assert.Equal(5, rules["GOV_SYSTEM_LOGS"].SortOrder);
+        Assert.Equal(6, rules["GOV_POPUP_MANAGER"].SortOrder);
+    }
+
+    [Fact]
+    public async Task CommonWorkspace_ShowsDashboardFirstForLeadership_HidesForOthers()
+    {
+        await using var db = CreateInMemoryContext(nameof(CommonWorkspace_ShowsDashboardFirstForLeadership_HidesForOthers));
+        db.AcademicYears.Add(CreateStandardYear());
+        await db.SaveChangesAsync();
+
+        var service = new FeatureNavigationService(db, NullLogger<FeatureNavigationService>.Instance, () => new DateTime(2026, 12, 22));
+
+        foreach (var leadRole in new[] { UserRole.Admin, UserRole.SpiritualDirector, UserRole.ExecutiveBoard, UserRole.BranchHead })
+        {
+            var vm = await service.GetAuthorizedWorkspaceAsync(BuildPrincipal(10, leadRole, leadRole), "COMMON");
+            var commonFeatures = vm.Masters.Single(m => m.MasterCode == "COMMON").Features;
+            Assert.NotEmpty(commonFeatures);
+            Assert.Equal("GOV_DASHBOARD", commonFeatures.First().FeatureCode);
+        }
+
+        foreach (var otherRole in new[] { UserRole.Teacher, UserRole.ProbationaryTeacher, UserRole.Parent })
+        {
+            var vm = await service.GetAuthorizedWorkspaceAsync(BuildPrincipal(20, otherRole, otherRole), "COMMON");
+            var commonCodes = vm.Masters.Single(m => m.MasterCode == "COMMON").Features.Select(f => f.FeatureCode).ToHashSet();
+            Assert.DoesNotContain("GOV_DASHBOARD", commonCodes);
+        }
+
+        var guestVm = await service.GetAuthorizedWorkspaceAsync(new ClaimsPrincipal(new ClaimsIdentity()), "COMMON");
+        var guestCodes = guestVm.Masters.Single(m => m.MasterCode == "COMMON").Features.Select(f => f.FeatureCode).ToHashSet();
+        Assert.DoesNotContain("GOV_DASHBOARD", guestCodes);
+    }
+
+    [Fact]
+    public void Layouts_SyncProbationaryTeacherInIsStaff_AndPromoteDashboard()
+    {
+        var repoRoot = FindRepoRoot();
+        var layoutContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_Layout.cshtml"));
+        var mobileHeaderContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileHeader.cshtml"));
+        var mobileBottomContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileBottomNav.cshtml"));
+
+        // 1. All three layouts include ProbationaryTeacher in isStaff
+        Assert.Contains("User.IsInRole(UserRole.ProbationaryTeacher)", layoutContent);
+        Assert.Contains("User.IsInRole(UserRole.ProbationaryTeacher)", mobileHeaderContent);
+        Assert.Contains("User.IsInRole(UserRole.ProbationaryTeacher)", mobileBottomContent);
+
+        // 2. Desktop sidebar places Dashboard before collapseKhac (top-level item)
+        var dashIdx = layoutContent.IndexOf("asp-controller=\"Dashboard\" asp-action=\"Index\"", StringComparison.Ordinal);
+        var khacIdx = layoutContent.IndexOf("id=\"collapseKhac\"", StringComparison.Ordinal);
+        Assert.True(dashIdx > 0 && khacIdx > 0 && dashIdx < khacIdx);
+        Assert.Equal(-1, layoutContent.IndexOf("asp-controller=\"Dashboard\" asp-action=\"Index\"", khacIdx, StringComparison.Ordinal));
+
+        // 3. Mobile header places Executive Dashboard in Lối Tắt Nhanh before Quản Trị Hệ Thống
+        var mobDashIdx = mobileHeaderContent.IndexOf("asp-controller=\"Dashboard\" asp-action=\"Index\"", StringComparison.Ordinal);
+        var mobGovIdx = mobileHeaderContent.IndexOf("Quản Trị Hệ Thống", StringComparison.Ordinal);
+        Assert.True(mobDashIdx > 0 && mobGovIdx > 0 && mobDashIdx < mobGovIdx);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

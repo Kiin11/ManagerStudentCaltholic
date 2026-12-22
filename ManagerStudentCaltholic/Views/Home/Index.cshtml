@@ -215,6 +215,15 @@
                                onkeyup="filterWorkspaceContent(this.value)" />
                     </div>
 
+                    @if (Model.IsAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard) || User.IsInRole(UserRole.BranchHead)))
+                    {
+                        <a asp-controller="Dashboard" asp-action="Index"
+                           class="btn btn-info text-dark btn-sm rounded-pill px-3 fw-bold shadow-sm"
+                           title="Mở Executive Dashboard Toàn Xứ">
+                            <i class="bi bi-speedometer2 me-1"></i> Dashboard
+                        </a>
+                    }
+
                     @if (User.IsInRole("Admin") || User.IsInRole("ExecutiveBoard"))
                     {
                         <a asp-controller="FeaturePermissions" asp-action="Index"

@@ -19,13 +19,13 @@
             "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
             "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
             "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
-            "Dashboard" or "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" or "PopupAdmin" => "GOVERNANCE",
+            "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" or "PopupAdmin" => "GOVERNANCE",
             _ => "COMMON"
         };
 
     bool isAuthenticated = User.Identity != null && User.Identity.IsAuthenticated;
     bool isLead = isAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard));
-    bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher)));
+    bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher) || User.IsInRole(UserRole.ProbationaryTeacher)));
     bool canViewGovernance = isLead || (isAuthenticated && User.IsInRole(UserRole.BranchHead));
 
     // P2-LOG-18: Nhận diện thiết bị đang đăng nhập hoặc đã từng đăng nhập tài khoản GLV/Nhân sự
@@ -246,7 +246,7 @@
         bool isAttendanceGroupActive = currentCtrl == "Attendance" || currentCtrl == "Absence" || currentCtrl == "MassCampaigns";
         bool isAcademicGroupActive = currentCtrl == "Students" || currentCtrl == "Grades" || currentCtrl == "Facilities" || currentCtrl == "Classes" || currentCtrl == "Enrollments" || currentCtrl == "LessonPlans" || currentCtrl == "PrintReports";
         bool isSystemGroupActive = currentCtrl == "AcademicYears" || currentCtrl == "StudentRegistrations" || currentCtrl == "Users" || currentCtrl == "FeaturePermissions" || currentCtrl == "Promotion" || currentCtrl == "Governance" || currentCtrl == "PopupAdmin";
-        bool isMoreGroupActive = currentCtrl == "Dashboard" || currentCtrl == "Sacraments" || currentCtrl == "PublicRegistration";
+        bool isMoreGroupActive = currentCtrl == "Sacraments" || currentCtrl == "PublicRegistration";
 
         bool openAttendanceDefault = isAttendanceGroupActive || isAuthenticated;
         bool openAcademicDefault = isAcademicGroupActive || isStaff;
@@ -297,6 +297,22 @@
                         <span class="yt-nav-label">Trang chủ</span>
                     </a>
                 </li>
+
+                <!-- MỤC CẤP 1: EXECUTIVE DASHBOARD (CHA XỨ / BĐH / TRƯỞNG KHỐI) -->
+                @if (canViewGovernance)
+                {
+                    var isDashActive = currentCtrl == "Dashboard";
+                    <li>
+                        <a class="yt-nav-item-link yt-accent-orange @(isDashActive ? "active" : "")"
+                           asp-controller="Dashboard" asp-action="Index"
+                           title="Executive Dashboard">
+                            <span class="yt-nav-icon">
+                                <i class="bi bi-speedometer2"></i>
+                            </span>
+                            <span class="yt-nav-label">Dashboard</span>
+                        </a>
+                    </li>
+                }
 
                 <!-- MỤC CẤP 1: TRA CỨU HỌC SINH -->
                 <li>
@@ -573,18 +589,6 @@
                     </button>
                     <div id="collapseKhac" class="collapse yt-tree-collapse @(openMoreDefault ? "show" : "")" data-group-key="khac">
                         <ul class="yt-tree-list">
-                            @if (canViewGovernance)
-                            {
-                                var isDashActive = currentCtrl == "Dashboard";
-                                <li class="yt-tree-item">
-                                    <a class="yt-tree-link yt-accent-orange @(isDashActive ? "active" : "")"
-                                       asp-controller="Dashboard" asp-action="Index"
-                                       title="Executive Dashboard">
-                                        <span class="yt-nav-icon"><i class="bi bi-speedometer2"></i></span>
-                                        <span class="yt-nav-label">Executive Dashboard</span>
-                                    </a>
-                                </li>
-                            }
                             @if (isStaff)
                             {
                                 var isSacramentActive = currentCtrl == "Sacraments";

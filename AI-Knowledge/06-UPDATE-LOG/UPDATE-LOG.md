@@ -2,6 +2,17 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Mục 2.2 — Đưa Executive Dashboard lên vị trí nổi bật & đồng bộ quyền `ProbationaryTeacher`
+- **Thời gian cập nhật:** `2026-12-22T21:55:00+07:00`
+- **Nội dung chính:**
+  - **Đưa `GOV_DASHBOARD` (`/Dashboard/Index`) lên đầu phân khu `COMMON`:** Cập nhật `FeatureNavigationService` chuyển `GOV_DASHBOARD` sang `MasterCode = "COMMON"`, `SortOrder = 1` (tự động migrate bản ghi cũ trong DB) và đánh lại `SortOrder` cho `COMMON` (1–6) & `GOVERNANCE` (1–6).
+  - **Tăng khả năng tiếp cận Dashboard cho lãnh đạo (`Admin`, `SpiritualDirector`, `ExecutiveBoard`, `BranchHead`):** Thêm nút nhanh `Dashboard` trên hero `Views/Home/Index.cshtml`; đưa `Dashboard` lên mục cấp 1 ngay dưới `Trang chủ` trên Desktop Sidebar (`Views/Shared/_Layout.cshtml`, bỏ khỏi `#collapseKhac`); đưa `Executive Dashboard` lên nhóm `Lối Tắt Nhanh` trong `Views/Shared/_LayoutMobileHeader.cshtml`; gỡ `"Dashboard"` khỏi switch arm `"GOVERNANCE"` trong `_Layout.cshtml` & `_LayoutMobileBottomNav.cshtml`.
+  - **Đồng bộ vai trò `ProbationaryTeacher` trong biến `isStaff`:** Bổ sung `User.IsInRole(UserRole.ProbationaryTeacher)` tại `_LayoutMobileHeader.cshtml`, `_LayoutMobileBottomNav.cshtml`, và `_Layout.cshtml`.
+  - **SQL Script (pgAdmin):** Tạo mới `script/20261222_FeaturePermissionRules_PromoteDashboardToCommon.sql` (idempotent, chuẩn PostgreSQL).
+  - **Unit Tests:** Mở rộng `tests/ManagerStudentCaltholic.Tests/FeatureNavigationCleanupTests.cs`.
+
+---
+
 ### Phiên cập nhật: Mục 2.1 — Dọn dẹp tính năng UI, Ẩn/Hiện theo mùa, Gom Hangfire & Gỡ chỉ mục cũ `StudentPlacementController`
 - **Thời gian cập nhật:** `2026-12-22T21:40:00+07:00`
 - **Nội dung chính:**

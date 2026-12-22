@@ -12,13 +12,13 @@
             "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
             "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
             "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
-            "Dashboard" or "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" => "GOVERNANCE",
+            "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" => "GOVERNANCE",
             _ => "COMMON"
         };
 
     bool isAuthenticated = User.Identity != null && User.Identity.IsAuthenticated;
     bool isLead = isAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard));
-    bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher)));
+    bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher) || User.IsInRole(UserRole.ProbationaryTeacher)));
     bool canViewGovernance = isLead || (isAuthenticated && User.IsInRole(UserRole.BranchHead));
 
     var fullName = User.FindFirst("FullName")?.Value ?? User.Identity?.Name ?? "";
