@@ -2,6 +2,19 @@
 
 ## Lịch sử Cập nhật (Changelog)
 
+### Phiên cập nhật: Mục 2.1 — Dọn dẹp tính năng UI, Ẩn/Hiện theo mùa, Gom Hangfire & Gỡ chỉ mục cũ `StudentPlacementController`
+- **Thời gian cập nhật:** `2026-12-22T21:40:00+07:00`
+- **Nội dung chính:**
+  - **Xác nhận xóa `StudentPlacementController`:** Controller cũ đã được gỡ bỏ từ commit `42fcf9b` (`SEC-01`, có unit test xác nhận); dọn sạch 4 chỉ mục lỗi thời còn sót trong `AI-Knowledge` (`PROJECT-INVENTORY.json`, `SOURCE-INVENTORY.md`, `FILE-INDEX.jsonl`, `SYMBOL-INDEX.jsonl`). Giữ nguyên `IStudentPlacementService` / `StudentPlacementService`.
+  - **Ẩn 3 thẻ Công khai Phụ huynh khỏi Dashboard nhân sự (`COMMON`):** Chuyển `COM_LOOKUP`, `COM_REGISTRATION`, `COM_REG_STATUS` sang token `GUEST` (chỉ hiển thị cho Khách chưa đăng nhập / vai trò `Parent`, ẩn cả với `Admin` trên Dashboard nhân sự). Bổ sung thanh liên kết gọn `"Xem cổng Phụ huynh"` tại `Views/Home/Index.cshtml`.
+  - **Xóa thẻ trùng `ACD_ATTENDANCE_DIRECT` (`ACADEMIC`):** Gỡ khỏi `FeatureNavigationService` (tự động xóa bản ghi cũ trong DB), đánh lại `SortOrder` 1–6 cho phân khu `ACADEMIC`, và bỏ nút trùng `"Điểm Danh"` trong `Views/Home/Guides/_GuideAcademic.cshtml`.
+  - **Cơ chế bật/ẩn theo mùa (`FeatureSeasonMode`):** Bổ sung `SeasonMode` (`ALWAYS | START_OF_YEAR | END_OF_YEAR | CUSTOM_RANGE`), `VisibleFromDate`, `VisibleToDate` trên `FeaturePermissionRule`, `ParishDbContext`, `FeatureNavigationService` (`ResolveSeasonalWindow`, `IsRuleInSeason`, `GetSeasonallyActiveFeatureCodesAsync`), `FeaturePermissionsController` và `Views/FeaturePermissions/Index.cshtml`. Áp dụng mặc định cho `COM_REGISTRATION`, `COM_REG_STATUS`, `SAC_ADMISSIONS` (`START_OF_YEAR`), `SAC_PROMOTION`, `GOV_ROTATION` (`END_OF_YEAR`) và đồng bộ ẩn/hiện trên Desktop Sidebar, Mobile Header và Guides.
+  - **Gom lối vào Hangfire vào `/Admin/Logs`:** Bỏ link `/Admin/Hangfire` khỏi dropdown Avatar trên topbar Desktop (`Views/Shared/_Layout.cshtml`), cập nhật nhãn link nhật ký và nổi bật nút **Quản Lý Hàng Đợi (Hangfire)** tại `Views/Logs/Index.cshtml`.
+  - **SQL Script (pgAdmin):** Tạo mới `script/20261222_FeaturePermissionRules_CleanupAndSeasonal.sql` (idempotent, chuẩn PostgreSQL).
+  - **Unit Tests:** Tạo mới `tests/ManagerStudentCaltholic.Tests/FeatureNavigationCleanupTests.cs`.
+
+---
+
 ### Phiên cập nhật: Đồng bộ `FEAT-EVT-POPUP`, `Upgrade Dashboard Admin`, `Desktop Sidebar` & `FEAT-P6-02` (`6e2b975..00c6049`)
 - **Thời gian cập nhật:** `2026-12-19T09:22:15+07:00`
 - **Commit mục tiêu:** `00c6049` (`fix button close inapp banner`)

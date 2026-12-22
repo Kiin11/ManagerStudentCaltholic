@@ -44,12 +44,12 @@
                 <i class="bi bi-terminal-plus text-danger me-2"></i>System Health Dashboard &amp; Nhật Ký Hệ Thống
             </h4>
             <p class="text-muted small mb-0">
-                Giám sát trạng thái PostgreSQL, Redis Cache, lưu lượng truy cập và điều tra lỗi Structured Logging (Serilog).
+                Giám sát trạng thái PostgreSQL, Redis Cache, hàng đợi tác vụ nền Hangfire, lưu lượng truy cập và điều tra lỗi Structured Logging (Serilog).
             </p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <a href="/Admin/Hangfire" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold">
-                <i class="bi bi-cpu me-1"></i> Hangfire Jobs Dashboard
+            <a href="/Admin/Hangfire" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold">
+                <i class="bi bi-cpu-fill me-1"></i> Quản Lý Hàng Đợi (Hangfire)
             </a>
             @if (!string.IsNullOrEmpty(Model.SelectedFile))
             {

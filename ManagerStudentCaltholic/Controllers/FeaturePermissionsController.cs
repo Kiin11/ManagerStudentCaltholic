@@ -2,6 +2,7 @@
 using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Models.ViewModels;
+using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +39,9 @@ namespace ManagerStudentCaltholic.Controllers
             var vm = new FeaturePermissionManageViewModel
             {
                 Rules = await _navService.GetAllRulesForManagementAsync(),
-                CurrentYearClasses = classes
+                CurrentYearClasses = classes,
+                CurrentAcademicYear = currentYear,
+                CurrentVietnamDate = VietnamTimeHelper.Today
             };
 
             return View(vm);

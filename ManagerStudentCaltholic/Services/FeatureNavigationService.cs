@@ -6,6 +6,7 @@ using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Models.ViewModels;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ManagerStudentCaltholic.Services
 {
@@ -13,13 +14,24 @@ namespace ManagerStudentCaltholic.Services
     {
         private readonly ParishDbContext _context;
         private readonly ILogger<FeatureNavigationService> _logger;
+        private readonly Func<DateTime> _todayProvider;
 
+        [ActivatorUtilitiesConstructor]
         public FeatureNavigationService(
             ParishDbContext context,
             ILogger<FeatureNavigationService> logger)
+            : this(context, logger, () => VietnamTimeHelper.Today)
+        {
+        }
+
+        public FeatureNavigationService(
+            ParishDbContext context,
+            ILogger<FeatureNavigationService> logger,
+            Func<DateTime> todayProvider)
         {
             _context = context;
             _logger = logger;
+            _todayProvider = todayProvider ?? (() => VietnamTimeHelper.Today);
         }
 
         public async Task EnsureDefaultRulesSeededAsync()
@@ -30,9 +42,9 @@ namespace ManagerStudentCaltholic.Services
             var defaults = new List<FeaturePermissionRule>
             {
                 // 1. Phân khu COMMON (Chung & Cổng Phụ huynh)
-                new() { FeatureCode = "COM_LOOKUP", MasterCode = "COMMON", DisplayName = "Tra Cứu Học Viên & Điểm Danh", Description = "Xem kết quả đi lễ, đi học từng ngày, bảng điểm & báo sai sót điểm danh", IconClass = "bi-search-heart-fill", TargetUrl = "/TraCuu", BadgeColor = "primary", AllowedRolesCsv = "ALL", SortOrder = 1 },
-                new() { FeatureCode = "COM_REGISTRATION", MasterCode = "COMMON", DisplayName = "Đăng Ký Tuyển Sinh Đầu Năm", Description = "Nộp hồ sơ đăng ký học Giáo lý trực tuyến cho thiếu nhi mới", IconClass = "bi-person-plus-fill", TargetUrl = "/PublicRegistration/Index", BadgeColor = "success", AllowedRolesCsv = "ALL", SortOrder = 2 },
-                new() { FeatureCode = "COM_REG_STATUS", MasterCode = "COMMON", DisplayName = "Tra Cứu Hồ Sơ Tuyển Sinh", Description = "Kiểm tra kết quả xét duyệt và lớp xếp cho hồ sơ đăng ký mới", IconClass = "bi-clipboard2-check-fill", TargetUrl = "/PublicRegistration/CheckStatus", BadgeColor = "info", AllowedRolesCsv = "ALL", SortOrder = 3 },
+                new() { FeatureCode = "COM_LOOKUP", MasterCode = "COMMON", DisplayName = "Tra Cứu Học Viên & Điểm Danh", Description = "Xem kết quả đi lễ, đi học từng ngày, bảng điểm & báo sai sót điểm danh", IconClass = "bi-search-heart-fill", TargetUrl = "/TraCuu", BadgeColor = "primary", AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken, SeasonMode = FeatureSeasonMode.Always, SortOrder = 1 },
+                new() { FeatureCode = "COM_REGISTRATION", MasterCode = "COMMON", DisplayName = "Đăng Ký Tuyển Sinh Đầu Năm", Description = "Nộp hồ sơ đăng ký học Giáo lý trực tuyến cho thiếu nhi mới", IconClass = "bi-person-plus-fill", TargetUrl = "/PublicRegistration/Index", BadgeColor = "success", AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken, SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 2 },
+                new() { FeatureCode = "COM_REG_STATUS", MasterCode = "COMMON", DisplayName = "Tra Cứu Hồ Sơ Tuyển Sinh", Description = "Kiểm tra kết quả xét duyệt và lớp xếp cho hồ sơ đăng ký mới", IconClass = "bi-clipboard2-check-fill", TargetUrl = "/PublicRegistration/CheckStatus", BadgeColor = "info", AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken, SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 3 },
                 new() { FeatureCode = "COM_ANNOUNCEMENTS", MasterCode = "COMMON", DisplayName = "Bảng Tin & Dặn Dò Giáo Xứ", Description = "Xem và đăng thông báo chung toàn xứ, theo khối hoặc theo lớp học", IconClass = "bi-megaphone-fill", TargetUrl = "/Announcements/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
                 new() { FeatureCode = "COM_PARENT_MSG", MasterCode = "COMMON", DisplayName = "Mẫu Tin Nhắn Phụ Huynh 1-Click", Description = "Sao chép nhanh tin nhắn báo vắng, nhắc nhở gửi Zalo Phụ huynh miễn phí", IconClass = "bi-chat-quote-fill", TargetUrl = "/ParentMessages/Index", BadgeColor = "secondary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
 
@@ -47,29 +59,37 @@ namespace ManagerStudentCaltholic.Services
                 // 3. Phân khu ACADEMIC (Học vụ & Bảng điểm)
                 new() { FeatureCode = "ACD_GRADEBOOK", MasterCode = "ACADEMIC", DisplayName = "Sổ Điểm Giáo Lý & Xét Duyệt Cuối Năm", Description = "Nhập điểm HK1, HK2 và bấm Xét Lên Lớp / Xét Bí Tích / Xét Tuyên Hứa", IconClass = "bi-journal-check", TargetUrl = "/Grades/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
                 new() { FeatureCode = "ACD_ATTENDANCE_SCORE_REVIEW", MasterCode = "ACADEMIC", DisplayName = "Xem Xét Điểm Chuyên Cần", Description = "Tổng hợp chuyên cần học kỳ, gợi ý công thức kết hợp, chạy thử Dry-run Redis và chốt điểm vào Sổ điểm", IconClass = "bi-clipboard-check-fill", TargetUrl = "/Grades/AttendanceScoreReview", BadgeColor = "warning", AllowedRolesCsv = "Admin,Teacher", SortOrder = 2 },
-                new() { FeatureCode = "ACD_ATTENDANCE_DIRECT", MasterCode = "ACADEMIC", DisplayName = "Điểm Danh Lớp", Description = "Mở trực tiếp Sổ điểm danh lớp học được phân công", IconClass = "bi-calendar2-check-fill", TargetUrl = "/Attendance/Index?classId={class_id}", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
-                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
-                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
-                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
-                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 7 },
+                new() { FeatureCode = "ACD_STUDENTS", MasterCode = "ACADEMIC", DisplayName = "Hồ Sơ Thiếu Nhi & In Thẻ QR", Description = "Quản lý danh sách thiếu nhi, sinh mã theo tên lớp (TS3A001) & in thẻ QR", IconClass = "bi-people-fill", TargetUrl = "/Students/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 3 },
+                new() { FeatureCode = "ACD_CLASSES", MasterCode = "ACADEMIC", DisplayName = "Quản Lý Lớp Học & Phân Công GLV", Description = "Danh sách các lớp Giáo lý, sĩ số, phân công Giáo lý viên đứng lớp", IconClass = "bi-mortarboard-fill", TargetUrl = "/Classes/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 4 },
+                new() { FeatureCode = "ACD_LESSON_PLANS", MasterCode = "ACADEMIC", DisplayName = "Kế Hoạch Bài Giảng & Giáo Án", Description = "Tải tài liệu bài giảng, phân phối chương trình học từng tuần", IconClass = "bi-calendar3-week-fill", TargetUrl = "/LessonPlans/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 5 },
+                new() { FeatureCode = "ACD_FACILITIES", MasterCode = "ACADEMIC", DisplayName = "Sơ Đồ Phòng Học & Cơ Sở Vật Chất", Description = "Sơ đồ phòng học các khu nhà, sĩ số thực tế và báo cáo sự cố thiết bị", IconClass = "bi-building-gear", TargetUrl = "/Facilities/Index", BadgeColor = "dark", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 6 },
 
                 // 4. Phân khu SACRAMENT (Bí tích & Kết chuyển)
                 new() { FeatureCode = "SAC_REGISTRY", MasterCode = "SACRAMENT", DisplayName = "Sổ Bộ Bí Tích Điện Tử", Description = "Quản lý sổ bộ Rửa Tội, Rước Lễ Lần Đầu, Thêm Sức, Tuyên Hứa Bao Đồng", IconClass = "bi-journal-bookmark-fill", TargetUrl = "/Sacraments/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead,Teacher,ProbationaryTeacher", SortOrder = 1 },
                 new() { FeatureCode = "SAC_EVALUATION", MasterCode = "SACRAMENT", DisplayName = "Tờ Trình Xét Duyệt Bí Tích Cha Xứ", Description = "Tổng hợp tờ trình từ các lớp RL2, TS3, BĐ3, DB4 để Cha Xứ phê duyệt", IconClass = "bi-award-fill", TargetUrl = "/Sacraments/Evaluation", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 2 },
-                new() { FeatureCode = "SAC_PROMOTION", MasterCode = "SACRAMENT", DisplayName = "Kết Chuyển Lên Lớp & Đổi Mã Năm Cũ", Description = "Xét lên lớp tự động và chuyển StudentCode gắn đuôi năm học cũ (_2526)", IconClass = "bi-arrow-up-right-circle-fill", TargetUrl = "/Promotion/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SortOrder = 3 },
-                new() { FeatureCode = "SAC_ADMISSIONS", MasterCode = "SACRAMENT", DisplayName = "Duyệt Hồ Sơ Tuyển Sinh Đầu Năm", Description = "Xét duyệt đơn đăng ký trực tuyến, xem Giấy Rửa Tội và tự động xếp lớp", IconClass = "bi-person-vcard-fill", TargetUrl = "/StudentRegistrations/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SortOrder = 4 },
+                new() { FeatureCode = "SAC_PROMOTION", MasterCode = "SACRAMENT", DisplayName = "Kết Chuyển Lên Lớp & Đổi Mã Năm Cũ", Description = "Xét lên lớp tự động và chuyển StudentCode gắn đuôi năm học cũ (_2526)", IconClass = "bi-arrow-up-right-circle-fill", TargetUrl = "/Promotion/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.EndOfYear, SortOrder = 3 },
+                new() { FeatureCode = "SAC_ADMISSIONS", MasterCode = "SACRAMENT", DisplayName = "Duyệt Hồ Sơ Tuyển Sinh Đầu Năm", Description = "Xét duyệt đơn đăng ký trực tuyến, xem Giấy Rửa Tội và tự động xếp lớp", IconClass = "bi-person-vcard-fill", TargetUrl = "/StudentRegistrations/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.StartOfYear, SortOrder = 4 },
 
                 // 5. Phân khu GOVERNANCE (Quản trị & Hệ thống)
                 new() { FeatureCode = "GOV_DASHBOARD", MasterCode = "GOVERNANCE", DisplayName = "Executive Dashboard Toàn Xứ", Description = "Biểu đồ chuyên cần theo khối, Heatmap vắng lễ dành cho Cha Xứ & BĐH", IconClass = "bi-speedometer2", TargetUrl = "/Dashboard/Index", BadgeColor = "primary", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard,BranchHead", SortOrder = 1 },
                 new() { FeatureCode = "GOV_USERS", MasterCode = "GOVERNANCE", DisplayName = "Quản Lý Tài Khoản & Nhân Sự GLV", Description = "Tạo tài khoản Giáo lý viên, nạp hàng loạt sau tuyên hứa và phân quyền", IconClass = "bi-person-gear", TargetUrl = "/Users/Index", BadgeColor = "success", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 2 },
-                new() { FeatureCode = "GOV_ROTATION", MasterCode = "GOVERNANCE", DisplayName = "Bàn Giao Nhiệm Kỳ & Trưởng Khối", Description = "Luân chuyển Trưởng khối và bàn giao vai trò Ban Điều Hành qua các năm", IconClass = "bi-person-badge-fill", TargetUrl = "/Governance/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SortOrder = 3 },
+                new() { FeatureCode = "GOV_ROTATION", MasterCode = "GOVERNANCE", DisplayName = "Bàn Giao Nhiệm Kỳ & Trưởng Khối", Description = "Luân chuyển Trưởng khối và bàn giao vai trò Ban Điều Hành qua các năm", IconClass = "bi-person-badge-fill", TargetUrl = "/Governance/Index", BadgeColor = "warning", AllowedRolesCsv = "Admin,SpiritualDirector,ExecutiveBoard", SeasonMode = FeatureSeasonMode.EndOfYear, SortOrder = 3 },
                 new() { FeatureCode = "GOV_FEATURE_PERMS", MasterCode = "GOVERNANCE", DisplayName = "Phân Quyền Nút Chức Năng (Master UI)", Description = "Cấu hình ẩn/hiện các nút nghiệp vụ theo Vai trò và theo từng Lớp học", IconClass = "bi-sliders2-vertical", TargetUrl = "/FeaturePermissions/Index", BadgeColor = "danger", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 4 },
                 new() { FeatureCode = "GOV_ACADEMIC_YEARS", MasterCode = "GOVERNANCE", DisplayName = "Quản Lý Niên Khóa Giáo Lý", Description = "Thiết lập năm học hiện hành và cấu hình khung thời gian năm học", IconClass = "bi-calendar3", TargetUrl = "/AcademicYears/Index", BadgeColor = "info", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 5 },
-                new() { FeatureCode = "GOV_SYSTEM_LOGS", MasterCode = "GOVERNANCE", DisplayName = "System Health & Nhật Ký Hệ Thống", Description = "Giám sát kết nối PostgreSQL/Redis, tra cứu Audit Log và lỗi hệ thống", IconClass = "bi-terminal-fill", TargetUrl = "/Admin/Logs", BadgeColor = "dark", AllowedRolesCsv = "Admin", SortOrder = 6 },
+                new() { FeatureCode = "GOV_SYSTEM_LOGS", MasterCode = "GOVERNANCE", DisplayName = "System Health & Nhật Ký Hệ Thống", Description = "Giám sát kết nối PostgreSQL/Redis, hàng đợi Hangfire, tra cứu Audit Log và lỗi hệ thống", IconClass = "bi-terminal-fill", TargetUrl = "/Admin/Logs", BadgeColor = "dark", AllowedRolesCsv = "Admin", SortOrder = 6 },
                 new() { FeatureCode = "GOV_POPUP_MANAGER", MasterCode = "GOVERNANCE", DisplayName = "Quản Trị Popup & Banner Sự Kiện", Description = "Thiết lập In-App Popup thông báo sự kiện và lịch đổi ảnh nền tự động theo Mùa/Tuần", IconClass = "bi-window-stack", TargetUrl = "/Admin/Popups", BadgeColor = "info", AllowedRolesCsv = "Admin,ExecutiveBoard", SortOrder = 7 }
             };
 
             bool changed = false;
+
+            // Loại bỏ thẻ trùng chức năng ACD_ATTENDANCE_DIRECT (đã có ATT_CLASS_BOOK trong phân khu ATTENDANCE)
+            if (existingMap.TryGetValue("ACD_ATTENDANCE_DIRECT", out var deprecatedAttendanceDirect))
+            {
+                _context.FeaturePermissionRules.Remove(deprecatedAttendanceDirect);
+                existingMap.Remove("ACD_ATTENDANCE_DIRECT");
+                changed = true;
+            }
+
             foreach (var rule in defaults)
             {
                 if (!existingMap.TryGetValue(rule.FeatureCode, out var existing))
@@ -97,19 +117,36 @@ namespace ManagerStudentCaltholic.Services
                             existing.UpdatedAt = DateTime.UtcNow;
                             changed = true;
                         }
-                    }
 
-                    if (rule.FeatureCode == "ACD_ATTENDANCE_DIRECT")
-                    {
-                        if (existing.TargetUrl != rule.TargetUrl || existing.SortOrder != 3 || !existing.IsEnabled)
+                        // Chuyển 3 thẻ Công khai Phụ huynh từ ALL sang GUEST cho bản ghi chưa cấu hình thủ công
+                        if ((rule.FeatureCode == "COM_LOOKUP" ||
+                             rule.FeatureCode == "COM_REGISTRATION" ||
+                             rule.FeatureCode == "COM_REG_STATUS") &&
+                            string.Equals(existing.AllowedRolesCsv, "ALL", StringComparison.OrdinalIgnoreCase))
                         {
-                            existing.TargetUrl = rule.TargetUrl;
-                            existing.SortOrder = 3;
-                            existing.IsEnabled = true;
+                            existing.AllowedRolesCsv = FeatureSeasonMode.GuestRoleToken;
+                            existing.UpdatedAt = DateTime.UtcNow;
+                            changed = true;
+                        }
+
+                        // Áp dụng chế độ hiển thị theo mùa mặc định cho các tính năng định kỳ chưa cấu hình thủ công
+                        if (rule.SeasonMode != FeatureSeasonMode.Always &&
+                            (string.IsNullOrWhiteSpace(existing.SeasonMode) ||
+                             string.Equals(existing.SeasonMode, FeatureSeasonMode.Always, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            existing.SeasonMode = rule.SeasonMode;
+                            existing.UpdatedAt = DateTime.UtcNow;
                             changed = true;
                         }
                     }
-                    else if (rule.MasterCode == "ACADEMIC" && existing.SortOrder != rule.SortOrder)
+
+                    if (rule.FeatureCode == "GOV_SYSTEM_LOGS" && existing.Description != rule.Description)
+                    {
+                        existing.Description = rule.Description;
+                        changed = true;
+                    }
+
+                    if (rule.MasterCode == "ACADEMIC" && existing.SortOrder != rule.SortOrder)
                     {
                         existing.SortOrder = rule.SortOrder;
                         changed = true;
@@ -265,13 +302,19 @@ namespace ManagerStudentCaltholic.Services
                 defaultClassId = firstClass?.Id;
             }
 
+            var today = _todayProvider().Date;
+            vm.SeasonallyActiveFeatureCodes = allEnabledRules
+                .Where(r => IsRuleInSeason(r, currentYear, today))
+                .Select(r => r.FeatureCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             foreach (var master in masterDefinitions)
             {
                 var rulesInMaster = allEnabledRules.Where(r => r.MasterCode == master.MasterCode).ToList();
 
                 foreach (var rule in rulesInMaster)
                 {
-                    if (!IsRuleVisibleForUser(rule, vm.IsAuthenticated, currentRole, isFullAccessRole, hasSacramentClass, hasHomeroomHeadClass, userClassIds))
+                    if (!IsRuleVisibleForUser(rule, vm.IsAuthenticated, currentRole, isFullAccessRole, hasSacramentClass, hasHomeroomHeadClass, userClassIds, currentYear, today))
                         continue;
 
                     // Thay thế tham số {class_id} động theo quyền lớp của tài khoản đang đăng nhập
@@ -280,12 +323,6 @@ namespace ManagerStudentCaltholic.Services
                     {
                         finalTargetUrl = defaultClassId.HasValue && defaultClassId.Value > 0
                             ? finalTargetUrl.Replace("{class_id}", defaultClassId.Value.ToString())
-                            : "/Attendance/Index";
-                    }
-                    else if (rule.FeatureCode == "ACD_ATTENDANCE_DIRECT")
-                    {
-                        finalTargetUrl = defaultClassId.HasValue && defaultClassId.Value > 0
-                            ? $"/Attendance/Index?classId={defaultClassId.Value}"
                             : "/Attendance/Index";
                     }
 
@@ -298,7 +335,8 @@ namespace ManagerStudentCaltholic.Services
                         IconClass = rule.IconClass,
                         TargetUrl = finalTargetUrl,
                         BadgeColor = rule.BadgeColor,
-                        SacramentClassesOnly = rule.SacramentClassesOnly
+                        SacramentClassesOnly = rule.SacramentClassesOnly,
+                        SeasonMode = rule.SeasonMode
                     });
                 }
 
@@ -337,6 +375,99 @@ namespace ManagerStudentCaltholic.Services
                 .ToListAsync();
         }
 
+        public async Task<HashSet<string>> GetSeasonallyActiveFeatureCodesAsync()
+        {
+            var rules = await _context.FeaturePermissionRules
+                .AsNoTracking()
+                .ToListAsync();
+
+            if (!rules.Any())
+            {
+                await EnsureDefaultRulesSeededAsync();
+                rules = await _context.FeaturePermissionRules
+                    .AsNoTracking()
+                    .ToListAsync();
+            }
+
+            var currentYear = await _context.AcademicYears
+                .AsNoTracking()
+                .FirstOrDefaultAsync(y => y.IsCurrent);
+
+            var today = _todayProvider().Date;
+            return rules
+                .Where(r => r.IsEnabled && IsRuleInSeason(r, currentYear, today))
+                .Select(r => r.FeatureCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
+        public static (DateTime? From, DateTime? To) ResolveSeasonalWindow(
+            string? seasonMode,
+            AcademicYear? currentYear,
+            DateTime? customFrom = null,
+            DateTime? customTo = null)
+        {
+            var mode = string.IsNullOrWhiteSpace(seasonMode)
+                ? FeatureSeasonMode.Always
+                : seasonMode.Trim().ToUpperInvariant();
+
+            if (mode == FeatureSeasonMode.Always)
+                return (null, null);
+
+            if (mode == FeatureSeasonMode.CustomRange)
+                return (customFrom?.Date, customTo?.Date);
+
+            if (mode == FeatureSeasonMode.StartOfYear)
+            {
+                if (customFrom.HasValue || customTo.HasValue)
+                    return (customFrom?.Date, customTo?.Date);
+
+                if (currentYear != null && currentYear.StartDate > DateTime.MinValue)
+                    return (currentYear.StartDate.Date.AddDays(-60), currentYear.StartDate.Date.AddDays(60));
+
+                return (null, null);
+            }
+
+            if (mode == FeatureSeasonMode.EndOfYear)
+            {
+                if (customFrom.HasValue || customTo.HasValue)
+                    return (customFrom?.Date, customTo?.Date);
+
+                if (currentYear != null && currentYear.EndDate > DateTime.MinValue)
+                    return (currentYear.EndDate.Date.AddDays(-60), currentYear.EndDate.Date.AddDays(60));
+
+                return (null, null);
+            }
+
+            return (null, null);
+        }
+
+        public static bool IsRuleInSeason(FeaturePermissionRule rule, AcademicYear? currentYear, DateTime today)
+        {
+            var date = today.Date;
+            var mode = string.IsNullOrWhiteSpace(rule.SeasonMode)
+                ? FeatureSeasonMode.Always
+                : rule.SeasonMode.Trim().ToUpperInvariant();
+
+            if (mode == FeatureSeasonMode.Always)
+                return true;
+
+            var (from, to) = ResolveSeasonalWindow(mode, currentYear, rule.VisibleFromDate, rule.VisibleToDate);
+
+            if (mode == FeatureSeasonMode.StartOfYear && !from.HasValue && !to.HasValue)
+                return date.Month is >= 7 and <= 10;
+
+            if (mode == FeatureSeasonMode.EndOfYear && !from.HasValue && !to.HasValue)
+                return date.Month is >= 4 and <= 7;
+
+            if (from.HasValue && date < from.Value)
+                return false;
+
+            if (to.HasValue && date > to.Value)
+                return false;
+
+            return true;
+        }
+
         public async Task<(bool Success, string Message)> UpdatePermissionRulesBatchAsync(
             List<SaveFeaturePermissionItemDto> items,
             string updatedBy,
@@ -352,6 +483,15 @@ namespace ManagerStudentCaltholic.Services
                 if (!rules.TryGetValue(item.Id, out var rule))
                     continue;
 
+                var normalizedSeasonMode = NormalizeSeasonMode(item.SeasonMode);
+                if (normalizedSeasonMode != FeatureSeasonMode.Always &&
+                    item.VisibleFromDate.HasValue &&
+                    item.VisibleToDate.HasValue &&
+                    item.VisibleToDate.Value.Date < item.VisibleFromDate.Value.Date)
+                {
+                    return (false, $"Tính năng \"{rule.DisplayName}\": Ngày kết thúc hiển thị phải lớn hơn hoặc bằng ngày bắt đầu.");
+                }
+
                 var roles = (item.AllowedRoles ?? new List<string>())
                     .Where(r => !string.IsNullOrWhiteSpace(r))
                     .Select(r => r.Trim())
@@ -365,6 +505,17 @@ namespace ManagerStudentCaltholic.Services
                     : item.SpecificClassIdsCsv.Trim();
                 rule.IsEnabled = item.IsEnabled;
                 rule.SortOrder = item.SortOrder;
+                rule.SeasonMode = normalizedSeasonMode;
+                if (normalizedSeasonMode == FeatureSeasonMode.Always)
+                {
+                    rule.VisibleFromDate = null;
+                    rule.VisibleToDate = null;
+                }
+                else
+                {
+                    rule.VisibleFromDate = item.VisibleFromDate?.Date;
+                    rule.VisibleToDate = item.VisibleToDate?.Date;
+                }
                 rule.UpdatedBy = updatedBy;
                 rule.UpdatedAt = DateTime.UtcNow;
             }
@@ -378,6 +529,18 @@ namespace ManagerStudentCaltholic.Services
             return (true, "Đã lưu cấu hình phân quyền hiển thị nút chức năng thành công!");
         }
 
+        private static string NormalizeSeasonMode(string? rawMode)
+        {
+            var mode = (rawMode ?? string.Empty).Trim().ToUpperInvariant();
+            return mode switch
+            {
+                FeatureSeasonMode.StartOfYear => FeatureSeasonMode.StartOfYear,
+                FeatureSeasonMode.EndOfYear => FeatureSeasonMode.EndOfYear,
+                FeatureSeasonMode.CustomRange => FeatureSeasonMode.CustomRange,
+                _ => FeatureSeasonMode.Always
+            };
+        }
+
         private static bool IsRuleVisibleForUser(
             FeaturePermissionRule rule,
             bool isAuthenticated,
@@ -385,8 +548,14 @@ namespace ManagerStudentCaltholic.Services
             bool isFullAccessRole,
             bool hasSacramentClass,
             bool hasHomeroomHeadClass,
-            HashSet<int> userClassIds)
+            HashSet<int> userClassIds,
+            AcademicYear? currentYear,
+            DateTime today)
         {
+            // Kiểm tra cửa sổ hiển thị theo mùa trước tiên (kể cả Admin cũng ẩn thẻ ngoài mùa trên Home Dashboard)
+            if (!IsRuleInSeason(rule, currentYear, today))
+                return false;
+
             // FEAT-P6-02 (Patch #3): Chỉ Admin và GLV Chủ nhiệm (Teacher có RoleInClass = HEAD) thấy nút Xem xét điểm Chuyên cần
             if (string.Equals(rule.FeatureCode, "ACD_ATTENDANCE_SCORE_REVIEW", StringComparison.OrdinalIgnoreCase))
             {
@@ -403,8 +572,16 @@ namespace ManagerStudentCaltholic.Services
             if (allowedRoles.Contains("ALL"))
                 return true;
 
+            bool isGuestAllowed = allowedRoles.Contains(FeatureSeasonMode.GuestRoleToken);
             if (!isAuthenticated)
-                return false;
+                return isGuestAllowed;
+
+            // Các thẻ chỉ dành cho Khách / Phụ huynh (GUEST) sẽ ẩn khỏi Dashboard của nhân sự (kể cả Admin)
+            if (allowedRoles.Count > 0 &&
+                allowedRoles.All(r => r.Equals(FeatureSeasonMode.GuestRoleToken, StringComparison.OrdinalIgnoreCase)))
+            {
+                return string.Equals(currentRole, UserRole.Parent, StringComparison.OrdinalIgnoreCase);
+            }
 
             if (currentRole == UserRole.Admin)
                 return true;

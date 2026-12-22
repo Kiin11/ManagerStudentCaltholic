@@ -799,6 +799,7 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasKey(r => r.Id);
                 entity.HasIndex(r => r.FeatureCode).IsUnique();
                 entity.HasIndex(r => new { r.MasterCode, r.IsEnabled, r.SortOrder });
+                entity.Property(r => r.SeasonMode).HasMaxLength(30).HasDefaultValue(FeatureSeasonMode.Always);
             });
 
             // FEAT-P5-01 (TASK-P5-01.1): Cấu hình Schema Lịch sử Tra cứu & Chế độ xem

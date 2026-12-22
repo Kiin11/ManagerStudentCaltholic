@@ -36,7 +36,6 @@
 | 22 | `ManagerStudentCaltholic/Controllers/PublicRegistrationController.cs` | PublicRegistrationController.cs | .cs | C# | ManagerStudentCaltholic | Lookup & Public Portal | Controllers | Complete (100%) | No | High |
 | 23 | `ManagerStudentCaltholic/Controllers/PwaController.cs` | PwaController.cs | .cs | C# | ManagerStudentCaltholic | Lookup & Public Portal | Controllers | Complete (100%) | No | High |
 | 24 | `ManagerStudentCaltholic/Controllers/SacramentsController.cs` | SacramentsController.cs | .cs | C# | ManagerStudentCaltholic | Sacrament & Promotion | Controllers | Complete (100%) | No | High |
-| 25 | `ManagerStudentCaltholic/Controllers/StudentPlacementController.cs` | StudentPlacementController.cs | .cs | C# | ManagerStudentCaltholic | Student & Class | Controllers | Complete (100%) | No | High |
 | 26 | `ManagerStudentCaltholic/Controllers/StudentRegistrationsController.cs` | StudentRegistrationsController.cs | .cs | C# | ManagerStudentCaltholic | Student & Class | Controllers | Complete (100%) | No | High |
 | 27 | `ManagerStudentCaltholic/Controllers/StudentsController.cs` | StudentsController.cs | .cs | C# | ManagerStudentCaltholic | Student & Class | Controllers | Complete (100%) | No | High |
 | 28 | `ManagerStudentCaltholic/Controllers/UsersController.cs` | UsersController.cs | .cs | C# | ManagerStudentCaltholic | Governance, Security & System | Controllers | Complete (100%) | No | High |

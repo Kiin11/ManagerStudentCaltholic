@@ -1423,6 +1423,9 @@
                                                            "SpecificClassIdsCsv",
                                                            "SortOrder",
                                                            "IsEnabled",
+                                                           "SeasonMode",
+                                                           "VisibleFromDate",
+                                                           "VisibleToDate",
                                                            "UpdatedBy",
                                                            "UpdatedAt"
                                                        ],
