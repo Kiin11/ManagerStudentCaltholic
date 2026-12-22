@@ -163,6 +163,9 @@
         btnToggleManual: document.getElementById('asrBtnToggleManual'),
         btnBatchCalc: document.getElementById('asrBtnBatchCalc'),
         manualPanel: document.getElementById('asrManualOverridePanel'),
+        manualClassScoreInput: document.getElementById('asrManualClassScoreInput'),
+        manualSunMassScoreInput: document.getElementById('asrManualSunMassScoreInput'),
+        manualThuBonusInput: document.getElementById('asrManualThuBonusInput'),
         manualScoreInput: document.getElementById('asrManualScoreInput'),
         manualNoteInput: document.getElementById('asrManualNoteInput'),
         btnSaveManual: document.getElementById('asrBtnSaveManual'),
@@ -1070,13 +1073,72 @@
         }
 
         if (els.breakdownText) els.breakdownText.textContent = calc.breakdown;
-        if (els.manualScoreInput && els.manualPanel?.classList.contains('d-none')) {
-            els.manualScoreInput.value = calc.suggestedScore.toFixed(decimals);
+        if (els.manualPanel?.classList.contains('d-none')) {
+            populateManualInputs(calc);
         }
 
         const preview = computePreviewAverage(st, calc.suggestedScore);
         if (els.previewAvg) els.previewAvg.textContent = preview.avg !== null ? preview.avg.toFixed(2) : '---';
         if (els.previewRank) els.previewRank.textContent = preview.rank;
+    }
+
+    function populateManualInputs(source) {
+        if (!source) return;
+        const decimals = Number(state.formula?.roundingDecimals) === 1 ? 1 : 2;
+        const includeSun = source.sundayMassIncluded !== false;
+        const clsVal = source.classAttendanceScore;
+        const sunVal = source.sundayMassAttendanceScore;
+        const thuVal = source.thursdayBonusScore;
+        const finalVal = source.finalDryRunScore !== undefined ? source.finalDryRunScore : source.suggestedScore;
+
+        if (els.manualClassScoreInput) {
+            els.manualClassScoreInput.value = clsVal !== null && clsVal !== undefined ? Number(clsVal).toFixed(2) : '';
+        }
+        if (els.manualSunMassScoreInput) {
+            els.manualSunMassScoreInput.disabled = !includeSun;
+            els.manualSunMassScoreInput.placeholder = includeSun ? '0.00' : 'Miễn';
+            els.manualSunMassScoreInput.value = includeSun && sunVal !== null && sunVal !== undefined ? Number(sunVal).toFixed(2) : '';
+        }
+        if (els.manualThuBonusInput) {
+            els.manualThuBonusInput.value = thuVal !== null && thuVal !== undefined ? Number(thuVal).toFixed(2) : '0.00';
+        }
+        if (els.manualScoreInput && finalVal !== null && finalVal !== undefined) {
+            els.manualScoreInput.value = Number(finalVal).toFixed(decimals);
+        }
+    }
+
+    function recalcManualFinalFromComponents() {
+        if (!state.lastCalc) return;
+        const includeSun = state.lastCalc.sundayMassIncluded !== false;
+        const clsRaw = els.manualClassScoreInput?.value;
+        const sunRaw = els.manualSunMassScoreInput?.value;
+        const thuRaw = els.manualThuBonusInput?.value;
+
+        const clsVal = clsRaw !== '' && clsRaw !== undefined ? clamp(Number(clsRaw), 0, 10) : null;
+        const sunVal = includeSun && sunRaw !== '' && sunRaw !== undefined ? clamp(Number(sunRaw), 0, 10) : null;
+        const thuVal = thuRaw !== '' && thuRaw !== undefined ? clamp(Number(thuRaw), 0, 5) : 0;
+
+        let avgBefore = null;
+        if (clsVal !== null && includeSun && sunVal !== null) {
+            avgBefore = roundAwayFromZero((clsVal + sunVal) / 2.0, 2);
+        } else if (clsVal !== null && !includeSun) {
+            avgBefore = clsVal;
+        } else if (clsVal !== null) {
+            avgBefore = clsVal;
+        } else if (includeSun && sunVal !== null) {
+            avgBefore = sunVal;
+        }
+
+        if (avgBefore !== null && els.manualScoreInput) {
+            const decimals = Number(state.formula?.roundingDecimals) === 1 ? 1 : 2;
+            const computed = clamp(roundAwayFromZero(avgBefore + thuVal, decimals), 0, 10);
+            els.manualScoreInput.value = computed.toFixed(decimals);
+
+            const st = getSelectedStudent();
+            const preview = computePreviewAverage(st, computed);
+            if (els.previewAvg) els.previewAvg.textContent = preview.avg !== null ? preview.avg.toFixed(2) : '---';
+            if (els.previewRank) els.previewRank.textContent = preview.rank;
+        }
     }
 
     function renderReviewQueue() {
@@ -1254,18 +1316,66 @@
         }
         let finalScore = state.lastCalc.suggestedScore;
         let manualNote = null;
+        let breakdown = state.lastCalc.breakdown;
+        let classScore = state.lastCalc.classAttendanceScore;
+        let sunMassScore = state.lastCalc.sundayMassAttendanceScore;
+        let avgBeforeBonus = state.lastCalc.attendanceAverageBeforeBonus;
+        let thuBonus = state.lastCalc.thursdayBonusScore || 0;
+        const includeSun = state.lastCalc.sundayMassIncluded !== false;
 
         if (isManual) {
+            const clsRaw = els.manualClassScoreInput?.value;
+            const sunRaw = els.manualSunMassScoreInput?.value;
+            const thuRaw = els.manualThuBonusInput?.value;
+
+            if (clsRaw !== '' && clsRaw !== undefined) {
+                classScore = Number(clsRaw);
+                if (isNaN(classScore) || classScore < 0 || classScore > 10) {
+                    showAlert('Điểm CC Đi học bắt buộc nằm trong khoảng [0.0, 10.0].', 'danger');
+                    return;
+                }
+            }
+            if (includeSun && sunRaw !== '' && sunRaw !== undefined) {
+                sunMassScore = Number(sunRaw);
+                if (isNaN(sunMassScore) || sunMassScore < 0 || sunMassScore > 10) {
+                    showAlert('Điểm CC Đi lễ CN bắt buộc nằm trong khoảng [0.0, 10.0].', 'danger');
+                    return;
+                }
+            } else if (!includeSun) {
+                sunMassScore = null;
+            }
+            if (thuRaw !== '' && thuRaw !== undefined) {
+                thuBonus = Number(thuRaw);
+                if (isNaN(thuBonus) || thuBonus < 0 || thuBonus > 5) {
+                    showAlert('Điểm cộng Lễ Thứ 5 bắt buộc nằm trong khoảng [0.0, 5.0].', 'danger');
+                    return;
+                }
+            } else {
+                thuBonus = 0;
+            }
+
             finalScore = Number(els.manualScoreInput?.value);
             manualNote = (els.manualNoteInput?.value || '').trim();
             if (isNaN(finalScore) || finalScore < 0 || finalScore > 10) {
-                showAlert('Điểm điều chỉnh tay bắt buộc nằm trong khoảng [0.0, 10.0].', 'danger');
+                showAlert('Điểm Chuyên cần chốt bắt buộc nằm trong khoảng [0.0, 10.0].', 'danger');
                 return;
             }
             if (!manualNote) {
                 showAlert('Vui lòng nhập ghi chú lý do ngoại lệ khi điều chỉnh tay.', 'warning');
                 return;
             }
+
+            if (classScore !== null && classScore !== undefined && includeSun && sunMassScore !== null && sunMassScore !== undefined) {
+                avgBeforeBonus = roundAwayFromZero((classScore + sunMassScore) / 2.0, 2);
+            } else if (classScore !== null && classScore !== undefined) {
+                avgBeforeBonus = roundAwayFromZero(classScore, 2);
+            }
+
+            const decimals = Number(state.formula?.roundingDecimals) === 1 ? 1 : 2;
+            const clsTxt = classScore !== null && classScore !== undefined ? classScore.toFixed(2) : '--';
+            const sunTxt = includeSun ? (sunMassScore !== null && sunMassScore !== undefined ? sunMassScore.toFixed(2) : '--') : 'Miễn';
+            const avgTxt = avgBeforeBonus !== null && avgBeforeBonus !== undefined ? avgBeforeBonus.toFixed(2) : '--';
+            breakdown = `[Sửa tay] CC Đi học: ${clsTxt} | CC Lễ CN: ${sunTxt} => TB: ${avgTxt} | Cộng Lễ T5: +${thuBonus.toFixed(2)} => Chuyên cần: ${finalScore.toFixed(decimals)}/10`;
         }
 
         try {
@@ -1279,14 +1389,14 @@
                 finalScore: finalScore,
                 isManualOverride: isManual,
                 manualNote: manualNote,
-                breakdown: state.lastCalc.breakdown,
+                breakdown: breakdown,
                 attendanceColumnWeight: state.attendanceColumnWeight || 2,
                 isAssumedWeight: state.isAssumedWeight,
-                classAttendanceScore: state.lastCalc.classAttendanceScore,
-                sundayMassAttendanceScore: state.lastCalc.sundayMassAttendanceScore,
-                attendanceAverageBeforeBonus: state.lastCalc.attendanceAverageBeforeBonus,
-                thursdayBonusScore: state.lastCalc.thursdayBonusScore || 0,
-                sundayMassIncluded: state.lastCalc.sundayMassIncluded !== false,
+                classAttendanceScore: classScore,
+                sundayMassAttendanceScore: sunMassScore,
+                attendanceAverageBeforeBonus: avgBeforeBonus,
+                thursdayBonusScore: thuBonus,
+                sundayMassIncluded: includeSun,
                 unexcusedRemindedOnTime: !!st.stats?.sundayClassUnexcusedRemindedOnTime
             });
 
@@ -1495,9 +1605,36 @@
         els.btnToggleManual?.addEventListener('click', () => {
             if (!els.manualPanel) return;
             els.manualPanel.classList.toggle('d-none');
-            if (!els.manualPanel.classList.contains('d-none') && state.lastCalc && els.manualScoreInput) {
-                const decimals = Number(state.formula?.roundingDecimals) === 1 ? 1 : 2;
-                els.manualScoreInput.value = state.lastCalc.suggestedScore.toFixed(decimals);
+            if (!els.manualPanel.classList.contains('d-none')) {
+                const st = getSelectedStudent();
+                const queued = st ? state.reviewQueue.find(q => Number(q.studentId) === Number(st.studentId)) : null;
+                if (queued && queued.isManualOverride) {
+                    populateManualInputs(queued);
+                    if (els.manualNoteInput) els.manualNoteInput.value = queued.manualNote || '';
+                } else if (st && st.hasExistingDbScore && st.existingDbClassScore !== null && st.existingDbClassScore !== undefined) {
+                    populateManualInputs({
+                        classAttendanceScore: st.existingDbClassScore,
+                        sundayMassAttendanceScore: st.existingDbSundayMassScore,
+                        thursdayBonusScore: st.existingDbThursdayBonusScore,
+                        suggestedScore: st.existingDbAttendanceScore,
+                        sundayMassIncluded: state.lastCalc ? state.lastCalc.sundayMassIncluded : true
+                    });
+                    if (els.manualNoteInput) els.manualNoteInput.value = st.existingDbManualNote || '';
+                } else {
+                    populateManualInputs(state.lastCalc);
+                }
+            }
+        });
+        [els.manualClassScoreInput, els.manualSunMassScoreInput, els.manualThuBonusInput].forEach(inp => {
+            inp?.addEventListener('input', recalcManualFinalFromComponents);
+        });
+        els.manualScoreInput?.addEventListener('input', () => {
+            const st = getSelectedStudent();
+            const val = Number(els.manualScoreInput.value);
+            if (!isNaN(val) && val >= 0 && val <= 10) {
+                const preview = computePreviewAverage(st, val);
+                if (els.previewAvg) els.previewAvg.textContent = preview.avg !== null ? preview.avg.toFixed(2) : '---';
+                if (els.previewRank) els.previewRank.textContent = preview.rank;
             }
         });
         els.btnSaveManual?.addEventListener('click', () => saveCurrentStudentToQueue(true));
@@ -1560,7 +1697,7 @@
                 const existingItem = state.reviewQueue.find(x => Number(x.studentId) === sid);
                 if (existingItem && existingItem.isManualOverride && els.manualPanel) {
                     els.manualPanel.classList.remove('d-none');
-                    if (els.manualScoreInput) els.manualScoreInput.value = Number(existingItem.finalDryRunScore).toFixed(2);
+                    populateManualInputs(existingItem);
                     if (els.manualNoteInput) els.manualNoteInput.value = existingItem.manualNote || '';
                 }
                 els.studentSelect?.scrollIntoView({ behavior: 'smooth', block: 'center' });

@@ -3,8 +3,8 @@
 > **Trạng thái:** `COMPLETED (4/4 Sub-tasks: TASK-ATT-08 → TASK-ATT-11)`  
 > **Phân hệ:** Học vụ & Sổ điểm (`Grades` / `Attendance`)  
 > **Nền tảng hỗ trợ:** Web App (Desktop) & Web Mobile (Mobile-First — kế thừa `@if (isMobile)`)  
-> **Bảng Database mới:** `AttendanceFormulaConfigs` (`PARISH_SAMPLE` / `CLASS_CUSTOM`)  
-> **SQL Script pgAdmin:** `script/20261222_AttendanceFormulaConfigs_SamplePreset.sql`
+> **Bảng Database mới:** `AttendanceFormulaConfigs` (`PARISH_SAMPLE` / `CLASS_CUSTOM`), `StudentAttendanceScoreDetails` (chi tiết điểm thành phần theo `StudentId`)  
+> **SQL Script pgAdmin:** `script/20261222_AttendanceFormulaConfigs_SamplePreset.sql`, `script/20261222_StudentAttendanceScoreDetails.sql`
 
 ---
 

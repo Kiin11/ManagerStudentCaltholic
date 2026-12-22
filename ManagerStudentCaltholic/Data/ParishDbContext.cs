@@ -79,6 +79,7 @@ namespace ManagerStudentCaltholic.Data
 
         // --- Attendance Formula Sample Preset & PDF (FEAT-ATT-SAMPLE) ---
         public DbSet<AttendanceFormulaConfig> AttendanceFormulaConfigs => Set<AttendanceFormulaConfig>();
+        public DbSet<StudentAttendanceScoreDetail> StudentAttendanceScoreDetails => Set<StudentAttendanceScoreDetail>();
 
         // --- In-App Event Popup Banner & Auto Background (FEAT-EVT-POPUP) ---
         public DbSet<InAppPopup> InAppPopups => Set<InAppPopup>();
@@ -1102,6 +1103,62 @@ namespace ManagerStudentCaltholic.Data
                 entity.Property(e => e.FriendlyName).HasMaxLength(255);
                 entity.Property(e => e.Xml).IsRequired();
                 entity.Property(e => e.CreatedAtUtc).HasDefaultValueSql("NOW()");
+            });
+
+            // FEAT-ATT-SAMPLE: Bảng phụ lưu chi tiết điểm thành phần chuyên cần (CC Đi học, CC Đi lễ CN, Cộng Lễ T5) gắn theo StudentId
+            modelBuilder.Entity<StudentAttendanceScoreDetail>(entity =>
+            {
+                entity.ToTable("StudentAttendanceScoreDetails");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.Student.IsDeleted);
+
+                entity.HasOne(e => e.Student)
+                      .WithMany()
+                      .HasForeignKey(e => e.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(e => e.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.GradeRecord)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeRecordId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ThursdayBonusScore).HasDefaultValue(0.00m);
+                entity.Property(e => e.SundayMassIncluded).HasDefaultValue(true);
+                entity.Property(e => e.UnexcusedRemindedOnTime).HasDefaultValue(false);
+                entity.Property(e => e.IsManualOverride).HasDefaultValue(false);
+                entity.Property(e => e.ManualNote).HasMaxLength(255);
+                entity.Property(e => e.BreakdownSummary).HasMaxLength(500);
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.StudentId, e.AcademicYearId, e.Semester })
+                      .IsUnique()
+                      .HasDatabaseName("UX_StudentAttendanceScoreDetails_Student_Year_Semester");
+
+                entity.HasIndex(e => new { e.ClassRoomId, e.AcademicYearId, e.Semester });
+                entity.HasIndex(e => e.EnrollmentId);
+                entity.HasIndex(e => e.GradeRecordId);
             });
         }
 

@@ -61,6 +61,7 @@ Mối liên hệ giữa C# Code và Database được xác nhận thông qua c�
 | `InAppPopup` | `InAppPopups` | `InAppPopups` | ORM Confirmed | `ParishDbContext.cs` (`InAppPopup.cs` `[Table("InAppPopups")]`) |
 | `InAppPopupBackgroundSchedule` | `InAppPopupBackgroundSchedules` | `InAppPopupBackgroundSchedules` | ORM Confirmed | `ParishDbContext.cs` (`InAppPopup.cs` `[Table("InAppPopupBackgroundSchedules")]`) |
 | `AttendanceFormulaConfig` | `AttendanceFormulaConfigs` | `AttendanceFormulaConfigs` | ORM Confirmed | `ParishDbContext.cs` (`ToTable("AttendanceFormulaConfigs")`; partial unique indexes cho `PARISH_SAMPLE` & `CLASS_CUSTOM`) |
+| `StudentAttendanceScoreDetail` | `StudentAttendanceScoreDetails` | `StudentAttendanceScoreDetails` | ORM Confirmed | `ParishDbContext.cs` (`ToTable("StudentAttendanceScoreDetails")`; unique `(StudentId, AcademicYearId, Semester)` lưu chi tiết CC Đi học, CC Đi lễ CN, Cộng Lễ T5 & chỉnh tay) |
 
 ## C. Database Context Configuration
 - Tất cả cấu hình Foreign Key, Index, Unique Constraint, Seed Data (`HasData`) và Default Values được khai báo theo chuẩn Fluent API trong phương thức `OnModelCreating` của lớp `ParishDbContext`.

@@ -433,6 +433,12 @@ namespace ManagerStudentCaltholic.Models.DTOs
         public string FullName { get; set; } = string.Empty;
         public string DisplayName { get; set; } = string.Empty;
         public decimal? ExistingDbAttendanceScore { get; set; }
+        public decimal? ExistingDbClassScore { get; set; }
+        public decimal? ExistingDbSundayMassScore { get; set; }
+        public decimal? ExistingDbThursdayBonusScore { get; set; }
+        public bool ExistingDbIsManualOverride { get; set; }
+        public string? ExistingDbManualNote { get; set; }
+        public bool ExistingDbUnexcusedRemindedOnTime { get; set; }
         public bool HasExistingDbScore { get; set; }
         public bool IsInReviewQueue { get; set; }
         public StudentAttendanceCountersDto Stats { get; set; } = new();

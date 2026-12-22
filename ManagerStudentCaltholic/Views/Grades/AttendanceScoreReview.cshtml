@@ -454,24 +454,47 @@
                 </div>
             </div>
 
-            <!-- Khung Sửa tay (ẩn mặc định) -->
+            <!-- Khung Sửa tay từng cột thành phần (ẩn mặc định) -->
             <div id="asrManualOverridePanel" class="border-top border-warning-subtle mt-3 pt-3 d-none">
-                <div class="row g-2 align-items-end">
+                <div class="small fw-bold text-dark mb-2">
+                    <i class="bi bi-sliders text-warning-emphasis me-1"></i>Điều chỉnh tay từng cột thành phần (lưu chi tiết vào bảng phụ <code>StudentAttendanceScoreDetails</code> theo <code>StudentId</code>)
+                </div>
+                <div class="row g-2 mb-2">
                     <div class="col-md-3 col-6">
-                        <label for="asrManualScoreInput" class="form-label small fw-semibold mb-1">Điểm điều chỉnh tay (0.0 – 10.0)</label>
-                        <input type="number" id="asrManualScoreInput" class="form-control form-control-sm asr-touch-44"
-                               min="0" max="10" step="0.1" />
+                        <label for="asrManualClassScoreInput" class="form-label small fw-semibold mb-1">CC Đi học (0–10)</label>
+                        <input type="number" id="asrManualClassScoreInput" class="form-control form-control-sm asr-touch-44"
+                               min="0" max="10" step="0.25" placeholder="0.00" />
                     </div>
-                    <div class="col-md-6 col-6">
+                    <div class="col-md-3 col-6">
+                        <label for="asrManualSunMassScoreInput" class="form-label small fw-semibold mb-1">CC Đi lễ CN (0–10)</label>
+                        <input type="number" id="asrManualSunMassScoreInput" class="form-control form-control-sm asr-touch-44"
+                               min="0" max="10" step="0.25" placeholder="Miễn" />
+                    </div>
+                    <div class="col-md-3 col-6">
+                        <label for="asrManualThuBonusInput" class="form-label small fw-semibold mb-1">Cộng Lễ T5 (0–5)</label>
+                        <input type="number" id="asrManualThuBonusInput" class="form-control form-control-sm asr-touch-44"
+                               min="0" max="5" step="0.25" placeholder="0.00" />
+                    </div>
+                    <div class="col-md-3 col-6">
+                        <label for="asrManualScoreInput" class="form-label small fw-semibold mb-1">Chuyên cần chốt (0–10)</label>
+                        <input type="number" id="asrManualScoreInput" class="form-control form-control-sm asr-touch-44 fw-bold border-primary"
+                               min="0" max="10" step="0.05" />
+                    </div>
+                </div>
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-9 col-12">
                         <label for="asrManualNoteInput" class="form-label small fw-semibold mb-1">Lý do ngoại lệ (*)</label>
                         <input type="text" id="asrManualNoteInput" class="form-control form-control-sm asr-touch-44"
-                               maxlength="255" placeholder="VD: Bị ốm có đơn xác nhận của phụ huynh..." />
+                               maxlength="255" placeholder="VD: Bị ốm có đơn xác nhận của phụ huynh / bổ sung phiếu đi lễ..." />
                     </div>
                     <div class="col-md-3 col-12">
                         <button type="button" id="asrBtnSaveManual" class="btn btn-sm btn-success rounded-pill w-100 asr-touch-44 fw-semibold">
                             <i class="bi bi-check2-circle me-1"></i> Lưu điểm sửa tay
                         </button>
                     </div>
+                </div>
+                <div class="form-text small mt-1">
+                    Khi chỉnh <strong>CC Đi học</strong>, <strong>CC Đi lễ CN</strong> hoặc <strong>Cộng Lễ T5</strong>, hệ thống tự tính lại <strong>Chuyên cần chốt</strong> (vẫn có thể sửa trực tiếp ô Chuyên cần chốt nếu cần).
                 </div>
             </div>
         </div>
