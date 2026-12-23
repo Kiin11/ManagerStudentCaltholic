@@ -6,6 +6,22 @@
                        ?? Model.Masters.FirstOrDefault();
     ViewData["Title"] = activeMaster != null ? activeMaster.Title : "Không Gian Giáo Lý";
     var deviceCtx = Model.DeviceStudentContext;
+    bool isMobile = Context.Request.IsMobileDevice();
+
+    var displayFeatures = activeMaster?.Features.ToList()
+        ?? new List<ManagerStudentCaltholic.Models.ViewModels.FeatureActionCardDto>();
+
+    if (isMobile && activeMaster?.MasterCode == "ACADEMIC")
+    {
+        var mobileAttendanceBook = Model.Masters
+            .FirstOrDefault(m => m.MasterCode == "ATTENDANCE")
+            ?.Features.FirstOrDefault(f => f.FeatureCode == "ATT_CLASS_BOOK");
+
+        if (mobileAttendanceBook != null && !displayFeatures.Any(f => f.FeatureCode == "ATT_CLASS_BOOK"))
+        {
+            displayFeatures.Insert(0, mobileAttendanceBook);
+        }
+    }
 
     string guidePartialPath = Model.ActiveMasterCode switch
     {
@@ -275,16 +291,16 @@
     }
 
     <!-- 2. BÀN LÀM VIỆC NHANH: CÁC TÁC VỤ THUỘC PHÂN KHU MASTER ĐANG CHỌN TRÊN TOPBAR -->
-    @if (activeMaster != null && activeMaster.Features.Any())
+    @if (activeMaster != null && displayFeatures.Any())
     {
-        var featureGroups = activeMaster.Features
+        var featureGroups = displayFeatures
             .GroupBy(f => f.GroupTitle ?? string.Empty)
             .ToList();
 
         <div class="mb-4">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h6 class="fw-bold text-uppercase text-secondary mb-0" style="letter-spacing: 0.04em; font-size: 0.8rem;">
-                    <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Công Cụ Tác Nghiệp Nhanh (@activeMaster.Features.Count chức năng)
+                    <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Công Cụ Tác Nghiệp Nhanh (@displayFeatures.Count chức năng)
                 </h6>
                 <small class="text-muted d-none d-sm-inline">Bấm vào thẻ bất kỳ để mở trực tiếp chức năng</small>
             </div>

@@ -7,14 +7,16 @@
 
     string currentMaster = !string.IsNullOrEmpty(activeMasterQuery)
         ? activeMasterQuery
-        : currentCtrl switch
-        {
-            "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
-            "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
-            "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
-            "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" => "GOVERNANCE",
-            _ => "COMMON"
-        };
+        : (currentCtrl == "Attendance" && currentAct == "Index")
+            ? "ACADEMIC"
+            : currentCtrl switch
+            {
+                "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
+                "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
+                "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
+                "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" => "GOVERNANCE",
+                _ => "COMMON"
+            };
 
     bool isAuthenticated = User.Identity != null && User.Identity.IsAuthenticated;
     bool isLead = isAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard));

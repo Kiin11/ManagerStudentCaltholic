@@ -566,6 +566,51 @@ public class FeatureNavigationCleanupTests
         Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Logs", "Index.cshtml")));
     }
 
+    [Fact]
+    public void Layouts_ShowAttendanceBookLink_InAttendanceSectionOnly()
+    {
+        var repoRoot = FindRepoRoot();
+        var layoutContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_Layout.cshtml"));
+        var mobileHeaderContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileHeader.cshtml"));
+
+        var attendanceStart = layoutContent.IndexOf("id=\"collapseDiemDanh\"", StringComparison.Ordinal);
+        var academicStart = layoutContent.IndexOf("id=\"collapseHocVu\"", StringComparison.Ordinal);
+        var systemStart = layoutContent.IndexOf("id=\"collapseHeThong\"", StringComparison.Ordinal);
+
+        Assert.True(attendanceStart > 0 && academicStart > attendanceStart && systemStart > academicStart);
+
+        var attendanceSection = layoutContent.Substring(attendanceStart, academicStart - attendanceStart);
+        var academicSection = layoutContent.Substring(academicStart, systemStart - academicStart);
+
+        Assert.Contains("asp-controller=\"Attendance\" asp-action=\"Index\"", attendanceSection);
+        Assert.Contains("Sổ Điểm Danh", attendanceSection);
+        Assert.DoesNotContain("asp-controller=\"Attendance\" asp-action=\"Index\"", academicSection);
+
+        Assert.Contains("asp-controller=\"Attendance\" asp-action=\"Index\"", mobileHeaderContent);
+        Assert.Contains("Sổ Điểm Danh", mobileHeaderContent);
+    }
+
+    [Fact]
+    public void Mobile_ShowsAttendanceBook_InAcademicTab_AndHighlightsBottomNav()
+    {
+        var repoRoot = FindRepoRoot();
+        var homeIndexContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Home", "Index.cshtml"));
+        var mobileBottomContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileBottomNav.cshtml"));
+        var layoutContent = File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_Layout.cshtml"));
+
+        Assert.Contains("IsMobileDevice()", homeIndexContent);
+        Assert.Contains("ATT_CLASS_BOOK", homeIndexContent);
+        Assert.Contains("activeMaster?.MasterCode == \"ACADEMIC\"", homeIndexContent);
+
+        Assert.Contains("currentCtrl == \"Attendance\" && currentAct == \"Index\"", mobileBottomContent);
+        Assert.Contains("\"ACADEMIC\"", mobileBottomContent);
+
+        var academicStart = layoutContent.IndexOf("id=\"collapseHocVu\"", StringComparison.Ordinal);
+        var systemStart = layoutContent.IndexOf("id=\"collapseHeThong\"", StringComparison.Ordinal);
+        var academicSection = layoutContent.Substring(academicStart, systemStart - academicStart);
+        Assert.DoesNotContain("asp-controller=\"Attendance\" asp-action=\"Index\"", academicSection);
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

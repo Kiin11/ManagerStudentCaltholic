@@ -353,12 +353,21 @@
                                 @if (isStaff)
                                 {
                                     var isScanQrActive = currentCtrl == "Attendance" && currentAct == "ScanQr";
+                                    var isAttendanceBookActive = currentCtrl == "Attendance" && currentAct == "Index";
                                     <li class="yt-tree-item">
                                         <a class="yt-tree-link yt-accent-emerald @(isScanQrActive ? "active" : "")"
                                            asp-controller="Attendance" asp-action="ScanQr"
                                            title="Quét QR Điểm Danh">
                                             <span class="yt-nav-icon"><i class="bi bi-qr-code-scan"></i></span>
                                             <span class="yt-nav-label">Quét QR Điểm Danh</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-emerald @(isAttendanceBookActive ? "active" : "")"
+                                           asp-controller="Attendance" asp-action="Index"
+                                           title="Sổ Điểm Danh">
+                                            <span class="yt-nav-icon"><i class="bi @(isAttendanceBookActive ? "bi-calendar2-check-fill" : "bi-calendar2-check")"></i></span>
+                                            <span class="yt-nav-label">Sổ Điểm Danh</span>
                                         </a>
                                     </li>
                                 }
