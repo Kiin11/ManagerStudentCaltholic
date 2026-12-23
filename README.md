@@ -1,133 +1,165 @@
-# ManagerStudentCatholic
+# ManagerStudentCaltholic
 
-Tài liệu hướng dẫn quản lý Database Migration với Entity Framework Core và quy trình đóng gói / triển khai Docker Image qua GitHub Container Registry (GHCR).
+**Hệ thống Quản lý Thiếu Nhi Thánh Thể — Giáo xứ Phú Trung**  
+Ứng dụng web monolith xây dựng trên **.NET 8 / ASP.NET Core MVC (C# 12)**, sử dụng PostgreSQL, Redis, Hangfire, PWA/IndexedDB và lưu trữ đám mây Google Drive.
+
+> **Tách biệt kho mã nguồn & hạ tầng:** Kho này chỉ chứa **source code ứng dụng & `Dockerfile`**. Toàn bộ cấu hình triển khai Production/Staging (`docker-compose.yml`, Nginx, `.env`, bộ 6 script vận hành) được quản lý riêng trong kho private **`parish-infra-config`**.
 
 ---
 
-## 1. Quản lý Migration (EF Core)
+## 1. Các phân hệ chính
 
-> **Lưu ý:** Mở **Developer PowerShell** (hoặc Terminal) tại thư mục chứa dự án trước khi chạy các lệnh bên dưới.
+- **Quản lý Hồ sơ & Lớp học:** Lý lịch thiếu nhi, phân bổ lớp theo niên khóa, kết chuyển năm học & lưu vết mã cũ (`StudentCodeHistories`), import/export Excel.
+- **Điểm danh QR tốc độ cao & Offline-first:** Quét QR nạp vào Redis (`O(1)`) kết hợp Write-Behind / Write-Through xuống PostgreSQL, hỗ trợ PWA offline qua IndexedDB, đồng bộ idempotent và giải quyết khiếu nại điểm danh.
+- **Học vụ & Sổ điểm:** Cấu hình cột điểm động, công thức tính điểm qua `NCalc`, mẫu chấm điểm chuyên cần, xếp loại và xét lên lớp.
+- **Sổ bộ Bí tích (Sacraments):** Theo dõi 4 mốc Bí tích (Rửa tội, Rước lễ lần đầu, Thêm sức, Bao đồng) và tạo tờ trình phê duyệt.
+- **Chiến dịch Đi Lễ (Mass Campaigns):** Theo dõi chuỗi đi lễ liên tục (Streak) theo đợt thi đua phụng vụ.
+- **Cổng Tra cứu Công khai (`/TraCuu`) & Tra cứu 360° Nội bộ (`/Home/Index`):** Phụ huynh tra cứu chuyên cần, gửi đơn xin phép/báo sai sót; GLV/BĐH tra cứu nhanh 4 chế độ xem với cache Redis 5 phút.
+- **In-App Popup Banner & Đổi ảnh nền:** Lập lịch banner theo tuần/mùa (UTC+7), đồng bộ cache ảnh về đĩa cục bộ hàng ngày.
+- **Giao diện Đa nền tảng (Mobile-First UI & PWA):** Tự động rẽ nhánh `@if (isMobile)` phía server, Bottom Nav 5 phân khu, hỗ trợ Safe Area Inset iOS/Android và cài đặt PWA.
+- **Lưu trữ Đám mây Google Drive & Backjob Log:** Upload Resumable (hỗ trợ OAuth2 Refresh Token hoặc Service Account JSON), tối ưu ảnh WebP (`SixLabors.ImageSharp`), nén GZip & đẩy log Serilog định kỳ lên Drive, fallback an toàn xuống `PrivateUploads/cloud_fallback`.
+- **Quản trị, Phân quyền & Giám sát:** Phân quyền theo vai trò (`Admin`, `SpiritualDirector`, `ExecutiveBoard`, `BranchHead`, `Teacher`, `ProbationaryTeacher`), phân quyền động (`FeaturePermissionRules`), Hangfire Dashboard (`/Admin/Hangfire`), Healthcheck (`/health`) và Audit Log.
 
-### 1.1. Tạo bản migration mới (Add Migration)
+---
 
-Lệnh này dùng để tạo bản ghi nhận thay đổi mới của model/database schema:
+## 2. Công nghệ cốt lõi
+
+| Tầng | Công nghệ / Thư viện |
+|---|---|
+| **Runtime & Web** | .NET 8 (`net8.0`), C# 12, ASP.NET Core MVC & Razor Views |
+| **Database & ORM** | PostgreSQL + Entity Framework Core 8 (`Npgsql.EntityFrameworkCore.PostgreSQL`) |
+| **Caching & Resilience** | Redis (`StackExchange.Redis`) + Circuit Breaker 30s tự fallback `IMemoryCache` |
+| **Background Jobs** | Hangfire (`Hangfire.PostgreSql`) + `BackgroundService` |
+| **Logging** | Serilog (Console + rolling file + upload GZip lên Google Drive) |
+| **Frontend & PWA** | Bootstrap 5.3, Bootstrap Icons, Vanilla JS, `Html5Qrcode`, IndexedDB, Chart.js |
+| **Cloud & Tiện ích** | `Google.Apis.Drive.v3`, `SixLabors.ImageSharp`, `ClosedXML`, `QRCoder`, `NCalc`, `PdfPig` |
+| **Deployment** | Docker (`aspnet:8.0-alpine`, `< 250 MB` mục tiêu), GHCR, Docker Compose, Nginx |
+
+---
+
+## 3. Chạy & Phát triển cục bộ (Local Development)
+
+> **Bảo mật:** Không bao giờ commit `appsettings.Development.json`, mật khẩu DB, JWT Secret, hoặc token Google Drive lên Git.
 
 ```powershell
+# Khôi phục package & build
+dotnet restore
+dotnet build
+
+# Chạy ứng dụng ở môi trường Development
+dotnet run --project ManagerStudentCaltholic
+
+# Chạy unit/integration tests
+dotnet test
+```
+
+---
+
+## 4. Quản lý Database Migration (EF Core) & SQL Scripts (`script/`)
+
+### 4.1. EF Core Migration
+
+```powershell
+# Tạo bản migration mới
 dotnet ef migrations add <TenMigration> --project ManagerStudentCaltholic
+
+# Cách 1: Cập nhật DB bằng connection string chỉ định trực tiếp
+dotnet ef database update --project ManagerStudentCaltholic --connection "<connection_string>"
+
+# Cách 2: Cập nhật DB theo appsettings.Development.json cục bộ
+dotnet ef database update --project ManagerStudentCaltholic
 ```
 
-### 1.2. Cập nhật vào Database (Database Update)
+### 4.2. Quy chuẩn SQL Script trong thư mục `script/`
 
-Có hai cách để áp dụng migration vào cơ sở dữ liệu:
-
-* **Cách 1: Chỉ định trực tiếp chuỗi kết nối (Connection String)**
-  ```powershell
-  dotnet ef database update --project ManagerStudentCaltholic --connection "<connection_string>"
-  ```
-
-* **Cách 2: Sử dụng chuỗi kết nối mặc định trong cấu hình cục bộ (`appsettings.Development.json`, không commit lên Git)**
-  ```powershell
-  dotnet ef database update --project ManagerStudentCaltholic
-  ```
+- **Tên file:** `{yyyyMMdd}_{TenBang_Hoac_ChucNang}.sql` (ví dụ: `20261120_Users_Classes_Students_Phase6.sql`).
+- **Tương thích PostgreSQL / pgAdmin:** Chạy trực tiếp được trên pgAdmin Query Tool (không dùng meta-command `psql` như `\c`, `\i`, `\set`), ưu tiên idempotent (`IF NOT EXISTS`, `DO $$ BEGIN ... END $$;`), đặt định danh EF Core trong ngoặc kép `"..."`.
 
 ---
 
-## 2. Đóng gói Docker Image & Triển khai (GHCR Immutable Image Workflow)
+## 5. Chuẩn đặt tên Docker Image & Quy trình Build / Push (GHCR)
 
-Kho mã nguồn này chỉ chứa **source code ứng dụng & Dockerfile**. Toàn bộ cấu hình triển khai Production (`docker-compose.yml`, Nginx, `.env`, script deploy/rollback) được tách sang kho riêng tư `parish-infra-config`.
+Theo dõi lịch sử build & deploy tại `So_Quan_Ly_Docker_Image_QLGL.xlsx` (worksheet **`Image Build Log 2027`**).
 
-- **Chuẩn đặt tên Tag Image:**
-  - Bản phát hành thường: `{name}-v1.{yy}.{phase}.{number}` (ví dụ: `parish-app-v1.26.inf.1`)
-  - Bản vá lỗi (Hotfix): `{name}-v1.{yy}.{phase}-{hotfix}.{number}` (ví dụ: `parish-app-v1.26.5-hf1.2`)
-  - Full OCI Ref: `ghcr.io/kiin11/parish-app:<TAG>`
+### 5.1. Quy chuẩn Tag mới (`parish-app`)
 
-### Cách 1: Build & Push tự động bằng GitHub Actions (Không cần cài Docker trên máy)
+- **Repository OCI:** `ghcr.io/kiin11/parish-app:<TAG>`
+- **Bản chính (Main Release):** `parish-app:{YY}.{MM}.{v-main}` — ví dụ: `26.12.1`, `27.01.1`
+- **Bản cập nhật chuyên biệt (Patch):** `parish-app:{YY}.{MM}.{v-main}.{type}.{v-sau}` — ví dụ: `27.01.1.sec.1`, `27.01.1.hf.1`
+  - `YY`: 2 số cuối năm; `MM`: tháng `01`–`12`; `v-main`: tăng từ `1`, reset mỗi tháng mới.
+  - `{type}` (nếu gộp nhiều mục đích, chọn 1 mã theo thứ tự ưu tiên): **`sec` > `hf` > `perf` > `inf`**.
+  - `v-sau`: tăng từ `1`, reset về `1` khi đổi `v-main` hoặc đổi `{type}`.
+- **Regex validate tag:**
+  ```regex
+  ^[0-9]{2}\.(0[1-9]|1[0-2])\.[1-9][0-9]*(\.(hf|sec|perf|inf)\.[1-9][0-9]*)?$
+  ```
+- **Sắp xếp phiên bản trong shell:** Luôn dùng `sort -V` (không dùng `sort` theo bảng chữ cái).
 
-Mở tab **Actions** trên GitHub -> chọn workflow **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow** và nhập `phase`, `hotfix` (nếu có), `number`.
+### 5.2. Build & Push lên GHCR
 
-### Cách 2: Build & Push từ máy cục bộ (Local Script)
+**Cách 1 — Docker CLI trực tiếp (chuẩn tag mới):**
 
 ```powershell
-# Kiểm tra tag và lệnh build (Dry-Run, không cần Docker)
-powershell -File scripts/build-push.ps1 -Phase inf -Number 1 -DryRun
+# Đăng nhập GHCR (PAT cần scope write:packages)
+$env:GHCR_PAT | docker login ghcr.io -u kiin11 --password-stdin
 
-# Build linux/amd64 và đẩy lên GHCR
-powershell -File scripts/build-push.ps1 -Phase inf -Number 1 -Push
+# Build linux/amd64 và đẩy lên GHCR (ví dụ bản 27.01.1)
+docker build --platform linux/amd64 -f ManagerStudentCaltholic/Dockerfile -t ghcr.io/kiin11/parish-app:27.01.1 .
+docker push ghcr.io/kiin11/parish-app:27.01.1
+
+# Ví dụ bản hotfix 27.01.1.hf.1
+docker build --platform linux/amd64 -f ManagerStudentCaltholic/Dockerfile -t ghcr.io/kiin11/parish-app:27.01.1.hf.1 .
+docker push ghcr.io/kiin11/parish-app:27.01.1.hf.1
 ```
+
+**Cách 2 — GitHub Actions & Local Script có sẵn:**
+
+- GitHub Actions: tab **Actions** -> **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow**.
+- Local Script: `scripts/build-push.ps1` (Windows) hoặc `scripts/build-push.sh` (Linux/macOS/WSL).
+
+> **Lưu ý:** Workflow `.github/workflows/build-push-ghcr.yml` và `scripts/build-push.{ps1,sh}` hiện vẫn dùng bộ tham số kiểu cũ (`phase`, `hotfix`, `number`). Khi cần tạo tag theo chuẩn mới (`27.01.1`, `27.01.1.hf.1`), ưu tiên dùng lệnh **Cách 1** cho đến khi workflow/script build được cập nhật tương ứng.
+
+### 5.3. Triển khai & Vận hành trên Azure VM (`parish-infra-config`)
+
+Thực hiện tại thư mục `parish-infra-config` trên máy chủ Azure:
 
 ```bash
-# Linux / macOS / WSL
-./scripts/build-push.sh --phase inf --number 1 --push
+# Deploy tag mới (tự validate regex, backup, pull, swap dotnet_app, check /health, auto-rollback nếu lỗi)
+./scripts/deploy.sh 27.01.1
+./scripts/deploy.sh 27.01.1.hf.1
+
+# Rollback nhanh (< 30s) về bản DEPLOY/MIGRATE liền trước hoặc tag chỉ định
+./scripts/rollback.sh
+./scripts/rollback.sh 27.01.1
+
+# Dọn dẹp image cũ theo retention policy (xem trước bằng --dry-run)
+./scripts/prune-images.sh --dry-run
+./scripts/prune-images.sh
 ```
 
-### Triển khai lên máy chủ Azure VM
+> **An toàn dữ liệu:** Tuyệt đối **không** chạy `docker system prune --volumes` trên Production.
 
-Chạy tại thư mục `parish-infra-config` trên máy chủ Azure (tên service Docker Compose chuẩn hóa là `dotnet_app`):
+---
 
-```bash
-./scripts/deploy.sh parish-app-v1.26.inf.1
-# Hoặc thủ công sau khi cập nhật APP_IMAGE_TAG trong .env:
-# docker compose pull dotnet_app && docker compose up -d --no-deps dotnet_app
-```
+## 6. Hợp đồng Hạ tầng & Bảo mật Production (`parish-infra-config`)
 
-### Publish & Triển khai bản vá lỗi (Hotfix)
+- **Service Compose chuẩn:** `dotnet_app` (`container_name: parish_app`), cổng nội bộ `8080` (`ASPNETCORE_HTTP_PORTS=8080`), non-root `$APP_UID` (`1654`).
+- **Endpoint Healthcheck:** `GET /health` (miễn trừ rate limit, dùng cho Docker `HEALTHCHECK`, Nginx và `deploy.sh`/`rollback.sh`).
+- **Volumes & bind mounts bắt buộc:**
+  - `/app/PrivateUploads` (exports, fallback, tài liệu, cache banner, tmp)
+  - `/app/PrivateUploads/cloud_fallback`
+  - `/app/dataprotection-keys` (bền vững Cookie & Anti-CSRF key ring)
+  - `/app/logs` (Serilog rolling logs)
+  - `/app/secrets:ro` (chứa `google-service-account.json` nếu dùng Service Account)
+  - `/app/wwwroot/uploads/lesson_plans`
+- **PostgreSQL TLS:** Bắt buộc `SSL Mode=VerifyFull` (hoặc `VerifyCA`) và `Trust Server Certificate=false` trên Production.
+- **Redis:** Chạy với `--requirepass ${REDIS_PASSWORD}`, truyền `password=${REDIS_PASSWORD}` trong `ConnectionStrings__RedisConnection`, không expose cổng `6379` ra ngoài host Production.
+- **Reverse Proxy & Security:** Cấu hình tường minh `AllowedHosts`, `ReverseProxy__ForwardLimit`, `ReverseProxy__KnownProxies`, `ReverseProxy__KnownNetworks` và `Security__RequireSecureCookies=true` (Production) / `false` (HTTP-only Staging).
 
-1. **Build & Push Docker Image Hotfix lên GHCR:**
-   - **Cách 1 (GitHub Actions):** Vào tab **Actions** -> workflow **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow**, nhập `phase` (vd: `5`), `hotfix` (vd: `hf1`), và `number` (vd: `2`) để tạo tag `parish-app-v1.26.5-hf1.2`.
-   - **Cách 2 (Local Script):**
-     ```powershell
-     # Windows PowerShell: kiểm tra trước (Dry-Run) rồi Build & Push
-     powershell -File scripts/build-push.ps1 -Phase 5 -Hotfix hf1 -Number 2 -DryRun
-     powershell -File scripts/build-push.ps1 -Phase 5 -Hotfix hf1 -Number 2 -Push
-     ```
-     ```bash
-     # Linux / macOS / WSL
-     ./scripts/build-push.sh --phase 5 --hotfix hf1 --number 2 --push
-     ```
+---
 
-2. **Deploy Hotfix lên máy chủ Azure VM (`parish-infra-config`):**
-   ```bash
-   ./scripts/deploy.sh parish-app-v1.26.5-hf1.2
+## 7. Tài liệu liên quan
 
-   # Hoặc cập nhật APP_IMAGE_TAG=parish-app-v1.26.5-hf1.2 trong .env rồi chạy:
-   docker compose pull dotnet_app && docker compose up -d --no-deps dotnet_app
-
-   # Kiểm tra trạng thái container và log sau khi khởi động
-   docker compose ps dotnet_app
-   docker compose logs --tail=50 dotnet_app
-   ```
-
-### Dọn dẹp Docker Image cũ đã hết sử dụng
-
-Thực hiện trên máy chủ Production (hoặc máy local) **sau khi đã kiểm tra bản mới chạy ổn định**:
-
-```bash
-# 1. Xem danh sách image hiện có và dung lượng Docker đang chiếm dụng
-docker images ghcr.io/kiin11/parish-app
-docker system df
-
-# 2. Xóa các dangling image (tag <none>) không còn gắn với container nào
-docker image prune -f
-
-# 3. Xóa toàn bộ image cũ không còn được container nào sử dụng
-docker image prune -a -f
-# Hoặc giữ lại các image gần đây để dự phòng rollback (chỉ xóa image tạo quá 7 ngày = 168h):
-# docker image prune -a --filter "until=168h" -f
-
-# 4. Xóa thủ công một tag image cũ cụ thể
-docker rmi ghcr.io/kiin11/parish-app:<OLD_TAG>
-
-# 5. (Tùy chọn) Xóa build cache dư thừa trên máy build local
-docker builder prune -f
-```
-
-> **Lưu ý an toàn:** Tuyệt đối **không** chạy `docker system prune --volumes` trên Production để tránh xóa nhầm volume dữ liệu bền vững (`/app/PrivateUploads`, PostgreSQL, Redis...).
-
-### Yêu cầu Bảo mật & Lưu trữ Bền vững Production (`parish-infra-config`)
-
-- **Tên service Compose chuẩn:** Luôn sử dụng `dotnet_app` trong mọi lệnh `docker compose` (không dùng `app`).
-- **Volume lưu trữ bền vững bắt buộc:** Mount `/app/PrivateUploads` (cùng `/app/dataprotection-keys`, `/app/logs`, `/app/secrets`, `/app/wwwroot/uploads/lesson_plans`) để không mất file export, file fallback và tài liệu giáo án khi recreate container.
-- **Bảo mật PostgreSQL TLS:** Chuỗi kết nối Production bắt buộc dùng `SSL Mode=VerifyCA` hoặc `SSL Mode=VerifyFull` kèm chứng chỉ CA hợp lệ (tuyệt đối **không** dùng `Trust Server Certificate=true` trên Production).
-- **Bảo mật Redis:** Khởi chạy Redis với `--requirepass ${REDIS_PASSWORD}`, truyền `password=${REDIS_PASSWORD}` trong `ConnectionStrings__RedisConnection`, và **không** publish/expose cổng `6379` ra ngoài public host (chỉ giao tiếp qua mạng nội bộ Docker).
-
-Xem chi tiết quy trình đăng nhập GHCR, quy chuẩn tag và triển khai tại [docs/DOCKER-BUILD-DEPLOY.md](docs/DOCKER-BUILD-DEPLOY.md).
+- Hướng dẫn Docker build & deploy chi tiết: [docs/DOCKER-BUILD-DEPLOY.md](docs/DOCKER-BUILD-DEPLOY.md)
+- Kho tri thức kiến trúc, DB schema & đặc tả feature: [AI-Knowledge/AI-KNOWLEDGE-STRUCTURE.md](AI-Knowledge/AI-KNOWLEDGE-STRUCTURE.md)
+- Quy tắc phát triển AI cho dự án: [gemini.md](gemini.md)
