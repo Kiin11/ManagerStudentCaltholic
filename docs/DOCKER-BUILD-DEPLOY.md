@@ -141,5 +141,6 @@ When configuring `docker-compose.yml` and `.env` in `parish-infra-config`:
    - Start Redis with `--requirepass ${REDIS_PASSWORD}` and include `,password=${REDIS_PASSWORD}` in `ConnectionStrings__RedisConnection`.
    - **Do NOT** publish/expose port `6379` on the public host interface (`ports: ["6379:6379"]`); keep Redis reachable only on the internal Docker bridge network.
 5. **Container Healthcheck & Reverse Proxy:**
-   - The Dockerfile defines `HEALTHCHECK` against `GET http://127.0.0.1:8080/health`.
+   - The Dockerfile defines `HEALTHCHECK` against `GET http://127.0.0.1:8080/health` (returning `{ status, version, imageTag }`).
+   - `APP_IMAGE_TAG` is automatically baked into the image at build time via `--build-arg APP_IMAGE_TAG=...` and can also be overridden at runtime via `.env` (`APP_IMAGE_TAG` / `APP_VERSION`) or `appsettings.json` (`AppInfo:ImageTag`).
    - Configure `ReverseProxy:ForwardLimit`, `ReverseProxy:KnownProxies`, and `ReverseProxy:KnownNetworks` narrowly to match your Nginx container/network.

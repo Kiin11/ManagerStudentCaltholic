@@ -136,6 +136,7 @@ if ($null -ne $gitCmd) {
 $BuildArgs = @(
     "build",
     "--platform", "linux/amd64",
+    "--build-arg", "APP_IMAGE_TAG=$Tag",
     "-f", $DockerfileRel,
     "-t", $FullImageRef,
     "."

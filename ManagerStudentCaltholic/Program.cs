@@ -21,6 +21,7 @@ Log.Logger = new LoggerConfiguration()
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
 var builder = WebApplication.CreateBuilder(args);
+AppVersionInfo.Initialize(builder.Configuration, builder.Environment.ContentRootPath);
 
 // TASK-706 / FEAT-P5-08: Config limit payload và timeout in Kestrel & Multipart Form layer
 builder.Services.Configure<KestrelServerOptions>(options =>
@@ -251,7 +252,7 @@ RecurringJob.AddOrUpdate<IPopupBannerCacheService>(
     "0 2 * * *", // 02:00 daily
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", version = AppVersionInfo.DisplayText })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", version = AppVersionInfo.DisplayText, imageTag = AppVersionInfo.ImageTag })).AllowAnonymous();
 
 app.MapControllerRoute(
     name: "default",

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -469,29 +470,100 @@ public class FeatureNavigationCleanupTests
         Assert.Equal(classA.Id, teacherVm.SelectedClassId);
     }
 
-    [Fact]
-    public void AppVersionInfo_ParsesInformationalVersion_AndVersionIsRenderedInViews()
+    [Theory]
+    [InlineData("parish-app-v1.26.6-9.3", "parish-app-v1.26.6-9.3", "26.6.9.3")]
+    [InlineData("parish-app-v1.26.6.9", "parish-app-v1.26.6.9", "26.6.9")]
+    [InlineData("parish-app-v1.26.inf.1", "parish-app-v1.26.inf.1", "26.inf.1")]
+    [InlineData("parish-app-v1.26.5-hf1.2", "parish-app-v1.26.5-hf1.2", "26.5.hf1.2")]
+    [InlineData("ghcr.io/kiin11/parish-app:parish-app-v1.26.6-9.3", "parish-app-v1.26.6-9.3", "26.6.9.3")]
+    [InlineData("27.01.1", "27.01.1", "27.01.1")]
+    [InlineData("27.01.1.hf.1", "27.01.1.hf.1", "27.01.1.hf.1")]
+    [InlineData("v1.26.6-9.3", "v1.26.6-9.3", "26.6.9.3")]
+    [InlineData("v26.6.9", "v26.6.9", "26.6.9")]
+    [InlineData("", "dev", "dev")]
+    public void AppVersionInfo_FormatsImageTagAsExpected(string raw, string expectedTag, string expectedDisplay)
     {
-        var (v1, h1) = AppVersionInfo.ParseInformationalVersion("3.5.0+abcdef1234567890");
-        Assert.Equal("3.5.0", v1);
-        Assert.Equal("abcdef1", h1);
+        var (tag, display) = AppVersionInfo.FormatVersion(raw);
+        Assert.Equal(expectedTag, tag);
+        Assert.Equal(expectedDisplay, display);
+    }
 
-        var (v2, h2) = AppVersionInfo.ParseInformationalVersion("3.5.0");
-        Assert.Equal("3.5.0", v2);
-        Assert.Null(h2);
+    [Fact]
+    public void AppVersionInfo_ResolvesPriority_EnvThenAppSettingsThenDotEnvThenDefault_AndIsWiredInViews()
+    {
+        var emptyConfig = new ConfigurationBuilder().Build();
+        var appSettingsConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AppInfo:ImageTag"] = "parish-app-v1.26.6.9"
+            })
+            .Build();
+        var appVersionOnlyConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AppInfo:Version"] = "parish-app-v1.26.inf.1"
+            })
+            .Build();
 
-        var (v3, h3) = AppVersionInfo.ParseInformationalVersion(null);
-        Assert.Equal("1.0.0", v3);
-        Assert.Null(h3);
+        // 1. APP_IMAGE_TAG env var takes highest priority
+        var envMap = new Dictionary<string, string?>
+        {
+            ["APP_IMAGE_TAG"] = "parish-app-v1.26.6-9.3",
+            ["APP_VERSION"] = "parish-app-v1.26.5-hf1.2"
+        };
+        var r1 = AppVersionInfo.Resolve(appSettingsConfig, k => envMap.GetValueOrDefault(k));
+        Assert.Equal("parish-app-v1.26.6-9.3", r1.ImageTag);
+        Assert.Equal("26.6.9.3", r1.DisplayText);
+        Assert.Equal("env:APP_IMAGE_TAG", r1.Source);
 
-        Assert.StartsWith("v3.5.0", AppVersionInfo.DisplayText);
+        // 2. APP_VERSION env var second
+        var r2 = AppVersionInfo.Resolve(appSettingsConfig, k => k == "APP_VERSION" ? "parish-app-v1.26.5-hf1.2" : null);
+        Assert.Equal("parish-app-v1.26.5-hf1.2", r2.ImageTag);
+        Assert.Equal("26.5.hf1.2", r2.DisplayText);
+        Assert.Equal("env:APP_VERSION", r2.Source);
+
+        // 3. appsettings.json AppInfo:ImageTag
+        var r3 = AppVersionInfo.Resolve(appSettingsConfig, _ => null);
+        Assert.Equal("parish-app-v1.26.6.9", r3.ImageTag);
+        Assert.Equal("26.6.9", r3.DisplayText);
+        Assert.Equal("appsettings:AppInfo:ImageTag", r3.Source);
+
+        // 4. appsettings.json AppInfo:Version
+        var r4 = AppVersionInfo.Resolve(appVersionOnlyConfig, _ => null);
+        Assert.Equal("parish-app-v1.26.inf.1", r4.ImageTag);
+        Assert.Equal("26.inf.1", r4.DisplayText);
+        Assert.Equal("appsettings:AppInfo:Version", r4.Source);
+
+        // 5. .env file fallback
+        var tempDir = Path.Combine(Path.GetTempPath(), $"parish_env_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, ".env"), "# comment\nexport APP_IMAGE_TAG=\"parish-app-v1.26.6-9.3\"\n");
+            var r5 = AppVersionInfo.Resolve(emptyConfig, _ => null, tempDir);
+            Assert.Equal("parish-app-v1.26.6-9.3", r5.ImageTag);
+            Assert.Equal("26.6.9.3", r5.DisplayText);
+            Assert.Equal(".env:APP_IMAGE_TAG", r5.Source);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+
+        // 6. Default fallback
+        var r6 = AppVersionInfo.Resolve(emptyConfig, _ => null);
+        Assert.Equal("dev", r6.ImageTag);
+        Assert.Equal("dev", r6.DisplayText);
+        Assert.Equal("default", r6.Source);
 
         var repoRoot = FindRepoRoot();
+        Assert.Contains("AppVersionInfo.Initialize", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Program.cs")));
+        Assert.Contains("ARG APP_IMAGE_TAG", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Dockerfile")));
         Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_Layout.cshtml")));
         Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Shared", "_LayoutMobileHeader.cshtml")));
         Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Home", "Index.cshtml")));
         Assert.Contains("AppVersionInfo", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Views", "Logs", "Index.cshtml")));
-        Assert.Contains("AppVersionInfo.DisplayText", File.ReadAllText(Path.Combine(repoRoot, "ManagerStudentCaltholic", "Program.cs")));
     }
 
     private static string FindRepoRoot()

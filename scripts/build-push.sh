@@ -152,7 +152,7 @@ if command -v git >/dev/null 2>&1; then
   GIT_SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 fi
 
-BUILD_CMD="docker build --platform linux/amd64 -f ${DOCKERFILE_REL} -t ${FULL_IMAGE_REF} ."
+BUILD_CMD="docker build --platform linux/amd64 --build-arg APP_IMAGE_TAG=${TAG} -f ${DOCKERFILE_REL} -t ${FULL_IMAGE_REF} ."
 PUSH_CMD="docker push ${FULL_IMAGE_REF}"
 TODAY_STR="$(TZ=Asia/Ho_Chi_Minh date +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)"
 SIZE_DISPLAY="TBD (dry-run)"
@@ -191,7 +191,7 @@ else
 
   cd "$REPO_ROOT"
   echo "[1/3] Running: ${BUILD_CMD}"
-  docker build --platform linux/amd64 -f "${DOCKERFILE_REL}" -t "${FULL_IMAGE_REF}" .
+  docker build --platform linux/amd64 --build-arg APP_IMAGE_TAG="${TAG}" -f "${DOCKERFILE_REL}" -t "${FULL_IMAGE_REF}" .
 
   echo "[2/3] Inspecting image size..."
   SIZE_BYTES="$(docker image inspect --format '{{.Size}}' "${FULL_IMAGE_REF}")"

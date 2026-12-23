@@ -165,6 +165,8 @@ jobs:
           load: true
           push: false
           tags: ${{ steps.meta.outputs.image_ref }}
+          build-args: |
+            APP_IMAGE_TAG=${{ steps.meta.outputs.image_tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           labels: |

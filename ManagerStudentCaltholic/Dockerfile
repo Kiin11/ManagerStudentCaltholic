@@ -52,9 +52,12 @@ RUN dotnet publish "ManagerStudentCaltholic.csproj" \
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS final
 WORKDIR /app
 
+ARG APP_IMAGE_TAG=""
+
 ENV TZ=Asia/Ho_Chi_Minh \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
-    ASPNETCORE_HTTP_PORTS=8080
+    ASPNETCORE_HTTP_PORTS=8080 \
+    APP_IMAGE_TAG=${APP_IMAGE_TAG}
 
 # Install timezone data, full ICU (vi-VN), and TrueType fonts for ClosedXML AdjustToContents()
 RUN apk add --no-cache \

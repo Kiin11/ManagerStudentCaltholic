@@ -43,8 +43,10 @@
         <div>
             <h4 class="fw-bold text-dark mb-1">
                 <i class="bi bi-terminal-plus text-danger me-2"></i>System Health Dashboard &amp; Nhật Ký Hệ Thống
-                <span class="badge bg-dark-subtle text-dark border rounded-pill align-middle ms-2 font-monospace" style="font-size: 0.72rem;">
-                    @AppVersionInfo.DetailedDisplayText
+                <span class="badge bg-dark-subtle text-dark border rounded-pill align-middle ms-2 font-monospace" style="font-size: 0.72rem;" title="Nguồn version: @AppVersionInfo.Source">
+                    @(AppVersionInfo.ImageTag != AppVersionInfo.DisplayText
+                        ? $"{AppVersionInfo.DisplayText} • {AppVersionInfo.ImageTag}"
+                        : AppVersionInfo.DisplayText)
                 </span>
             </h4>
             <p class="text-muted small mb-0">
