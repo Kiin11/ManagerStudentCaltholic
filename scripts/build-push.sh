@@ -4,17 +4,20 @@ set -euo pipefail
 # ==============================================================================
 # ManagerStudentCaltholic - Standardized Docker Image Build & Push Script
 #
-# Tag Standard (So_Quan_Ly_Docker_Image_QLGL.xlsx):
-#   Normal : {name}-v1.{yy}.{phase}.{number}           (e.g. parish-app-v1.26.inf.1)
-#   Hotfix : {name}-v1.{yy}.{phase}-{hotfix}.{number}  (e.g. parish-app-v1.26.5-hf1.2)
-# Full Ref : {registry}/{owner}/{name}:{tag}
+# Tag Standard (So_Quan_Ly_Docker_Image_QLGL.xlsx — "Image Build Log 2027"):
+#   Main Release  : {YY}.{MM}.{v-main}                (e.g. 27.01.1)
+#   Patch Release : {YY}.{MM}.{v-main}.{type}.{v-sau} (e.g. 27.01.1.hf.1)
+#   {type}        : sec | hf | perf | inf (priority: sec > hf > perf > inf)
+# Full Ref        : {registry}/{owner}/{name}:{tag}
 # ==============================================================================
 
 NAME="parish-app"
 YEAR="$(TZ=Asia/Ho_Chi_Minh date +%y 2>/dev/null || date +%y)"
-PHASE=""
-HOTFIX=""
-NUMBER="1"
+MONTH="$(TZ=Asia/Ho_Chi_Minh date +%m 2>/dev/null || date +%m)"
+MAIN="1"
+TYPE=""
+PATCH=""
+PATCH_SET=false
 REGISTRY="ghcr.io"
 OWNER="kiin11"
 PUSH=false
@@ -22,38 +25,42 @@ DRY_RUN=false
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --phase <phase> [options]
+Usage: $(basename "$0") [options]
 
 Options:
-  --name <name>          Image name (default: parish-app)
-  --year <yy>            2-digit year (default: current 2-digit year, e.g. 26)
-  --phase <phase>        Release phase, required (e.g. inf, 5, 6)
-  --hotfix <hotfix>      Optional hotfix suffix (e.g. hf1)
-  --number <n>           Positive build sequence number (default: 1)
-  --registry <host>      Container registry (default: ghcr.io)
-  --owner <owner>        Registry owner/namespace (default: kiin11)
-  --push                 Push image to registry after build
-  --dry-run              Validate inputs and print commands without running docker
-  -h, --help             Show this help message
+  --name <name>             Image name (default: parish-app)
+  --year <yy>               2-digit year (default: current Asia/Ho_Chi_Minh year)
+  --month, --phase <mm>     Month 01-12; single digit 1-9 auto zero-padded (default: current month)
+  --main, --number,         Main version sequence >= 1 (default: 1)
+    --v-main <n>
+  --type <type>             Optional patch type: sec | hf | perf | inf (priority: sec > hf > perf > inf)
+  --patch, --v-sau <n>      Patch version >= 1 (defaults to 1 when --type is set)
+  --registry <host>         Container registry (default: ghcr.io)
+  --owner <owner>           Registry owner/namespace (default: kiin11)
+  --push                    Push image to registry after build
+  --dry-run                 Validate inputs and print commands without running docker
+  -h, --help                Show this help message
 
 Examples:
-  ./scripts/build-push.sh --phase inf --number 1 --dry-run
-  ./scripts/build-push.sh --phase 5 --hotfix hf1 --number 2 --push
+  ./scripts/build-push.sh --phase 01 --number 1 --dry-run
+  ./scripts/build-push.sh --year 27 --month 01 --main 1 --dry-run
+  ./scripts/build-push.sh --year 27 --month 01 --main 1 --type hf --patch 1 --push
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --name)     NAME="${2:?Missing value for --name}"; shift 2 ;;
-    --year)     YEAR="${2:?Missing value for --year}"; shift 2 ;;
-    --phase)    PHASE="${2:?Missing value for --phase}"; shift 2 ;;
-    --hotfix)   HOTFIX="${2:-}"; shift 2 ;;
-    --number)   NUMBER="${2:?Missing value for --number}"; shift 2 ;;
-    --registry) REGISTRY="${2:?Missing value for --registry}"; shift 2 ;;
-    --owner)    OWNER="${2:?Missing value for --owner}"; shift 2 ;;
-    --push)     PUSH=true; shift ;;
-    --dry-run)  DRY_RUN=true; shift ;;
-    -h|--help)  usage; exit 0 ;;
+    --name)                   NAME="${2:?Missing value for --name}"; shift 2 ;;
+    --year)                   YEAR="${2:?Missing value for --year}"; shift 2 ;;
+    --month|--phase)          MONTH="${2:?Missing value for $1}"; shift 2 ;;
+    --main|--number|--v-main) MAIN="${2:?Missing value for $1}"; shift 2 ;;
+    --type)                   TYPE="${2:-}"; shift 2 ;;
+    --patch|--v-sau)          PATCH="${2:?Missing value for $1}"; PATCH_SET=true; shift 2 ;;
+    --registry)               REGISTRY="${2:?Missing value for --registry}"; shift 2 ;;
+    --owner)                  OWNER="${2:?Missing value for --owner}"; shift 2 ;;
+    --push)                   PUSH=true; shift ;;
+    --dry-run)                DRY_RUN=true; shift ;;
+    -h|--help)                usage; exit 0 ;;
     *)
       echo "ERROR: Unknown argument: $1" >&2
       usage >&2
@@ -64,36 +71,49 @@ done
 
 # Normalize lowercase fields for OCI compatibility
 NAME="$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')"
-PHASE="$(printf '%s' "$PHASE" | tr '[:upper:]' '[:lower:]')"
-HOTFIX="$(printf '%s' "$HOTFIX" | tr '[:upper:]' '[:lower:]')"
+TYPE="$(printf '%s' "$TYPE" | tr '[:upper:]' '[:lower:]')"
 REGISTRY="$(printf '%s' "$REGISTRY" | tr '[:upper:]' '[:lower:]')"
 OWNER="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
 
-# Validate inputs
-if [[ -z "$PHASE" ]]; then
-  echo "ERROR: --phase is required (e.g. --phase inf)." >&2
-  usage >&2
-  exit 1
+# Zero-pad single-digit month (e.g. 1 -> 01)
+if [[ "$MONTH" =~ ^[1-9]$ ]]; then
+  MONTH="0${MONTH}"
 fi
+
+# Validate inputs
 if [[ ! "$NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   echo "ERROR: Invalid --name '$NAME'. Expected lowercase alphanumeric and hyphens." >&2
   exit 1
 fi
 if [[ ! "$YEAR" =~ ^[0-9]{2}$ ]]; then
-  echo "ERROR: Invalid --year '$YEAR'. Expected 2-digit year (e.g. 26)." >&2
+  echo "ERROR: Invalid --year '$YEAR'. Expected 2-digit year (e.g. 26, 27)." >&2
   exit 1
 fi
-if [[ ! "$PHASE" =~ ^[a-z0-9]+$ ]]; then
-  echo "ERROR: Invalid --phase '$PHASE'. Expected lowercase alphanumeric token." >&2
+if [[ ! "$MONTH" =~ ^(0[1-9]|1[0-2])$ ]]; then
+  echo "ERROR: Invalid --month/--phase '$MONTH'. Expected month 01-12." >&2
   exit 1
 fi
-if [[ -n "$HOTFIX" && ! "$HOTFIX" =~ ^[a-z0-9]+$ ]]; then
-  echo "ERROR: Invalid --hotfix '$HOTFIX'. Expected lowercase alphanumeric token (e.g. hf1)." >&2
+if [[ ! "$MAIN" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: Invalid --main/--number '$MAIN'. Expected positive integer >= 1." >&2
   exit 1
 fi
-if [[ ! "$NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-  echo "ERROR: Invalid --number '$NUMBER'. Expected positive integer >= 1." >&2
-  exit 1
+if [[ -z "$TYPE" ]]; then
+  if [[ "$PATCH_SET" == "true" ]]; then
+    echo "ERROR: --patch/--v-sau requires --type (sec | hf | perf | inf)." >&2
+    exit 1
+  fi
+else
+  if [[ ! "$TYPE" =~ ^(sec|hf|perf|inf)$ ]]; then
+    echo "ERROR: Invalid --type '$TYPE'. Allowed values: sec, hf, perf, inf." >&2
+    exit 1
+  fi
+  if [[ "$PATCH_SET" == "false" || -z "$PATCH" ]]; then
+    PATCH="1"
+  fi
+  if [[ ! "$PATCH" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: Invalid --patch/--v-sau '$PATCH'. Expected positive integer >= 1." >&2
+    exit 1
+  fi
 fi
 if [[ ! "$REGISTRY" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]]; then
   echo "ERROR: Invalid --registry '$REGISTRY'." >&2
@@ -104,11 +124,17 @@ if [[ ! "$OWNER" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
   exit 1
 fi
 
-# Generate standardized tag & full OCI image ref
-if [[ -z "$HOTFIX" ]]; then
-  TAG="${NAME}-v1.${YEAR}.${PHASE}.${NUMBER}"
+# Generate standardized tag & validate against canonical regex
+if [[ -z "$TYPE" ]]; then
+  TAG="${YEAR}.${MONTH}.${MAIN}"
 else
-  TAG="${NAME}-v1.${YEAR}.${PHASE}-${HOTFIX}.${NUMBER}"
+  TAG="${YEAR}.${MONTH}.${MAIN}.${TYPE}.${PATCH}"
+fi
+
+TAG_REGEX='^[0-9]{2}\.(0[1-9]|1[0-2])\.[1-9][0-9]*(\.(hf|sec|perf|inf)\.[1-9][0-9]*)?$'
+if [[ ! "$TAG" =~ $TAG_REGEX ]]; then
+  echo "ERROR: Generated tag '${TAG}' failed regex validation (${TAG_REGEX})." >&2
+  exit 1
 fi
 
 FULL_IMAGE_REF="${REGISTRY}/${OWNER}/${NAME}:${TAG}"
@@ -189,8 +215,8 @@ else
 fi
 
 echo ""
-echo "--- Ready-to-paste log line for So_Quan_Ly_Docker_Image_QLGL.xlsx ---"
-echo "${TODAY_STR} | ${TAG} | ${FULL_IMAGE_REF} | ${SIZE_DISPLAY} | ${GIT_SHA} | ${BUILD_CMD} | ${STATUS_DISPLAY}"
+echo "--- Ready-to-paste log line (Image Build Log 2027) -------------------"
+echo "${TODAY_STR} | ${NAME}:${TAG} | ${FULL_IMAGE_REF} | ${SIZE_DISPLAY} | ${GIT_SHA} | ${BUILD_CMD} | ${STATUS_DISPLAY}"
 echo ""
 echo "--- Azure VM Deploy Command (in parish-infra-config) ----------------"
 echo "./scripts/deploy.sh ${TAG}"

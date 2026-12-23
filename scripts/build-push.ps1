@@ -3,25 +3,45 @@
     Build and optionally push the ManagerStudentCaltholic Docker image to a container registry (GHCR).
 
 .DESCRIPTION
-    Enforces the standardized image tag convention from So_Quan_Ly_Docker_Image_QLGL.xlsx:
-      - Normal release : {name}-v1.{yy}.{phase}.{number}            (e.g. parish-app-v1.26.inf.1)
-      - Hotfix release : {name}-v1.{yy}.{phase}-{hotfix}.{number}   (e.g. parish-app-v1.26.5-hf1.2)
-    Full OCI reference : {registry}/{owner}/{name}:{tag}
+    Enforces the standardized 2027 image tag convention tracked in
+    So_Quan_Ly_Docker_Image_QLGL.xlsx (worksheet "Image Build Log 2027"):
+      - Main release  : {YY}.{MM}.{v-main}                (e.g. 27.01.1)
+      - Patch release : {YY}.{MM}.{v-main}.{type}.{v-sau} (e.g. 27.01.1.hf.1, 27.01.1.sec.1)
+      - {type}        : sec | hf | perf | inf (priority: sec > hf > perf > inf)
+    Full OCI reference: {registry}/{owner}/{name}:{tag}
+
+    Parameter aliases keep backward compatibility with the old invocation style:
+      -Phase  -> -Month  (01..12; single digit 1..9 is auto zero-padded)
+      -Number -> -Main   (v-main >= 1)
+      -VMain  -> -Main
+      -VSau   -> -Patch  (v-sau >= 1; defaults to 1 when -Type is specified)
 
 .EXAMPLE
-    powershell -File scripts/build-push.ps1 -Phase inf -Number 1 -DryRun
+    powershell -File scripts/build-push.ps1 -Phase 01 -Number 1 -DryRun
 
 .EXAMPLE
-    powershell -File scripts/build-push.ps1 -Phase 5 -Hotfix hf1 -Number 2 -Push
+    powershell -File scripts/build-push.ps1 -Year 27 -Month 01 -Main 1 -DryRun
+
+.EXAMPLE
+    powershell -File scripts/build-push.ps1 -Year 27 -Month 01 -Main 1 -Type hf -Patch 1 -Push
 #>
 [CmdletBinding()]
 param(
     [string]$Name = "parish-app",
     [string]$Year = (Get-Date).ToString("yy"),
-    [Parameter(Mandatory = $true)]
-    [string]$Phase,
-    [string]$Hotfix = "",
-    [int]$Number = 1,
+
+    [Alias("Phase")]
+    [string]$Month = (Get-Date).ToString("MM"),
+
+    [Alias("Number", "VMain")]
+    [int]$Main = 1,
+
+    [ValidateSet("", "sec", "hf", "perf", "inf")]
+    [string]$Type = "",
+
+    [Alias("VSau")]
+    [int]$Patch = 0,
+
     [string]$Registry = "ghcr.io",
     [string]$Owner = "kiin11",
     [switch]$Push,
@@ -34,26 +54,42 @@ $ErrorActionPreference = "Stop"
 # Normalize OCI lowercase fields
 $Name = $Name.Trim().ToLowerInvariant()
 $Year = $Year.Trim()
-$Phase = $Phase.Trim().ToLowerInvariant()
-$Hotfix = $Hotfix.Trim().ToLowerInvariant()
+$Month = $Month.Trim()
+$Type = $Type.Trim().ToLowerInvariant()
 $Registry = $Registry.Trim().ToLowerInvariant()
 $Owner = $Owner.Trim().ToLowerInvariant()
+
+# Auto zero-pad single-digit month (e.g. "1" -> "01")
+if ($Month -match '^[1-9]$') {
+    $Month = "0$Month"
+}
 
 # Strict input validation
 if ($Name -notmatch '^[a-z0-9][a-z0-9-]*$') {
     throw "Invalid -Name '$Name'. Expected lowercase alphanumeric and hyphens (e.g. 'parish-app')."
 }
 if ($Year -notmatch '^\d{2}$') {
-    throw "Invalid -Year '$Year'. Expected 2-digit year (e.g. '26')."
+    throw "Invalid -Year '$Year'. Expected 2-digit year (e.g. '26', '27')."
 }
-if ($Phase -notmatch '^[a-z0-9]+$') {
-    throw "Invalid -Phase '$Phase'. Expected lowercase alphanumeric token (e.g. 'inf', '5', '6')."
+if ($Month -notmatch '^(0[1-9]|1[0-2])$') {
+    throw "Invalid -Month/-Phase '$Month'. Expected month 01-12 (e.g. '01', '12')."
 }
-if (-not [string]::IsNullOrEmpty($Hotfix) -and ($Hotfix -notmatch '^[a-z0-9]+$')) {
-    throw "Invalid -Hotfix '$Hotfix'. Expected lowercase alphanumeric token (e.g. 'hf1')."
+if ($Main -lt 1) {
+    throw "Invalid -Main/-Number '$Main'. Expected positive integer >= 1."
 }
-if ($Number -lt 1) {
-    throw "Invalid -Number '$Number'. Expected positive integer >= 1."
+if ([string]::IsNullOrEmpty($Type)) {
+    if ($Patch -gt 0) {
+        throw "Invalid parameters: -Patch/-VSau ($Patch) requires -Type (sec, hf, perf, or inf)."
+    }
+    if ($Patch -lt 0) {
+        throw "Invalid -Patch/-VSau '$Patch'. Must be >= 1 when -Type is specified."
+    }
+} else {
+    if ($Patch -eq 0) {
+        $Patch = 1
+    } elseif ($Patch -lt 1) {
+        throw "Invalid -Patch/-VSau '$Patch'. Expected positive integer >= 1."
+    }
 }
 if ($Registry -notmatch '^[a-z0-9.-]+(:\d+)?$') {
     throw "Invalid -Registry '$Registry'. Expected registry hostname (e.g. 'ghcr.io')."
@@ -62,11 +98,16 @@ if ($Owner -notmatch '^[a-z0-9][a-z0-9._-]*$') {
     throw "Invalid -Owner '$Owner'. Expected lowercase registry owner/namespace (e.g. 'kiin11')."
 }
 
-# Build standardized tag and full OCI reference
-if ([string]::IsNullOrEmpty($Hotfix)) {
-    $Tag = "{0}-v1.{1}.{2}.{3}" -f $Name, $Year, $Phase, $Number
+# Build standardized tag and validate against canonical regex
+if ([string]::IsNullOrEmpty($Type)) {
+    $Tag = "{0}.{1}.{2}" -f $Year, $Month, $Main
 } else {
-    $Tag = "{0}-v1.{1}.{2}-{3}.{4}" -f $Name, $Year, $Phase, $Hotfix, $Number
+    $Tag = "{0}.{1}.{2}.{3}.{4}" -f $Year, $Month, $Main, $Type, $Patch
+}
+
+$TagRegex = '^[0-9]{2}\.(0[1-9]|1[0-2])\.[1-9][0-9]*(\.(hf|sec|perf|inf)\.[1-9][0-9]*)?$'
+if ($Tag -notmatch $TagRegex) {
+    throw "Generated tag '$Tag' failed validation against regex '$TagRegex'."
 }
 
 $FullImageRef = "{0}/{1}/{2}:{3}" -f $Registry, $Owner, $Name, $Tag
@@ -170,8 +211,8 @@ if ($DryRun) {
 }
 
 Write-Host ""
-Write-Host "--- Ready-to-paste log line for So_Quan_Ly_Docker_Image_QLGL.xlsx ---" -ForegroundColor Cyan
-Write-Host ("{0} | {1} | {2} | {3} | {4} | {5} | {6}" -f $TodayStr, $Tag, $FullImageRef, $SizeDisplay, $GitSha, $BuildCmdDisplay, $StatusDisplay)
+Write-Host "--- Ready-to-paste log line (Image Build Log 2027) -------------------" -ForegroundColor Cyan
+Write-Host ("{0} | {1}:{2} | {3} | {4} | {5} | {6} | {7}" -f $TodayStr, $Name, $Tag, $FullImageRef, $SizeDisplay, $GitSha, $BuildCmdDisplay, $StatusDisplay)
 Write-Host ""
 Write-Host "--- Azure VM Deploy Command (in parish-infra-config) ----------------" -ForegroundColor Cyan
 Write-Host "./scripts/deploy.sh $Tag"
