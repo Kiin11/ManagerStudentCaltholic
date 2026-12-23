@@ -97,27 +97,36 @@ Theo dõi lịch sử build & deploy tại `So_Quan_Ly_Docker_Image_QLGL.xlsx` (
 
 ### 5.2. Build & Push lên GHCR
 
-**Cách 1 — Docker CLI trực tiếp (chuẩn tag mới):**
+**Cách 1 — GitHub Actions (Không cần cài Docker trên máy):**
+
+Mở tab **Actions** trên GitHub -> chọn workflow **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow** và nhập `month` (để trống = tháng hiện tại), `v_main`, `type` (`none`/`sec`/`hf`/`perf`/`inf`), `v_sau` (nếu có patch).
+
+**Cách 2 — Local Script (`scripts/build-push.ps1` / `scripts/build-push.sh`):**
+
+| Tham số mới (`ps1` / `sh`) | Alias tương thích cũ | Mặc định | Ghi chú |
+|---|---|---|---|
+| `-Year` / `--year` | — | Năm hiện tại (`YY`) | 2 chữ số (vd: `26`, `27`) |
+| `-Month` / `--month` | `-Phase` / `--phase` | Tháng hiện tại (`MM`) | `01`–`12` (tự đệm `0` nếu nhập `1`–`9`) |
+| `-Main` / `--main` | `-Number`, `-VMain` / `--number`, `--v-main` | `1` | Số nguyên `>= 1` |
+| `-Type` / `--type` | — | *(trống — Main Release)* | `sec` \| `hf` \| `perf` \| `inf` |
+| `-Patch` / `--patch` | `-VSau` / `--v-sau` | `1` *(khi có `Type`)* | Bắt buộc kèm `-Type` / `--type` |
 
 ```powershell
-# Đăng nhập GHCR (PAT cần scope write:packages)
-$env:GHCR_PAT | docker login ghcr.io -u kiin11 --password-stdin
-
-# Build linux/amd64 và đẩy lên GHCR (ví dụ bản 27.01.1)
-docker build --platform linux/amd64 -f ManagerStudentCaltholic/Dockerfile -t ghcr.io/kiin11/parish-app:27.01.1 .
-docker push ghcr.io/kiin11/parish-app:27.01.1
-
-# Ví dụ bản hotfix 27.01.1.hf.1
-docker build --platform linux/amd64 -f ManagerStudentCaltholic/Dockerfile -t ghcr.io/kiin11/parish-app:27.01.1.hf.1 .
-docker push ghcr.io/kiin11/parish-app:27.01.1.hf.1
+# Windows PowerShell (giữ nguyên cách gọi quen thuộc)
+powershell -File scripts/build-push.ps1 -Phase 01 -Number 1 -DryRun
+powershell -File scripts/build-push.ps1 -Year 27 -Month 01 -Main 1 -DryRun
+powershell -File scripts/build-push.ps1 -Year 27 -Month 1 -Main 2 -Type sec -DryRun   # -> 27.01.2.sec.1
+powershell -File scripts/build-push.ps1 -Year 27 -Month 01 -Main 1 -Type hf -Patch 1 -Push
 ```
 
-**Cách 2 — GitHub Actions & Local Script có sẵn:**
+```bash
+# Linux / macOS / WSL
+./scripts/build-push.sh --phase 01 --number 1 --dry-run
+./scripts/build-push.sh --year 27 --month 01 --main 1 --push
+./scripts/build-push.sh --year 27 --month 01 --main 1 --type hf --patch 1 --push
+```
 
-- GitHub Actions: tab **Actions** -> **Build and Push Docker Image to GHCR** (`.github/workflows/build-push-ghcr.yml`) -> **Run workflow**.
-- Local Script: `scripts/build-push.ps1` (Windows) hoặc `scripts/build-push.sh` (Linux/macOS/WSL).
-
-> **Lưu ý:** Workflow `.github/workflows/build-push-ghcr.yml` và `scripts/build-push.{ps1,sh}` hiện vẫn dùng bộ tham số kiểu cũ (`phase`, `hotfix`, `number`). Khi cần tạo tag theo chuẩn mới (`27.01.1`, `27.01.1.hf.1`), ưu tiên dùng lệnh **Cách 1** cho đến khi workflow/script build được cập nhật tương ứng.
+> **Đăng nhập GHCR trước khi push:** `$env:GHCR_PAT | docker login ghcr.io -u kiin11 --password-stdin` (PAT cần scope `write:packages`).
 
 ### 5.3. Triển khai & Vận hành trên Azure VM (`parish-infra-config`)
 
