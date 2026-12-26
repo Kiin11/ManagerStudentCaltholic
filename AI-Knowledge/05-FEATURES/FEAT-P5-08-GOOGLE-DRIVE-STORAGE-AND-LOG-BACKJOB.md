@@ -123,7 +123,7 @@ Khi vận hành ứng dụng trên Docker Alpine container có giới hạn RAM/
 
 ### 3.6. `TASK-P5-08.5`: Cấu hình & Dịch vụ Backjob Nén GZip + Upload Log (`DriveLogUploadService`)
 - Cấu hình qua `DriveLogUploadOptions` (`appsettings.json` section `"DriveLogUpload"` — mặc định `Enabled = false` trong repo app; bật và cấu hình qua `DriveLogUpload__*` trong `parish-infra-config`):
-  - `Enabled = false`, `CronExpression = "0 2 * * *"`, `IntervalMinutes = 0`, `LocalLogsPath = "logs"`, `LocalRetentionDays = 1`, `LogsFolderId = ""`, `DeleteLocalAfterVerifiedUpload = true`, `MaxRetriesPerFile = 3`, `RetryDelaySeconds = 10`, `UploadBufferSizeBytes = 65536`.
+  - `Enabled = false`, `CronExpression = "0 2 * * *"`, `IntervalMinutes = 0`, `LocalLogsPath = "logs"`, `LocalRetentionDays = 7`, `LogsFolderId = ""`, `DeleteLocalAfterVerifiedUpload = true`, `MaxRetriesPerFile = 3`, `RetryDelaySeconds = 10`, `UploadBufferSizeBytes = 65536`.
 - Cơ chế bảo vệ & thực thi trong `DriveLogUploadService.RunUploadCycleAsync`:
   - Khóa đồng thời bằng `SemaphoreSlim(1, 1)` (`RunLock.WaitAsync(0, ct)`).
   - `IsProtectedActiveLogFile` bảo vệ tệp `.log` của ngày hôm nay theo múi giờ Việt Nam (`VietnamTimeHelper.Today`, `yyyyMMdd`) và các tệp nằm trong ngưỡng `LocalRetentionDays` (`cutoffDate = todayVn.AddDays(-(retentionDays - 1))`) theo cả ngày trong tên file lẫn `LastWriteTimeUtc`.

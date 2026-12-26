@@ -8,7 +8,7 @@ namespace ManagerStudentCaltholic.Models.Options
         public string CronExpression { get; set; } = "0 2 * * *";
         public int IntervalMinutes { get; set; } = 0;
         public string LocalLogsPath { get; set; } = "logs";
-        public int LocalRetentionDays { get; set; } = 1;
+        public int LocalRetentionDays { get; set; } = 7;
         public string LogsFolderId { get; set; } = string.Empty;
         public bool DeleteLocalAfterVerifiedUpload { get; set; } = true;
         public int MaxRetriesPerFile { get; set; } = 3;
