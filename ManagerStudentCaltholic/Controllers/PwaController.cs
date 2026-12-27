@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace ManagerStudentCaltholic.Controllers
 {
@@ -18,6 +19,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         [HttpGet("/Offline")]
         [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)]
+        [OutputCache(Duration = 3600)]
         public IActionResult Offline()
         {
             return View("Index");
@@ -28,6 +30,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         [HttpGet("/icons/{fileName}")]
         [ResponseCache(Duration = 86400, Location = ResponseCacheLocation.Any)]
+        [OutputCache(Duration = 86400, VaryByRouteValueNames = new[] { "fileName" })]
         public IActionResult GetAppIcon(string fileName)
         {
             var safeName = Path.GetFileName(fileName ?? string.Empty);

@@ -88,8 +88,15 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             return await _context.ClassTeachers
+                .AsNoTracking()
                 .AnyAsync(ct => ct.ClassRoomId == targetClass.Id && ct.UserId == CurrentUserId);
         }
+
+        private Task<AcademicYear?> GetCurrentAcademicYearCachedAsync()
+            => _cacheService.GetOrSetAsync(
+                CacheKeys.CurrentAcademicYear,
+                async () => await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent),
+                TimeSpan.FromHours(12));
 
         /// <summary>
         /// SEC-NEW-04 FIX: Kiểm tra quyền truy cập của GLV / Trưởng khối đối với một Thiếu nhi cụ thể
@@ -98,7 +105,7 @@ namespace ManagerStudentCaltholic.Controllers
         {
             if (IsLeadership) return true;
 
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearCachedAsync();
             var yearId = currentYear?.Id ?? 0;
 
             if (User.IsInRole(UserRole.BranchHead))
@@ -107,7 +114,7 @@ namespace ManagerStudentCaltholic.Controllers
                 if (string.IsNullOrWhiteSpace(managedGrade)) return false; // Fail-closed
 
                 return await _context.Enrollments
-                    .Include(e => e.ClassRoom)
+                    .AsNoTracking()
                     .AnyAsync(e => e.StudentId == studentId &&
                                    (yearId == 0 || e.ClassRoom.AcademicYearId == yearId) &&
                                    e.ClassRoom.GradeLevel == managedGrade);
@@ -115,6 +122,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             // Nếu là Teacher / ProbationaryTeacher: Chỉ được truy cập học sinh thuộc lớp mình dạy (Dự Bị chỉ Ca Sáng)
             var assignedQuery = _context.ClassTeachers
+                .AsNoTracking()
                 .Where(ct => ct.UserId == CurrentUserId && (yearId == 0 || ct.AcademicYearId == yearId));
 
             if (User.IsInRole(UserRole.ProbationaryTeacher))
@@ -131,6 +139,7 @@ namespace ManagerStudentCaltholic.Controllers
                 .ToListAsync();
 
             return await _context.Enrollments
+                .AsNoTracking()
                 .AnyAsync(e => e.StudentId == studentId && assignedClassIds.Contains(e.ClassRoomId));
         }
 
@@ -138,7 +147,7 @@ namespace ManagerStudentCaltholic.Controllers
         public async Task<IActionResult> Index(string? searchKeyword, string? gender, bool? isActive, int? classId, int page = 1)
         {
             const int pageSize = 15;
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearCachedAsync();
             var yearId = currentYear?.Id ?? 0;
 
             var activeClasses = await _context.Classes
@@ -202,7 +211,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             IQueryable<Student> query = _context.Students.AsNoTracking();
 
-            // SEC-NEW-04 FIX: Phân tách phạm vi hiển thị (Fail-Closed cho BranchHead, Teacher, ProbationaryTeacher)
+            // SEC-NEW-04 FIX: Phân tách phạm vi hiển thị bằng SQL EXISTS (tránh kéo hàng nghìn ID vào C# RAM)
             if (!IsLeadership)
             {
                 var authorizedClassIds = authorizedClasses.Select(c => c.Id).ToList();
@@ -212,25 +221,13 @@ namespace ManagerStudentCaltholic.Controllers
                 }
                 else
                 {
-                    var studentIdsInAuthorizedClasses = await _context.Enrollments
-                        .Where(e => authorizedClassIds.Contains(e.ClassRoomId))
-                        .Select(e => e.StudentId)
-                        .Distinct()
-                        .ToListAsync();
-
-                    query = query.Where(s => studentIdsInAuthorizedClasses.Contains(s.Id));
+                    query = query.Where(s => s.Enrollments.Any(e => authorizedClassIds.Contains(e.ClassRoomId)));
                 }
             }
 
             if (classId.HasValue && classId.Value > 0)
             {
-                var studentIdsInSelectedClass = await _context.Enrollments
-                    .Where(e => e.ClassRoomId == classId.Value)
-                    .Select(e => e.StudentId)
-                    .Distinct()
-                    .ToListAsync();
-
-                query = query.Where(s => studentIdsInSelectedClass.Contains(s.Id));
+                query = query.Where(s => s.Enrollments.Any(e => e.ClassRoomId == classId.Value));
             }
 
             if (!string.IsNullOrWhiteSpace(searchKeyword))
@@ -339,75 +336,97 @@ namespace ManagerStudentCaltholic.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            var strategy = _context.Database.CreateExecutionStrategy();
             try
             {
-                ClassRoom? selectedClass = null;
-                if (model.InitialClassId.HasValue && model.InitialClassId.Value > 0)
-                {
-                    selectedClass = await _context.Classes
-                        .FirstOrDefaultAsync(c => c.Id == model.InitialClassId.Value);
+                string? earlyError = null;
+                string? successMsg = null;
 
-                    if (selectedClass != null && GradeLevel.IsProbationaryGrade(selectedClass.GradeLevel))
+                await strategy.ExecuteAsync(async () =>
+                {
+                    await using var transaction = await _context.Database.BeginTransactionAsync();
+                    try
+                    {
+                        ClassRoom? selectedClass = null;
+                        if (model.InitialClassId.HasValue && model.InitialClassId.Value > 0)
+                        {
+                            selectedClass = await _context.Classes
+                                .FirstOrDefaultAsync(c => c.Id == model.InitialClassId.Value);
+
+                            if (selectedClass != null && GradeLevel.IsProbationaryGrade(selectedClass.GradeLevel))
+                            {
+                                await transaction.RollbackAsync();
+                                earlyError = "Khối Dự Bị không cho phép tạo mới học sinh trực tiếp. Vui lòng tạo tài khoản vai trò 'Dự Bị' tại Quản Trị Người Dùng trước, sau đó thêm vào lớp Dự Bị 1..4!";
+                                return;
+                            }
+                        }
+
+                        // FEAT-P4-03: Sinh mã tự động theo công thức tên lớp (VD: Thêm Sức 3A -> TS3A001)
+                        // hoặc kiểm tra tính duy nhất nếu người dùng nhập sẵn StudentCode
+                        string finalStudentCode = await _codeGenerator.GenerateOrValidateStudentCodeAsync(
+                            selectedClass?.Name,
+                            model.StudentCode);
+
+                        var entity = new Student
+                        {
+                            StudentCode = finalStudentCode,
+                            ChristianName = (model.ChristianName ?? string.Empty).Trim(),
+                            FirstName = model.FirstName.Trim(),
+                            LastName = model.LastName.Trim(),
+                            Id = model.Id,
+                            Gender = model.Gender,
+                            DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth.Date, DateTimeKind.Utc),
+                            BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value.Date, DateTimeKind.Utc) : null,
+                            FirstCommunionDate = model.FirstCommunionDate.HasValue ? DateTime.SpecifyKind(model.FirstCommunionDate.Value.Date, DateTimeKind.Utc) : null,
+                            ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value.Date, DateTimeKind.Utc) : null,
+                            BaoDongPromiseDate = model.BaoDongPromiseDate.HasValue ? DateTime.SpecifyKind(model.BaoDongPromiseDate.Value.Date, DateTimeKind.Utc) : null,
+                            CatechistPromiseDate = model.CatechistPromiseDate.HasValue ? DateTime.SpecifyKind(model.CatechistPromiseDate.Value.Date, DateTimeKind.Utc) : null,
+                            ParentPhone = model.ParentPhone?.Trim(),
+                            IsActive = true
+                        };
+
+                        _context.Students.Add(entity);
+                        await _context.SaveChangesAsync();
+
+                        // Nếu có chọn lớp khi tạo mới -> Tự động ghi danh vào lớp đó luôn
+                        if (selectedClass != null)
+                        {
+                            _context.Enrollments.Add(new Enrollment
+                            {
+                                StudentId = entity.Id,
+                                ClassRoomId = selectedClass.Id,
+                                AcademicYearId = selectedClass.AcademicYearId
+                            });
+                            await _context.SaveChangesAsync();
+                        }
+
+                        await transaction.CommitAsync();
+                        successMsg = $"Đã thêm thiếu nhi {entity.ChristianName} {entity.FirstName} {entity.LastName} với mã '{entity.StudentCode}'" +
+                                     (selectedClass != null ? $" vào lớp {selectedClass.Name}!" : "!");
+                    }
+                    catch
                     {
                         await transaction.RollbackAsync();
-                        TempData["ErrorMessage"] = "Khối Dự Bị không cho phép tạo mới học sinh trực tiếp. Vui lòng tạo tài khoản vai trò 'Dự Bị' tại Quản Trị Người Dùng trước, sau đó thêm vào lớp Dự Bị 1..4!";
-                        return RedirectToAction(nameof(Index));
+                        throw;
                     }
-                }
+                });
 
-                // FEAT-P4-03: Sinh mã tự động theo công thức tên lớp (VD: Thêm Sức 3A -> TS3A001)
-                // hoặc kiểm tra tính duy nhất nếu người dùng nhập sẵn StudentCode
-                string finalStudentCode = await _codeGenerator.GenerateOrValidateStudentCodeAsync(
-                    selectedClass?.Name,
-                    model.StudentCode);
-
-                var entity = new Student
+                if (earlyError != null)
                 {
-                    StudentCode = finalStudentCode,
-                    ChristianName = (model.ChristianName ?? string.Empty).Trim(),
-                    FirstName = model.FirstName.Trim(),
-                    LastName = model.LastName.Trim(),
-                    Id = model.Id,
-                    Gender = model.Gender,
-                    DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth.Date, DateTimeKind.Utc),
-                    BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value.Date, DateTimeKind.Utc) : null,
-                    FirstCommunionDate = model.FirstCommunionDate.HasValue ? DateTime.SpecifyKind(model.FirstCommunionDate.Value.Date, DateTimeKind.Utc) : null,
-                    ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value.Date, DateTimeKind.Utc) : null,
-                    BaoDongPromiseDate = model.BaoDongPromiseDate.HasValue ? DateTime.SpecifyKind(model.BaoDongPromiseDate.Value.Date, DateTimeKind.Utc) : null,
-                    CatechistPromiseDate = model.CatechistPromiseDate.HasValue ? DateTime.SpecifyKind(model.CatechistPromiseDate.Value.Date, DateTimeKind.Utc) : null,
-                    ParentPhone = model.ParentPhone?.Trim(),
-                    IsActive = true
-                };
-
-                _context.Students.Add(entity);
-                await _context.SaveChangesAsync();
-
-                // Nếu có chọn lớp khi tạo mới -> Tự động ghi danh vào lớp đó luôn
-                if (selectedClass != null)
-                {
-                    _context.Enrollments.Add(new Enrollment
-                    {
-                        StudentId = entity.Id,
-                        ClassRoomId = selectedClass.Id,
-                        AcademicYearId = selectedClass.AcademicYearId
-                    });
-                    await _context.SaveChangesAsync();
+                    TempData["ErrorMessage"] = earlyError;
                 }
-
-                await transaction.CommitAsync();
-
-                TempData["SuccessMessage"] = $"Đã thêm thiếu nhi {entity.ChristianName} {entity.FirstName} {entity.LastName} với mã '{entity.StudentCode}'" +
-                                             (selectedClass != null ? $" vào lớp {selectedClass.Name}!" : "!");
+                else if (successMsg != null)
+                {
+                    await _cacheService.RemoveAsync(CacheKeys.StaffQuickSearchDirectory);
+                    TempData["SuccessMessage"] = successMsg;
+                }
             }
             catch (InvalidOperationException ex)
             {
-                await transaction.RollbackAsync();
                 TempData["ErrorMessage"] = ex.Message;
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync();
                 _logger.LogError(ex, "Lỗi khi tạo mới hồ sơ thiếu nhi");
                 TempData["ErrorMessage"] = "Đã xảy ra lỗi khi lưu hồ sơ thiếu nhi. Vui lòng thử lại.";
             }
@@ -643,6 +662,8 @@ namespace ManagerStudentCaltholic.Controllers
                 .Include(c => c.AcademicYear)
                 .Include(c => c.Enrollments)
                     .ThenInclude(e => e.Student)
+                .AsNoTracking()
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(c => c.Id == classId);
 
             if (targetClass == null)

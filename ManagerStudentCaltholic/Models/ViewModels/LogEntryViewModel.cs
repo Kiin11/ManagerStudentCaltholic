@@ -59,6 +59,41 @@ namespace ManagerStudentCaltholic.Models.ViewModels
         public double TotalLogsSizeMb { get; set; }
         public int RestoredTempLogsCount { get; set; }
         public double RestoredTempLogsSizeMb { get; set; }
+
+        // 6. Giám sát RAM tổng hợp tất cả container (App .NET, Redis, Nginx)
+        public ContainerRamSummaryDto ContainerRam { get; set; } = new();
+    }
+
+    public class ContainerRamSummaryDto
+    {
+        public double TotalContainersRamMb { get; set; }
+        public double TotalContainersLimitMb { get; set; }
+        public double HostMemoryBudgetMb { get; set; } = 1024.0;
+        public double HostUsedMemoryMb { get; set; }
+        public double TotalBudgetUsagePercent { get; set; }
+        public int MeasuredContainersCount { get; set; }
+        public bool HasFreshHostSnapshot { get; set; }
+        public string? HostSnapshotCapturedAtVietnam { get; set; }
+        public string CapturedAtVietnam { get; set; } = string.Empty;
+        public List<ContainerRamMetricDto> Containers { get; set; } = new();
+    }
+
+    public class ContainerRamMetricDto
+    {
+        public string Key { get; set; } = string.Empty; // "dotnet_app" | "redis" | "nginx"
+        public string DisplayName { get; set; } = string.Empty;
+        public string ContainerName { get; set; } = string.Empty;
+        public string IconClass { get; set; } = "bi-box-seam";
+        public string AccentColor { get; set; } = "primary";
+        public bool IsMeasured { get; set; }
+        public bool IsAvailable { get; set; }
+        public double MemoryUsageMb { get; set; }
+        public double MemoryLimitMb { get; set; }
+        public double UsagePercent { get; set; }
+        public double CpuPercent { get; set; }
+        public string DataSource { get; set; } = string.Empty;
+        public string DetailNote { get; set; } = string.Empty;
+        public string StatusLevel { get; set; } = "HEALTHY"; // HEALTHY | WARNING | CRITICAL | OFFLINE | UNCONFIGURED
     }
 
     public class RestoredDriveLogItemDto

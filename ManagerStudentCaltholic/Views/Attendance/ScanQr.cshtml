@@ -311,15 +311,14 @@
         display: inline-flex;
         align-items: center;
         white-space: nowrap;
-        background: rgba(25, 25, 30, 0.7);
+        background: rgba(20, 20, 26, 0.85);
         border: 1px solid rgba(255, 255, 255, 0.2);
-        color: rgba(255, 255, 255, 0.85);
+        color: rgba(255, 255, 255, 0.9);
         font-size: 0.82rem;
         font-weight: 600;
         padding: 5px 12px;
         border-radius: 30px;
-        backdrop-filter: blur(8px);
-        transition: all 0.2s ease;
+        transition: background-color 0.15s ease, color 0.15s ease;
         touch-action: manipulation;
     }
 
@@ -393,12 +392,11 @@
         left: 50%;
         transform: translateX(-50%);
         white-space: nowrap;
-        color: rgba(255, 255, 255, 0.8);
+        color: rgba(255, 255, 255, 0.9);
         font-size: 0.78rem;
-        background: rgba(0, 0, 0, 0.6);
+        background: rgba(0, 0, 0, 0.78);
         padding: 2px 10px;
         border-radius: 12px;
-        backdrop-filter: blur(4px);
     }
 
     /* Trạng thái đổi màu Khung ngắm (TASK-P5-04.1) */
@@ -433,14 +431,13 @@
         width: 42px;
         height: 42px;
         border-radius: 50%;
-        background: rgba(20, 20, 25, 0.7);
+        background: rgba(20, 20, 25, 0.85);
         border: 1px solid rgba(255, 255, 255, 0.25);
         color: #fff;
         display: flex;
         align-items: center;
         justify-content: center;
-        backdrop-filter: blur(6px);
-        transition: all 0.2s ease;
+        transition: background-color 0.15s ease, transform 0.15s ease;
         touch-action: manipulation;
     }
 
@@ -469,10 +466,9 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        background: rgba(0, 0, 0, 0.65);
+        background: rgba(0, 0, 0, 0.8);
         padding: 4px 12px;
         border-radius: 20px;
-        backdrop-filter: blur(6px);
         pointer-events: auto;
     }
 
@@ -489,14 +485,13 @@
     }
 
     .hud-result-card {
-        background: rgba(20, 25, 32, 0.88);
+        background: rgba(20, 25, 32, 0.94);
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 16px;
         padding: 10px 14px;
-        backdrop-filter: blur(10px);
         box-shadow: 0 6px 18px rgba(0,0,0,0.4);
         margin-bottom: 8px;
-        transition: all 0.25s ease;
+        transition: border-color 0.2s ease, background-color 0.2s ease;
     }
 
     .hud-result-card.status-success {
@@ -567,7 +562,7 @@
 </style>
 
 @section Scripts {
-    <script src="~/lib/html5-qrcode/html5-qrcode.min.js"></script>
+    <script src="~/lib/html5-qrcode/html5-qrcode.min.js" asp-append-version="true"></script>
     <script>
         // TRẠNG THÁI CAMERA & HUD
         let html5QrCode = null;
@@ -598,9 +593,14 @@
         };
 
         document.addEventListener("DOMContentLoaded", function () {
-            // Dọn sạch IndexedDB offline cũ (nếu còn từ phiên bản trước)
-            try { if (window.indexedDB) indexedDB.deleteDatabase('ParishOfflineDB'); } catch {}
-            try { localStorage.removeItem('parish_offline_last_cached'); } catch {}
+            // Dọn sạch IndexedDB offline cũ 1 lần duy nhất (tránh I/O mỗi lần mở camera)
+            try {
+                if (!localStorage.getItem('parish_offline_db_cleaned_v1')) {
+                    if (window.indexedDB) indexedDB.deleteDatabase('ParishOfflineDB');
+                    localStorage.removeItem('parish_offline_last_cached');
+                    localStorage.setItem('parish_offline_db_cleaned_v1', '1');
+                }
+            } catch {}
 
             // Khởi động Camera quét liên tục
             startCamera();
@@ -646,11 +646,25 @@
             playBeep(true, false, 600, 0.08);
         }
 
-        // 3. ÂM BÁO PHẢN HỒI (WEB AUDIO API SYNTHESIZER) & RUNG
+        // 3. ÂM BÁO PHẢN HỒI (WEB AUDIO API SYNTHESIZER - TÁI SỬ DỤNG 1 AUDIOCONTEXT CHỐNG RÒ RỈ RAM) & RUNG
+        let sharedAudioCtx = null;
+        function getSharedAudioContext() {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return null;
+            if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+                sharedAudioCtx = new AudioCtx();
+            }
+            if (sharedAudioCtx.state === 'suspended') {
+                sharedAudioCtx.resume().catch(() => {});
+            }
+            return sharedAudioCtx;
+        }
+
         function playBeep(isSuccess = true, isWarning = false, customFreq = null, customDuration = null) {
             if (isMuted) return;
             try {
-                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const ctx = getSharedAudioContext();
+                if (!ctx) return;
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
                 osc.connect(gain);

@@ -17,19 +17,57 @@ namespace ManagerStudentCaltholic.Services
         private readonly ParishDbContext _context;
         private readonly IGradeCalculationService _gradeCalcService;
         private readonly ILogger<StaffStudentLookupService> _logger;
+        private readonly ICacheService? _cache;
 
         public StaffStudentLookupService(
             ParishDbContext context,
             IGradeCalculationService gradeCalcService,
-            ILogger<StaffStudentLookupService> logger)
+            ILogger<StaffStudentLookupService> logger,
+            ICacheService? cache = null)
         {
             _context = context;
             _gradeCalcService = gradeCalcService;
             _logger = logger;
+            _cache = cache;
+        }
+
+        private sealed class StudentSearchIndexEntry
+        {
+            public long StudentId { get; set; }
+            public string StudentCode { get; set; } = string.Empty;
+            public string ChristianName { get; set; } = string.Empty;
+            public string FullName { get; set; } = string.Empty;
+            public string NormalizedSearchText { get; set; } = string.Empty;
+            public string Gender { get; set; } = "Nam";
+            public DateTime DateOfBirth { get; set; }
+            public List<int> EnrolledClassIds { get; set; } = new();
+            public string? CurrentClassName { get; set; }
+            public string? CurrentAcademicYearName { get; set; }
+        }
+
+        private async Task<AcademicYear?> GetCurrentAcademicYearCachedAsync()
+        {
+            if (_cache != null)
+            {
+                return await _cache.GetOrSetAsync(
+                    CacheKeys.CurrentAcademicYear,
+                    async () => await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent),
+                    TimeSpan.FromHours(12));
+            }
+            return await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
         }
 
         public async Task<List<LookupViewOption>> GetViewOptionsAsync()
         {
+            if (_cache != null)
+            {
+                var cached = await _cache.GetAsync<List<LookupViewOption>>(CacheKeys.LookupViewOptions);
+                if (cached is { Count: > 0 })
+                {
+                    return cached;
+                }
+            }
+
             var options = await _context.LookupViewOptions
                 .AsNoTracking()
                 .Where(o => o.IsActive)
@@ -39,13 +77,18 @@ namespace ManagerStudentCaltholic.Services
             if (!options.Any())
             {
                 // Fallback default 4 options if database not yet migrated
-                return new List<LookupViewOption>
+                options = new List<LookupViewOption>
                 {
                     new() { Id = 1, OptionCode = "OVERVIEW", DisplayName = "Tổng quan", Description = "Hồ sơ cá nhân, phân bổ lớp học & tóm tắt tình trạng hiện tại", IconClass = "bi-person-badge", BadgeColor = "primary", SortOrder = 1, IsActive = true },
                     new() { Id = 2, OptionCode = "ATTENDANCE_DETAIL", DisplayName = "Chuyên cần & Chiến dịch", Description = "Lễ Chúa Nhật & Thứ Năm gần nhất, giờ học & Chiến dịch đi lễ 1 tháng", IconClass = "bi-calendar-check", BadgeColor = "success", SortOrder = 2, IsActive = true },
                     new() { Id = 3, OptionCode = "ACADEMIC_2Y_SACRAMENT", DisplayName = "Lịch sử 2 năm & Bí tích", Description = "ĐTB cả năm, tỷ lệ chuyên cần 2 năm trước, bảng điểm & mốc Bí tích", IconClass = "bi-journal-bookmark", BadgeColor = "warning", SortOrder = 3, IsActive = true },
                     new() { Id = 4, OptionCode = "PARENT_CONTACT", DisplayName = "Liên hệ phụ huynh", Description = "Thông tin liên hệ phụ huynh, địa chỉ & mẫu soạn tin nhắn Zalo/SMS", IconClass = "bi-telephone", BadgeColor = "info", SortOrder = 4, IsActive = true }
                 };
+            }
+
+            if (_cache != null)
+            {
+                await _cache.SetAsync(CacheKeys.LookupViewOptions, options, TimeSpan.FromHours(1));
             }
 
             return options;
@@ -91,11 +134,8 @@ namespace ManagerStudentCaltholic.Services
                 return (true, new HashSet<int>());
             }
 
-            var currentYearId = await _context.AcademicYears
-                .AsNoTracking()
-                .Where(y => y.IsCurrent)
-                .Select(y => (int?)y.Id)
-                .FirstOrDefaultAsync();
+            var currentYear = await GetCurrentAcademicYearCachedAsync();
+            int? currentYearId = currentYear?.Id;
 
             if (!currentYearId.HasValue)
                 return (false, new HashSet<int>());
@@ -148,6 +188,86 @@ namespace ManagerStudentCaltholic.Services
             return (false, new HashSet<int>());
         }
 
+        private async Task<List<StudentSearchIndexEntry>> GetActiveStudentSearchDirectoryAsync()
+        {
+            if (_cache != null)
+            {
+                var cached = await _cache.GetAsync<List<StudentSearchIndexEntry>>(CacheKeys.StaffQuickSearchDirectory);
+                if (cached != null)
+                {
+                    return cached;
+                }
+            }
+
+            var currentAcademicYear = await GetCurrentAcademicYearCachedAsync();
+            var currentYearId = currentAcademicYear?.Id ?? 0;
+
+            var students = await _context.Students
+                .AsNoTracking()
+                .Where(s => s.IsActive && !s.IsDeleted)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.StudentCode,
+                    s.ChristianName,
+                    s.FirstName,
+                    s.LastName,
+                    s.Gender,
+                    s.DateOfBirth
+                })
+                .ToListAsync();
+
+            var enrollments = await _context.Enrollments
+                .AsNoTracking()
+                .Select(e => new
+                {
+                    e.StudentId,
+                    e.ClassRoomId,
+                    ClassName = e.ClassRoom.Name,
+                    e.ClassRoom.AcademicYearId,
+                    YearName = e.ClassRoom.AcademicYear.Name,
+                    IsCurrentYear = e.ClassRoom.AcademicYear.IsCurrent,
+                    e.EnrolledAt
+                })
+                .ToListAsync();
+
+            var enrollmentsByStudent = enrollments.ToLookup(e => e.StudentId);
+            var directory = new List<StudentSearchIndexEntry>(students.Count);
+
+            foreach (var s in students)
+            {
+                var stuEnrollments = enrollmentsByStudent[s.Id].ToList();
+                var currentEnrollment = stuEnrollments
+                    .OrderByDescending(e => (currentYearId > 0 && e.AcademicYearId == currentYearId) || e.IsCurrentYear ? 1 : 0)
+                    .ThenByDescending(e => e.EnrolledAt)
+                    .FirstOrDefault();
+
+                var fullName = $"{s.FirstName} {s.LastName}".Trim();
+                var normalized = VietnameseStringHelper.RemoveDiacritics($"{s.StudentCode} {s.ChristianName} {fullName}");
+
+                directory.Add(new StudentSearchIndexEntry
+                {
+                    StudentId = s.Id,
+                    StudentCode = s.StudentCode,
+                    ChristianName = s.ChristianName,
+                    FullName = fullName,
+                    NormalizedSearchText = normalized,
+                    Gender = s.Gender ?? "Nam",
+                    DateOfBirth = s.DateOfBirth,
+                    EnrolledClassIds = stuEnrollments.Select(e => e.ClassRoomId).Distinct().ToList(),
+                    CurrentClassName = currentEnrollment?.ClassName,
+                    CurrentAcademicYearName = currentEnrollment?.YearName ?? currentAcademicYear?.Name
+                });
+            }
+
+            if (_cache != null)
+            {
+                await _cache.SetAsync(CacheKeys.StaffQuickSearchDirectory, directory, TimeSpan.FromMinutes(5));
+            }
+
+            return directory;
+        }
+
         private async Task<List<StaffStudentQuickSearchResultDto>> SearchStudentsQuickInternalAsync(
             string keyword,
             bool hasFullAccess,
@@ -162,113 +282,81 @@ namespace ManagerStudentCaltholic.Services
                 return results;
 
             var cleanKeyword = keyword.Trim();
-            var lowerKeyword = cleanKeyword.ToLower();
+            var lowerKeyword = cleanKeyword.ToLowerInvariant();
             var noDiacriticsKeyword = VietnameseStringHelper.RemoveDiacritics(cleanKeyword);
 
-            // 1. Tìm trong bảng StudentCodeHistories theo mã cũ (OriginalCode hoặc ArchivedYearCode)
-            var historyQuery = _context.StudentCodeHistories
-                .AsNoTracking()
-                .Where(h => h.OriginalCode.ToLower().Contains(lowerKeyword) ||
-                            h.ArchivedYearCode.ToLower().Contains(lowerKeyword) ||
-                            h.NewCode.ToLower().Contains(lowerKeyword));
+            // Performance Optimization: Search against cached lightweight projection directory (0 DB SplitQueries per keystroke + covers ALL students > 200 with diacritic-insensitive search!)
+            var directory = await GetActiveStudentSearchDirectoryAsync();
 
-            if (!hasFullAccess)
+            var matchedStudentIds = new HashSet<long>();
+            var matchedEntries = new List<(StudentSearchIndexEntry Entry, bool IsHistorical, string? HistoricalCode)>(limit);
+
+            // 1. Khớp trực tiếp trên mã hiện tại, Tên Thánh, Họ tên (có dấu & không dấu)
+            foreach (var entry in directory)
             {
-                historyQuery = historyQuery.Where(h => h.Student != null &&
-                    h.Student.IsActive &&
-                    !h.Student.IsDeleted &&
-                    h.Student.Enrollments.Any(e => authorizedClassIds!.Contains(e.ClassRoomId)));
-            }
+                if (!hasFullAccess && !entry.EnrolledClassIds.Any(cid => authorizedClassIds!.Contains(cid)))
+                    continue;
 
-            var matchedHistories = await historyQuery
-                .OrderByDescending(h => h.ChangedAt)
-                .Take(limit)
-                .ToListAsync();
+                bool isMatch =
+                    entry.StudentCode.Contains(cleanKeyword, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrWhiteSpace(noDiacriticsKeyword) && entry.NormalizedSearchText.Contains(noDiacriticsKeyword, StringComparison.Ordinal)) ||
+                    entry.FullName.Contains(cleanKeyword, StringComparison.OrdinalIgnoreCase) ||
+                    entry.ChristianName.Contains(cleanKeyword, StringComparison.OrdinalIgnoreCase);
 
-            var historyStudentIds = matchedHistories.Select(h => h.StudentId).Distinct().ToList();
-
-            // 2. Tìm học sinh theo Tên, Tên Thánh, Mã hiện tại hoặc từ danh sách lịch sử
-            var currentAcademicYear = await _context.AcademicYears
-                .AsNoTracking()
-                .FirstOrDefaultAsync(y => y.IsCurrent);
-
-            var query = _context.Students
-                .AsNoTracking()
-                .Include(s => s.Enrollments)
-                    .ThenInclude(e => e.ClassRoom)
-                        .ThenInclude(c => c.AcademicYear)
-                .Where(s => s.IsActive && !s.IsDeleted &&
-                    (s.StudentCode.ToLower().Contains(lowerKeyword) ||
-                     s.ChristianName.ToLower().Contains(lowerKeyword) ||
-                     s.FirstName.ToLower().Contains(lowerKeyword) ||
-                     s.LastName.ToLower().Contains(lowerKeyword) ||
-                     (s.FirstName + " " + s.LastName).ToLower().Contains(lowerKeyword) ||
-                     (s.ChristianName + " " + s.FirstName + " " + s.LastName).ToLower().Contains(lowerKeyword) ||
-                     historyStudentIds.Contains(s.Id)));
-
-            if (!hasFullAccess)
-            {
-                query = query.Where(s => s.Enrollments.Any(e => authorizedClassIds!.Contains(e.ClassRoomId)));
-            }
-
-            var matchedStudents = await query.Take(limit * 2).ToListAsync();
-
-            // Lọc thêm theo không dấu nếu cần
-            if (!string.IsNullOrWhiteSpace(noDiacriticsKeyword))
-            {
-                var candidateQuery = _context.Students
-                    .AsNoTracking()
-                    .Include(s => s.Enrollments)
-                        .ThenInclude(e => e.ClassRoom)
-                            .ThenInclude(c => c.AcademicYear)
-                    .Where(s => s.IsActive && !s.IsDeleted);
-
-                if (!hasFullAccess)
+                if (isMatch && matchedStudentIds.Add(entry.StudentId))
                 {
-                    candidateQuery = candidateQuery.Where(s => s.Enrollments.Any(e => authorizedClassIds!.Contains(e.ClassRoomId)));
+                    matchedEntries.Add((entry, false, null));
+                    if (matchedEntries.Count >= limit)
+                        break;
                 }
+            }
 
-                var candidates = await candidateQuery
-                    .Take(200)
+            // 2. Chỉ truy vấn StudentCodeHistories khi còn chỗ hoặc từ khóa có chữ số (giống mã học sinh năm cũ)
+            if (matchedEntries.Count < limit || cleanKeyword.Any(char.IsDigit))
+            {
+                var matchedHistories = await _context.StudentCodeHistories
+                    .AsNoTracking()
+                    .Where(h => h.OriginalCode.ToLower().Contains(lowerKeyword) ||
+                                h.ArchivedYearCode.ToLower().Contains(lowerKeyword) ||
+                                h.NewCode.ToLower().Contains(lowerKeyword))
+                    .OrderByDescending(h => h.ChangedAt)
+                    .Select(h => new { h.StudentId, h.OriginalCode, h.ArchivedYearCode })
+                    .Take(limit)
                     .ToListAsync();
 
-                foreach (var c in candidates)
+                if (matchedHistories.Count > 0)
                 {
-                    if (matchedStudents.All(s => s.Id != c.Id))
+                    var dirMap = directory.ToDictionary(d => d.StudentId);
+                    foreach (var h in matchedHistories)
                     {
-                        var fullName = $"{c.FirstName} {c.LastName}";
-                        var noDiacriticsName = VietnameseStringHelper.RemoveDiacritics(fullName);
-                        if (noDiacriticsName.Contains(noDiacriticsKeyword))
+                        if (matchedEntries.Count >= limit) break;
+                        if (matchedStudentIds.Contains(h.StudentId)) continue;
+                        if (!dirMap.TryGetValue(h.StudentId, out var entry)) continue;
+                        if (!hasFullAccess && !entry.EnrolledClassIds.Any(cid => authorizedClassIds!.Contains(cid))) continue;
+
+                        if (matchedStudentIds.Add(entry.StudentId))
                         {
-                            matchedStudents.Add(c);
+                            bool isHistorical = !string.Equals(entry.StudentCode, cleanKeyword, StringComparison.OrdinalIgnoreCase);
+                            matchedEntries.Add((entry, isHistorical, isHistorical ? (h.OriginalCode ?? h.ArchivedYearCode) : null));
                         }
                     }
                 }
             }
 
-            foreach (var student in matchedStudents.Take(limit))
+            foreach (var (entry, isHistorical, histCode) in matchedEntries.Take(limit))
             {
-                var historyMatch = matchedHistories.FirstOrDefault(h => h.StudentId == student.Id);
-                var isHistorical = historyMatch != null &&
-                    !string.Equals(student.StudentCode, cleanKeyword, StringComparison.OrdinalIgnoreCase);
-
-                var currentEnrollment = student.Enrollments
-                    .OrderByDescending(e => e.ClassRoom?.AcademicYear?.IsCurrent == true ? 1 : 0)
-                    .ThenByDescending(e => e.EnrolledAt)
-                    .FirstOrDefault();
-
                 results.Add(new StaffStudentQuickSearchResultDto
                 {
-                    StudentId = student.Id,
-                    StudentCode = student.StudentCode,
-                    ChristianName = student.ChristianName,
-                    FullName = $"{student.FirstName} {student.LastName}".Trim(),
-                    Gender = student.Gender,
-                    DateOfBirth = student.DateOfBirth,
-                    CurrentClassName = currentEnrollment?.ClassRoom?.Name,
-                    CurrentAcademicYearName = currentEnrollment?.ClassRoom?.AcademicYear?.Name ?? currentAcademicYear?.Name,
+                    StudentId = entry.StudentId,
+                    StudentCode = entry.StudentCode,
+                    ChristianName = entry.ChristianName,
+                    FullName = entry.FullName,
+                    Gender = entry.Gender,
+                    DateOfBirth = entry.DateOfBirth,
+                    CurrentClassName = entry.CurrentClassName,
+                    CurrentAcademicYearName = entry.CurrentAcademicYearName,
                     IsHistoricalMatch = isHistorical,
-                    MatchedHistoricalCode = isHistorical ? (historyMatch?.OriginalCode ?? historyMatch?.ArchivedYearCode) : null
+                    MatchedHistoricalCode = histCode
                 });
             }
 
@@ -332,8 +420,8 @@ namespace ManagerStudentCaltholic.Services
             // 2. Attendance & Mass Campaign
             await PopulateAttendanceAndCampaignAsync(dto, student.Id, currentEnrollment);
 
-            // 3. Academic & Past 2 Years
-            await PopulateAcademicHistoryAsync(dto, student.Id, currentYearId, currentEnrollment);
+            // 3. Academic & Past 2 Years (tái sử dụng student.Enrollments đã nạp để tránh 8 SplitQuery thừa)
+            await PopulateAcademicHistoryAsync(dto, student.Id, currentYearId, currentEnrollment, student.Enrollments);
 
             // 4. Sacraments
             await PopulateSacramentsAsync(dto, student);
@@ -465,7 +553,8 @@ namespace ManagerStudentCaltholic.Services
             StaffStudent360DetailDto dto,
             long studentId,
             int currentYearId,
-            Enrollment? currentEnrollment)
+            Enrollment? currentEnrollment,
+            ICollection<Enrollment>? allStudentEnrollments = null)
         {
             var academicHistory = new AcademicHistoryDto();
 
@@ -502,73 +591,94 @@ namespace ManagerStudentCaltholic.Services
                 }
             }
 
-            // Lịch sử 2 Niên khóa liền kề trước đó
-            var allYears = await _context.AcademicYears
-                .AsNoTracking()
-                .OrderByDescending(y => y.StartDate)
-                .ToListAsync();
+            // Lịch sử 2 Niên khóa liền kề trước đó (1 truy vấn batch thay vì vòng lặp SplitQuery)
+            var allYears = _cache != null
+                ? await _cache.GetOrSetAsync(
+                    CacheKeys.AllAcademicYears,
+                    async () => await _context.AcademicYears.AsNoTracking().OrderByDescending(y => y.StartDate).ToListAsync(),
+                    TimeSpan.FromHours(6))
+                : await _context.AcademicYears.AsNoTracking().OrderByDescending(y => y.StartDate).ToListAsync();
 
             var pastYears = allYears
                 .Where(y => y.Id != currentYearId)
                 .Take(2)
                 .ToList();
 
-            var pastYearHistories = new List<PastYearHistoryDto>();
+            var pastYearIds = pastYears.Select(y => y.Id).ToList();
+            var pastYearHistories = new List<PastYearHistoryDto>(pastYears.Count);
 
-            foreach (var py in pastYears)
+            if (pastYearIds.Count > 0)
             {
-                var pastEnrollment = await _context.Enrollments
-                    .AsNoTracking()
-                    .Include(e => e.ClassRoom)
-                    .Include(e => e.GradeRecords)
-                        .ThenInclude(g => g.GradeConfiguration)
-                    .Include(e => e.Attendances)
-                    .AsSplitQuery()
-                    .FirstOrDefaultAsync(e => e.StudentId == studentId && e.ClassRoom != null && e.ClassRoom.AcademicYearId == py.Id);
+                var pastEnrollmentsByYear = (allStudentEnrollments ?? Array.Empty<Enrollment>())
+                    .Where(e => e.ClassRoom != null && pastYearIds.Contains(e.ClassRoom.AcademicYearId))
+                    .GroupBy(e => e.ClassRoom!.AcademicYearId)
+                    .ToDictionary(g => g.Key, g => g.First());
 
-                var historyCode = await _context.StudentCodeHistories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(h => h.StudentId == studentId && h.SourceAcademicYearId == py.Id);
+                var pastEnrollmentIds = pastEnrollmentsByYear.Values.Select(e => e.Id).ToList();
 
-                if (pastEnrollment != null || historyCode != null)
+                var pastAttStats = pastEnrollmentIds.Count > 0
+                    ? await _context.Attendances
+                        .AsNoTracking()
+                        .Where(a => pastEnrollmentIds.Contains(a.EnrollmentId))
+                        .GroupBy(a => a.EnrollmentId)
+                        .Select(g => new
+                        {
+                            EnrollmentId = g.Key,
+                            Total = g.Count(),
+                            Attended = g.Sum(a => (a.AttendedMass || a.ClassAttended) ? 1 : 0)
+                        })
+                        .ToDictionaryAsync(x => x.EnrollmentId)
+                    : new();
+
+                var historyCodesByYear = (await _context.StudentCodeHistories
+                    .AsNoTracking()
+                    .Where(h => h.StudentId == studentId && pastYearIds.Contains(h.SourceAcademicYearId))
+                    .ToListAsync())
+                    .GroupBy(h => h.SourceAcademicYearId)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var py in pastYears)
                 {
-                    string className = pastEnrollment?.ClassRoom?.Name ?? historyCode?.SourceClassName ?? "Chưa rõ";
-                    string outcome = historyCode?.RolloverOutcome ?? (pastEnrollment?.IsPassed == true ? "PROMOTE" : "RETAIN");
+                    pastEnrollmentsByYear.TryGetValue(py.Id, out var pastEnrollment);
+                    historyCodesByYear.TryGetValue(py.Id, out var historyCode);
 
-                    decimal? yearAverage = null;
-                    if (pastEnrollment != null && pastEnrollment.GradeRecords.Any())
+                    if (pastEnrollment != null || historyCode != null)
                     {
-                        var pScores = pastEnrollment.GradeRecords.ToDictionary(g => g.GradeConfigurationId, g => g.Score);
-                        var pConfigs = pastEnrollment.GradeRecords.Where(g => g.GradeConfiguration != null).Select(g => g.GradeConfiguration!).ToList();
-                        yearAverage = _gradeCalcService.CalculateSemesterAverage(pScores, pConfigs);
+                        string className = pastEnrollment?.ClassRoom?.Name ?? historyCode?.SourceClassName ?? "Chưa rõ";
+                        string outcome = historyCode?.RolloverOutcome ?? (pastEnrollment?.IsPassed == true ? "PROMOTE" : "RETAIN");
+
+                        decimal? yearAverage = null;
+                        if (pastEnrollment != null && pastEnrollment.GradeRecords.Any())
+                        {
+                            var pScores = pastEnrollment.GradeRecords.ToDictionary(g => g.GradeConfigurationId, g => g.Score);
+                            var pConfigs = pastEnrollment.GradeRecords.Where(g => g.GradeConfiguration != null).Select(g => g.GradeConfiguration!).ToList();
+                            yearAverage = _gradeCalcService.CalculateSemesterAverage(pScores, pConfigs);
+                        }
+
+                        double attendanceRate = 100.0;
+                        if (pastEnrollment != null && pastAttStats.TryGetValue(pastEnrollment.Id, out var attStat) && attStat.Total > 0)
+                        {
+                            attendanceRate = Math.Round((double)attStat.Attended / attStat.Total * 100, 1);
+                        }
+
+                        var isPassed = pastEnrollment?.IsPassed ?? (outcome == "PROMOTE" || outcome == "GRADUATE");
+                        var classification = yearAverage.HasValue
+                            ? (yearAverage.Value >= 8.0m ? "Giỏi" : yearAverage.Value >= 6.5m ? "Khá" : yearAverage.Value >= 5.0m ? "Đạt" : "Yếu")
+                            : (isPassed ? "Đạt" : "Chưa đạt");
+
+                        pastYearHistories.Add(new PastYearHistoryDto
+                        {
+                            AcademicYearId = py.Id,
+                            AcademicYearName = py.Name,
+                            ClassName = className,
+                            YearAverageScore = yearAverage,
+                            AttendanceRatePercent = attendanceRate,
+                            RolloverOutcome = outcome,
+                            RolloverOutcomeDisplay = MapOutcomeDisplay(outcome),
+                            IsPassed = isPassed,
+                            Classification = classification
+                        });
                     }
-
-                    // Tỷ lệ chuyên cần năm cũ
-                    double attendanceRate = 100.0;
-                    if (pastEnrollment?.Attendances != null && pastEnrollment.Attendances.Any())
-                    {
-                        int total = pastEnrollment.Attendances.Count;
-                        int attended = pastEnrollment.Attendances.Count(a => a.AttendedMass || a.ClassAttended);
-                        attendanceRate = total > 0 ? Math.Round((double)attended / total * 100, 1) : 100.0;
-                    }
-
-                    var isPassed = pastEnrollment?.IsPassed ?? outcome == "PROMOTE" || outcome == "GRADUATE";
-                    var classification = yearAverage.HasValue
-                        ? (yearAverage.Value >= 8.0m ? "Giỏi" : yearAverage.Value >= 6.5m ? "Khá" : yearAverage.Value >= 5.0m ? "Đạt" : "Yếu")
-                        : (isPassed ? "Đạt" : "Chưa đạt");
-
-                    pastYearHistories.Add(new PastYearHistoryDto
-                    {
-                        AcademicYearId = py.Id,
-                        AcademicYearName = py.Name,
-                        ClassName = className,
-                        YearAverageScore = yearAverage,
-                        AttendanceRatePercent = attendanceRate,
-                        RolloverOutcome = outcome,
-                        RolloverOutcomeDisplay = MapOutcomeDisplay(outcome),
-                        IsPassed = isPassed,
-                        Classification = classification
-                    });
                 }
             }
 

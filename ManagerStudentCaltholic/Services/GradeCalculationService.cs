@@ -32,60 +32,62 @@ namespace ManagerStudentCaltholic.Services
             List<GradeConfiguration> configs,
             bool requireAttendanceColumn)
         {
-            if (scores == null || configs == null || !configs.Any()) return null;
+            if (scores == null || configs == null || configs.Count == 0) return null;
 
-            // FEAT-P6-02 (Patch #7): Bắt buộc có cột điểm Chuyên cần & giá trị không NULL mới tính ĐTB Học kỳ
-            var attendanceCols = configs
-                .Where(c => string.Equals(c.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            if (requireAttendanceColumn && attendanceCols.Count == 0)
-            {
-                return null;
-            }
-
-            if (attendanceCols.Count > 0)
-            {
-                bool hasAttendanceScore = attendanceCols.Any(col => scores.TryGetValue(col.Id, out var sc) && sc.HasValue);
-                if (!hasAttendanceScore)
-                {
-                    return null;
-                }
-            }
-
+            // FEAT-P6-02 (Patch #7): Zero-allocation single-pass check (tránh cấp phát List<GradeConfiguration> cho mỗi học sinh)
+            bool hasAnyAttendanceCol = false;
+            bool hasAttendanceScore = false;
             decimal totalWeightedScore = 0;
             int totalWeight = 0;
             int countValid = 0;
 
-            foreach (var col in configs)
+            for (int i = 0; i < configs.Count; i++)
             {
+                var col = configs[i];
                 if (col.WeightFactor < 0)
                     return null;
 
-                if (scores.TryGetValue(col.Id, out var score) && score.HasValue)
-                {
-                    if (col.WeightFactor == 0)
-                        continue;
+                bool hasScore = scores.TryGetValue(col.Id, out var score) && score.HasValue;
 
-                    totalWeightedScore += score.Value * col.WeightFactor;
+                if (string.Equals(col.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
+                {
+                    // INV-G2 FIX: Chỉ tính cột Chuyên cần có WeightFactor > 0 để tránh cột trọng số 0
+                    // vượt qua requireAttendanceColumn=true mà không đóng góp vào ĐTB.
+                    if (col.WeightFactor > 0)
+                    {
+                        hasAnyAttendanceCol = true;
+                        if (hasScore) hasAttendanceScore = true;
+                    }
+                }
+
+                if (hasScore && col.WeightFactor > 0)
+                {
+                    totalWeightedScore += score!.Value * col.WeightFactor;
                     totalWeight += col.WeightFactor;
                     countValid++;
                 }
             }
 
+            if (requireAttendanceColumn && !hasAnyAttendanceCol) return null;
+            if (hasAnyAttendanceCol && !hasAttendanceScore) return null;
             if (totalWeight <= 0 || countValid == 0) return null;
+
             return Math.Round(totalWeightedScore / totalWeight, 2, MidpointRounding.AwayFromZero);
         }
 
         public bool HasAttendanceScorePresent(Dictionary<int, decimal?> scores, List<GradeConfiguration> configs)
         {
-            if (scores == null || configs == null || !configs.Any()) return false;
-            var attendanceCols = configs
-                .Where(c => string.Equals(c.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            if (attendanceCols.Count == 0) return false;
-            return attendanceCols.Any(col => scores.TryGetValue(col.Id, out var sc) && sc.HasValue);
+            if (scores == null || configs == null || configs.Count == 0) return false;
+            for (int i = 0; i < configs.Count; i++)
+            {
+                var col = configs[i];
+                if (string.Equals(col.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase) &&
+                    scores.TryGetValue(col.Id, out var sc) && sc.HasValue)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // 2. Tính ĐTB Cả Năm: (ĐTB_HK1 * 1 + ĐTB_HK2 * 2) / 3 (hoặc theo hệ số cấu hình)
@@ -162,7 +164,9 @@ namespace ManagerStudentCaltholic.Services
                 if (double.IsNaN(numericResult) || double.IsInfinity(numericResult))
                     return null;
 
-                return Math.Round(Convert.ToDecimal(numericResult), 2, MidpointRounding.AwayFromZero);
+                // INV-G3 FIX: Chặn biên [0, 10] cho kết quả công thức động NCalc để tránh ĐTB ngoài thang 10
+                decimal clamped = Math.Clamp(Convert.ToDecimal(numericResult), 0m, 10m);
+                return Math.Round(clamped, 2, MidpointRounding.AwayFromZero);
             }
             catch
             {

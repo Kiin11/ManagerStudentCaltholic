@@ -158,10 +158,12 @@ namespace ManagerStudentCaltholic.Services
             item.UpdatedAtUtc = DateTime.UtcNow;
             string json = JsonSerializer.Serialize(item, SerializerOptions);
 
-            SaveToFallback(key, json);
-
             var mux = GetMultiplexer();
-            if (mux == null) return;
+            if (mux == null)
+            {
+                SaveToFallback(key, json);
+                return;
+            }
 
             try
             {
@@ -175,6 +177,7 @@ namespace ManagerStudentCaltholic.Services
             catch (Exception ex)
             {
                 TripCircuit();
+                SaveToFallback(key, json);
                 _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi hash {HashKey} (field {Field}) lên Redis, đã giữ bản tạm trong Memory fallback.", hashKey, field);
             }
         }
@@ -186,6 +189,7 @@ namespace ManagerStudentCaltholic.Services
 
             var nowUtc = DateTime.UtcNow;
             var groupedEntries = new Dictionary<string, List<HashEntry>>(StringComparer.Ordinal);
+            var fallbackItems = new List<(string Key, string Json)>(itemList.Count);
             foreach (var item in itemList)
             {
                 int semInt = string.Equals(item.Semester, "HK2", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
@@ -194,7 +198,7 @@ namespace ManagerStudentCaltholic.Services
                 string field = item.StudentId.ToString(CultureInfo.InvariantCulture);
                 item.UpdatedAtUtc = nowUtc;
                 string json = JsonSerializer.Serialize(item, SerializerOptions);
-                SaveToFallback(key, json);
+                fallbackItems.Add((key, json));
 
                 if (!groupedEntries.TryGetValue(hashKey, out var bucket))
                 {
@@ -205,7 +209,11 @@ namespace ManagerStudentCaltholic.Services
             }
 
             var mux = GetMultiplexer();
-            if (mux == null) return;
+            if (mux == null)
+            {
+                foreach (var (key, json) in fallbackItems) SaveToFallback(key, json);
+                return;
+            }
 
             try
             {
@@ -223,6 +231,7 @@ namespace ManagerStudentCaltholic.Services
             catch (Exception ex)
             {
                 TripCircuit();
+                foreach (var (key, json) in fallbackItems) SaveToFallback(key, json);
                 _logger.LogWarning(ex, "[AttendanceReviewRedis] Lỗi ghi Batch Hash ({Count} items) lên Redis.", itemList.Count);
             }
         }
@@ -450,7 +459,7 @@ namespace ManagerStudentCaltholic.Services
 
         private void PurgeExpiredFallbackIfNeeded()
         {
-            if (_fallbackStore.Count < 500) return;
+            if (_fallbackStore.Count < 64) return;
             var now = DateTime.UtcNow;
             foreach (var kvp in _fallbackStore)
             {

@@ -6,11 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>cfd66843-963e-483c-b47b-33c52c3792e4</UserSecretsId>
     <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+    <!-- Performance & Low-RAM Optimization: Enable .NET 8 DATAS (dynamic GC heap adaptation) + Tiered PGO -->
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+    <TieredPGO>true</TieredPGO>
   </PropertyGroup>
-
-  <ItemGroup>
-    <Compile Remove="Controllers\GradesController_copy.cs" />
-  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.102.3" />

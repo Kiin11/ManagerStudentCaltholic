@@ -7,9 +7,9 @@ namespace ManagerStudentCaltholic.Services
 {
     public class ImageOptimizationService : IImageOptimizationService
     {
-        private const int MemoryThresholdBytes = 2 * 1024 * 1024; // 2 MB
         private const int MaxDimensionPixels = 10000;
-        private const long MaxTotalPixels = 50_000_000L;
+        private const long MaxTotalPixels = 25_000_000L; // 25 MP cap (~100 MB RGBA max instead of 200 MB on 1 GiB VM)
+        private static readonly SemaphoreSlim ImageProcessingThrottle = new(2, 2); // Limit concurrent pixel decode to 2 to prevent container OOM
 
         private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -128,84 +128,84 @@ namespace ManagerStudentCaltholic.Services
 
                 workingStream.Position = 0;
 
-                Image image;
+                await ImageProcessingThrottle.WaitAsync(ct);
                 try
                 {
-                    image = await Image.LoadAsync(workingStream, ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (ex is UnknownImageFormatException or InvalidImageContentException or ImageFormatException)
-                {
-                    _logger.LogWarning(ex, "Từ chối tệp hình ảnh không hợp lệ khi tối ưu WebP.");
-                    throw new InvalidOperationException("Tệp không phải là hình ảnh hợp lệ hoặc đã bị hỏng.", ex);
-                }
-
-                using (image)
-                {
-                    if (image.Width <= 0 || image.Height <= 0)
-                    {
-                        throw new InvalidOperationException("Kích thước hình ảnh không hợp lệ.");
-                    }
-
-                    image.Mutate(ctx => ctx.AutoOrient());
-
-                    if (image.Width > maxWidth || image.Height > maxHeight)
-                    {
-                        image.Mutate(ctx => ctx.Resize(new ResizeOptions
-                        {
-                            Mode = ResizeMode.Max,
-                            Size = new Size(maxWidth, maxHeight)
-                        }));
-                    }
-
-                    // Xóa metadata EXIF/IPTC/XMP sau khi AutoOrient để giảm dung lượng và bảo vệ riêng tư
-                    image.Metadata.ExifProfile = null;
-                    image.Metadata.IptcProfile = null;
-                    image.Metadata.XmpProfile = null;
-
-                    var encoder = new WebpEncoder
-                    {
-                        Quality = Math.Clamp(quality, 1, 100),
-                        FileFormat = WebpFileFormatType.Lossy
-                    };
-
-                    var tempDir = ResolveTempDirectory();
-                    var tempPath = Path.Combine(tempDir, $"img_{Guid.NewGuid():N}.webp.tmp");
-                    var tempStream = new FileStream(
-                        tempPath,
-                        FileMode.CreateNew,
-                        FileAccess.ReadWrite,
-                        FileShare.None,
-                        bufferSize: 65536,
-                        options: FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-
+                    Image image;
                     try
                     {
-                        await image.SaveAsWebpAsync(tempStream, encoder, ct);
-                        await tempStream.FlushAsync(ct);
-
-                        long fileSize = tempStream.Length;
-                        tempStream.Position = 0;
-
-                        if (fileSize <= MemoryThresholdBytes)
-                        {
-                            var memoryStream = new MemoryStream((int)fileSize);
-                            await tempStream.CopyToAsync(memoryStream, 65536, ct);
-                            await tempStream.DisposeAsync();
-                            memoryStream.Position = 0;
-                            return (memoryStream, "image/webp", ".webp", fileSize);
-                        }
-
-                        return (tempStream, "image/webp", ".webp", fileSize);
+                        image = await Image.LoadAsync(workingStream, ct);
                     }
-                    catch
+                    catch (OperationCanceledException)
                     {
-                        await tempStream.DisposeAsync();
                         throw;
                     }
+                    catch (Exception ex) when (ex is UnknownImageFormatException or InvalidImageContentException or ImageFormatException)
+                    {
+                        _logger.LogWarning(ex, "Từ chối tệp hình ảnh không hợp lệ khi tối ưu WebP.");
+                        throw new InvalidOperationException("Tệp không phải là hình ảnh hợp lệ hoặc đã bị hỏng.", ex);
+                    }
+
+                    using (image)
+                    {
+                        if (image.Width <= 0 || image.Height <= 0)
+                        {
+                            throw new InvalidOperationException("Kích thước hình ảnh không hợp lệ.");
+                        }
+
+                        image.Mutate(ctx => ctx.AutoOrient());
+
+                        if (image.Width > maxWidth || image.Height > maxHeight)
+                        {
+                            image.Mutate(ctx => ctx.Resize(new ResizeOptions
+                            {
+                                Mode = ResizeMode.Max,
+                                Size = new Size(maxWidth, maxHeight)
+                            }));
+                        }
+
+                        // Xóa metadata EXIF/IPTC/XMP sau khi AutoOrient để giảm dung lượng và bảo vệ riêng tư
+                        image.Metadata.ExifProfile = null;
+                        image.Metadata.IptcProfile = null;
+                        image.Metadata.XmpProfile = null;
+
+                        var encoder = new WebpEncoder
+                        {
+                            Quality = Math.Clamp(quality, 1, 100),
+                            FileFormat = WebpFileFormatType.Lossy
+                        };
+
+                        var tempDir = ResolveTempDirectory();
+                        var tempPath = Path.Combine(tempDir, $"img_{Guid.NewGuid():N}.webp.tmp");
+                        var tempStream = new FileStream(
+                            tempPath,
+                            FileMode.CreateNew,
+                            FileAccess.ReadWrite,
+                            FileShare.None,
+                            bufferSize: 65536,
+                            options: FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+
+                        try
+                        {
+                            await image.SaveAsWebpAsync(tempStream, encoder, ct);
+                            await tempStream.FlushAsync(ct);
+
+                            long fileSize = tempStream.Length;
+                            tempStream.Position = 0;
+
+                            // Performance Optimization: Return DeleteOnClose FileStream directly (avoids 85KB-2MB LOH MemoryStream copies)
+                            return (tempStream, "image/webp", ".webp", fileSize);
+                        }
+                        catch
+                        {
+                            await tempStream.DisposeAsync();
+                            throw;
+                        }
+                    }
+                }
+                finally
+                {
+                    ImageProcessingThrottle.Release();
                 }
             }
             finally

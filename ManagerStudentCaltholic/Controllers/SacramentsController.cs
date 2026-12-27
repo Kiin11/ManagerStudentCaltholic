@@ -199,91 +199,112 @@ namespace ManagerStudentCaltholic.Controllers
                 return Forbid();
             }
 
-            // Lấy danh sách học sinh trong phạm vi
+            // Lấy danh sách học sinh trong phạm vi (dùng SQL EXISTS thay vì nạp danh sách ID lớn vào RAM)
             IQueryable<Student> studentQuery = _context.Students.Where(s => s.IsActive).AsNoTracking();
 
             if (!IsLeadership)
             {
-                var studentIdsInScope = await _context.Enrollments
-                    .Where(e => allowedClassIds.Contains(e.ClassRoomId))
-                    .Select(e => e.StudentId)
-                    .Distinct()
-                    .ToListAsync();
-
-                studentQuery = studentQuery.Where(s => studentIdsInScope.Contains(s.Id));
+                if (allowedClassIds.Count == 0)
+                {
+                    studentQuery = studentQuery.Where(_ => false);
+                }
+                else
+                {
+                    studentQuery = studentQuery.Where(s => s.Enrollments.Any(e => allowedClassIds.Contains(e.ClassRoomId)));
+                }
             }
 
             if (classId.HasValue && classId.Value > 0)
             {
-                var studentIdsInClass = await _context.Enrollments
-                    .Where(e => e.ClassRoomId == classId.Value)
-                    .Select(e => e.StudentId)
-                    .ToListAsync();
-                studentQuery = studentQuery.Where(s => studentIdsInClass.Contains(s.Id));
+                studentQuery = studentQuery.Where(s => s.Enrollments.Any(e => e.ClassRoomId == classId.Value));
             }
             else if (!string.IsNullOrWhiteSpace(grade) && grade != "ALL")
             {
-                var studentIdsInGrade = await _context.Enrollments
-                    .Include(e => e.ClassRoom)
-                    .Where(e => (yearId == 0 || e.ClassRoom.AcademicYearId == yearId) && e.ClassRoom.GradeLevel == grade)
-                    .Select(e => e.StudentId)
-                    .ToListAsync();
-                studentQuery = studentQuery.Where(s => studentIdsInGrade.Contains(s.Id));
+                studentQuery = studentQuery.Where(s => s.Enrollments.Any(e =>
+                    (yearId == 0 || e.ClassRoom.AcademicYearId == yearId) && e.ClassRoom.GradeLevel == grade));
             }
 
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var kw = search.Trim().ToLower();
-                var matchedStudentIdsByBook = await _context.StudentSacramentRecords
-                    .Where(r => (r.RegistryBookNumber != null && r.RegistryBookNumber.ToLower().Contains(kw)) ||
-                                (r.PriestName != null && r.PriestName.ToLower().Contains(kw)) ||
-                                (r.GodparentName != null && r.GodparentName.ToLower().Contains(kw)))
-                    .Select(r => r.StudentId)
-                    .Distinct()
-                    .ToListAsync();
-
                 studentQuery = studentQuery.Where(s =>
                     s.StudentCode.ToLower().Contains(kw) ||
                     s.ChristianName.ToLower().Contains(kw) ||
                     s.FirstName.ToLower().Contains(kw) ||
                     s.LastName.ToLower().Contains(kw) ||
-                    matchedStudentIdsByBook.Contains(s.Id));
+                    _context.StudentSacramentRecords.Any(r => r.StudentId == s.Id && (
+                        (r.RegistryBookNumber != null && r.RegistryBookNumber.ToLower().Contains(kw)) ||
+                        (r.PriestName != null && r.PriestName.ToLower().Contains(kw)) ||
+                        (r.GodparentName != null && r.GodparentName.ToLower().Contains(kw)))));
             }
 
+            // Projection nhẹ thay vì materializing toàn bộ entity Student + ClassRoom + StudentSacramentRecord
             var allMatchedStudents = await studentQuery
                 .OrderBy(s => s.StudentCode)
                 .ThenBy(s => s.LastName)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.StudentCode,
+                    s.ChristianName,
+                    s.FirstName,
+                    s.LastName,
+                    s.DateOfBirth,
+                    s.BaptismDate,
+                    s.ConfirmationDate
+                })
                 .ToListAsync();
 
             var allIds = allMatchedStudents.Select(s => s.Id).ToList();
 
-            var enrollmentsMap = await _context.Enrollments
-                .Include(e => e.ClassRoom)
-                .Where(e => allIds.Contains(e.StudentId) && (yearId == 0 || e.ClassRoom.AcademicYearId == yearId))
-                .AsNoTracking()
-                .ToListAsync();
+            var enrollmentsByStudent = allIds.Count == 0
+                ? new Dictionary<long, (string ClassName, string GradeLevel)>()
+                : (await _context.Enrollments
+                    .AsNoTracking()
+                    .Where(e => allIds.Contains(e.StudentId) && (yearId == 0 || e.ClassRoom.AcademicYearId == yearId))
+                    .Select(e => new { e.StudentId, ClassName = e.ClassRoom.Name, e.ClassRoom.GradeLevel })
+                    .ToListAsync())
+                    .GroupBy(e => e.StudentId)
+                    .ToDictionary(g => g.Key, g => (g.First().ClassName, g.First().GradeLevel));
 
-            var sacramentRecords = await _context.StudentSacramentRecords
-                .Where(r => allIds.Contains(r.StudentId))
-                .AsNoTracking()
-                .ToListAsync();
+            var sacramentRecordsByStudent = allIds.Count == 0
+                ? Enumerable.Empty<(long StudentId, int SacramentType, DateTime ReceivedDate, string? RegistryBookNumber)>().ToLookup(x => x.StudentId)
+                : (await _context.StudentSacramentRecords
+                    .AsNoTracking()
+                    .Where(r => allIds.Contains(r.StudentId))
+                    .Select(r => new { r.StudentId, r.SacramentType, r.ReceivedDate, r.RegistryBookNumber })
+                    .ToListAsync())
+                    .Select(r => (r.StudentId, r.SacramentType, r.ReceivedDate, r.RegistryBookNumber))
+                    .ToLookup(r => r.StudentId);
 
-            var rows = new List<StudentSacramentSummaryRow>();
+            var rows = new List<StudentSacramentSummaryRow>(allMatchedStudents.Count);
+            int totalBaptized = 0, totalFirstCommunion = 0, totalConfirmed = 0, totalProfession = 0;
 
             foreach (var s in allMatchedStudents)
             {
-                var enr = enrollmentsMap.FirstOrDefault(e => e.StudentId == s.Id);
-                var recs = sacramentRecords.Where(r => r.StudentId == s.Id).ToList();
+                enrollmentsByStudent.TryGetValue(s.Id, out var enrInfo);
+                var recs = sacramentRecordsByStudent[s.Id];
 
-                var rBaptism = recs.FirstOrDefault(r => r.SacramentType == 1);
-                var rCommunion = recs.FirstOrDefault(r => r.SacramentType == 2);
-                var rConfirm = recs.FirstOrDefault(r => r.SacramentType == 3);
-                var rProf = recs.FirstOrDefault(r => r.SacramentType == 4);
+                (long StudentId, int SacramentType, DateTime ReceivedDate, string? RegistryBookNumber)? rBaptism = null;
+                (long StudentId, int SacramentType, DateTime ReceivedDate, string? RegistryBookNumber)? rCommunion = null;
+                (long StudentId, int SacramentType, DateTime ReceivedDate, string? RegistryBookNumber)? rConfirm = null;
+                (long StudentId, int SacramentType, DateTime ReceivedDate, string? RegistryBookNumber)? rProf = null;
 
-                bool hasBaptism = rBaptism != null || s.BaptismDate.HasValue;
-                bool hasCommunion = rCommunion != null;
-                bool hasConfirm = rConfirm != null || s.ConfirmationDate.HasValue;
-                bool hasProf = rProf != null;
+                foreach (var r in recs)
+                {
+                    switch (r.SacramentType)
+                    {
+                        case 1: rBaptism ??= r; break;
+                        case 2: rCommunion ??= r; break;
+                        case 3: rConfirm ??= r; break;
+                        case 4: rProf ??= r; break;
+                    }
+                }
+
+                bool hasBaptism = rBaptism.HasValue || s.BaptismDate.HasValue;
+                bool hasCommunion = rCommunion.HasValue;
+                bool hasConfirm = rConfirm.HasValue || s.ConfirmationDate.HasValue;
+                bool hasProf = rProf.HasValue;
 
                 int age = CalculateAge(s.DateOfBirth);
                 bool ageWarning = (age >= 1 && !hasBaptism) ||
@@ -301,6 +322,11 @@ namespace ManagerStudentCaltholic.Controllers
                     if (sacramentFilter.Value == -1 && !ageWarning) continue;
                 }
 
+                if (hasBaptism) totalBaptized++;
+                if (hasCommunion) totalFirstCommunion++;
+                if (hasConfirm) totalConfirmed++;
+                if (hasProf) totalProfession++;
+
                 rows.Add(new StudentSacramentSummaryRow
                 {
                     StudentId = s.Id,
@@ -309,16 +335,16 @@ namespace ManagerStudentCaltholic.Controllers
                     FullName = $"{s.FirstName} {s.LastName}".Trim(),
                     DateOfBirth = s.DateOfBirth,
                     Age = age,
-                    ClassName = enr?.ClassRoom?.Name ?? "Chưa xếp lớp",
-                    GradeLevel = enr?.ClassRoom?.GradeLevel ?? "",
+                    ClassName = !string.IsNullOrEmpty(enrInfo.ClassName) ? enrInfo.ClassName : "Chưa xếp lớp",
+                    GradeLevel = enrInfo.GradeLevel ?? "",
                     HasBaptism = hasBaptism,
-                    BaptismDateStr = rBaptism != null ? rBaptism.ReceivedDate.ToString("dd/MM/yyyy") : s.BaptismDate?.ToString("dd/MM/yyyy"),
+                    BaptismDateStr = rBaptism.HasValue ? rBaptism.Value.ReceivedDate.ToString("dd/MM/yyyy") : s.BaptismDate?.ToString("dd/MM/yyyy"),
                     BaptismBookNo = rBaptism?.RegistryBookNumber,
                     HasFirstCommunion = hasCommunion,
                     FirstCommunionDateStr = rCommunion?.ReceivedDate.ToString("dd/MM/yyyy"),
                     FirstCommunionBookNo = rCommunion?.RegistryBookNumber,
                     HasConfirmation = hasConfirm,
-                    ConfirmationDateStr = rConfirm != null ? rConfirm.ReceivedDate.ToString("dd/MM/yyyy") : s.ConfirmationDate?.ToString("dd/MM/yyyy"),
+                    ConfirmationDateStr = rConfirm.HasValue ? rConfirm.Value.ReceivedDate.ToString("dd/MM/yyyy") : s.ConfirmationDate?.ToString("dd/MM/yyyy"),
                     ConfirmationBookNo = rConfirm?.RegistryBookNumber,
                     HasProfessionOfFaith = hasProf,
                     ProfessionDateStr = rProf?.ReceivedDate.ToString("dd/MM/yyyy"),
@@ -340,10 +366,10 @@ namespace ManagerStudentCaltholic.Controllers
                 CurrentPage = page,
                 TotalPages = totalPages,
                 TotalStudents = totalCount,
-                TotalBaptized = rows.Count(r => r.HasBaptism),
-                TotalFirstCommunion = rows.Count(r => r.HasFirstCommunion),
-                TotalConfirmed = rows.Count(r => r.HasConfirmation),
-                TotalProfessionOfFaith = rows.Count(r => r.HasProfessionOfFaith),
+                TotalBaptized = totalBaptized,
+                TotalFirstCommunion = totalFirstCommunion,
+                TotalConfirmed = totalConfirmed,
+                TotalProfessionOfFaith = totalProfession,
                 AvailableClasses = availableClasses,
                 Rows = rows.Skip((page - 1) * pageSize).Take(pageSize).ToList()
             };
@@ -585,10 +611,11 @@ namespace ManagerStudentCaltholic.Controllers
                     Stream pdfStream = rawStream;
                     if (!pdfStream.CanSeek)
                     {
-                        var ms = new MemoryStream();
-                        await rawStream.CopyToAsync(ms, HttpContext.RequestAborted);
-                        ms.Position = 0;
-                        pdfStream = ms;
+                        var tempPdfPath = Path.Combine(Path.GetTempPath(), $"sac_pdf_{Guid.NewGuid():N}.tmp");
+                        var fs = new FileStream(tempPdfPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+                        await rawStream.CopyToAsync(fs, 65536, HttpContext.RequestAborted);
+                        fs.Position = 0;
+                        pdfStream = fs;
                         disposeUploadStream = true;
                     }
                     else

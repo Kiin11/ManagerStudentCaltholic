@@ -17,7 +17,11 @@ namespace ManagerStudentCaltholic.Services
         private readonly TimeSpan _defaultExpiration;
         private readonly bool _isBackedByRedis;
         private static readonly TimeSpan CircuitBreakDuration = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan MaxMemoryFallbackTtl = TimeSpan.FromMinutes(3);
         private static long _circuitOpenUntilTicks = 0;
+
+        private static TimeSpan CapFallbackTtl(TimeSpan ttl) =>
+            ttl <= MaxMemoryFallbackTtl ? ttl : MaxMemoryFallbackTtl;
 
         public bool IsRedisAvailable => _isBackedByRedis && !IsRedisCircuitOpen();
 
@@ -61,10 +65,11 @@ namespace ManagerStudentCaltholic.Services
 
             try
             {
-                var cachedJson = await _distributedCache.GetStringAsync(key, cancellationToken);
-                if (!string.IsNullOrEmpty(cachedJson))
+                // Performance Optimization: Read UTF-8 bytes directly (avoids UTF-16 string LOH allocation on large class sheets)
+                var cachedBytes = await _distributedCache.GetAsync(key, cancellationToken);
+                if (cachedBytes is { Length: > 0 })
                 {
-                    return JsonSerializer.Deserialize<T>(cachedJson, SerializerOptions);
+                    return JsonSerializer.Deserialize<T>(cachedBytes, SerializerOptions);
                 }
             }
             catch (Exception ex)
@@ -126,7 +131,8 @@ namespace ManagerStudentCaltholic.Services
                         var val = task.Result;
                         if (val.HasValue && !val.IsNullOrEmpty)
                         {
-                            result[key] = JsonSerializer.Deserialize<T>(val.ToString(), SerializerOptions);
+                            byte[] rawBytes = (byte[])val!;
+                            result[key] = JsonSerializer.Deserialize<T>(rawBytes, SerializerOptions);
                         }
                         else
                         {
@@ -163,23 +169,24 @@ namespace ManagerStudentCaltholic.Services
 
             if (IsRedisCircuitOpen())
             {
-                _memoryFallback.Set(key, value, ttl);
+                _memoryFallback.Set(key, value, CapFallbackTtl(ttl));
                 return;
             }
 
             try
             {
-                var serialized = JsonSerializer.Serialize(value, SerializerOptions);
+                // Performance Optimization: Serialize directly to UTF-8 bytes (eliminates intermediate UTF-16 string allocation)
+                var serializedBytes = JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions);
                 var options = new DistributedCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow = ttl
                 };
-                await _distributedCache.SetStringAsync(key, serialized, options, cancellationToken);
+                await _distributedCache.SetAsync(key, serializedBytes, options, cancellationToken);
             }
             catch (Exception ex)
             {
                 TripRedisCircuit();
-                _memoryFallback.Set(key, value, ttl);
+                _memoryFallback.Set(key, value, CapFallbackTtl(ttl));
                 _logger.LogWarning(ex, "[RedisCache] Không thể ghi khóa {Key} lên Redis, đã lưu tạm trên MemoryCache.", key);
             }
         }

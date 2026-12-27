@@ -41,10 +41,17 @@ namespace ManagerStudentCaltholic.Services
 
         /// <summary>
         /// Chuẩn hóa một ngày nghiệp vụ (chỉ lấy phần Date ở 00:00:00) với DateTimeKind.Utc.
+        /// INV-T1 FIX: Nếu là timestamp UTC khác 00:00:00 (VD: 18:00Z = 01:00 VN hôm sau) hoặc Local,
+        /// quy đổi về giờ Việt Nam (UTC+7) trước khi lấy phần Date để đồng nhất tuyệt đối với lịch nghiệp vụ Việt Nam.
         /// </summary>
         public static DateTime NormalizeBusinessDateUtcKind(DateTime date)
         {
-            return DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
+            var effectiveDate = (date.Kind == DateTimeKind.Utc && date.TimeOfDay != TimeSpan.Zero) ||
+                                date.Kind == DateTimeKind.Local
+                ? ToVietnamTime(date).Date
+                : date.Date;
+
+            return DateTime.SpecifyKind(effectiveDate, DateTimeKind.Utc);
         }
 
         private static TimeZoneInfo ResolveVietnamTimeZone()

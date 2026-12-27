@@ -34,8 +34,8 @@ namespace ManagerStudentCaltholic.Services
         /// </summary>
         public ClassEvaluationActionDescriptor ResolveClassEvaluationAction(string? className, string? gradeLevel)
         {
-            var cleanName = RemoveDiacritics(className ?? string.Empty).Trim().ToUpperInvariant();
-            var cleanGrade = RemoveDiacritics(gradeLevel ?? string.Empty).Trim().ToUpperInvariant();
+            var cleanName = VietnameseStringHelper.RemoveDiacritics(className ?? string.Empty).Trim().ToUpperInvariant();
+            var cleanGrade = VietnameseStringHelper.RemoveDiacritics(gradeLevel ?? string.Empty).Trim().ToUpperInvariant();
 
             if (cleanName.Contains("RUOC LE 2") || cleanName.StartsWith("RL2") || cleanName.Contains("RL 2"))
             {
@@ -274,29 +274,57 @@ namespace ManagerStudentCaltholic.Services
                           && (gc.GradeLevel == classRoom.GradeLevel || gc.GradeLevel == "ALL"))
                 .ToListAsync();
 
+            var sem1Cols = configs.Where(c => c.Semester == 1).ToList();
+            var sem2Cols = configs.Where(c => c.Semester == 2).ToList();
+            var sem1Ids = sem1Cols.Select(c => c.Id).ToHashSet();
+            var sem2Ids = sem2Cols.Select(c => c.Id).ToHashSet();
+
+            var sacramentExamColIds = configs
+                .Where(c => c.IsSacramentExam ||
+                            c.ScoreType == "SACRAMENT_EXAM" ||
+                            c.DisplayName.Contains("Khảo hạch", StringComparison.OrdinalIgnoreCase) ||
+                            c.DisplayName.Contains("Giáo lý Bí tích", StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Id)
+                .ToHashSet();
+            bool hasSacramentExamCol = sacramentExamColIds.Count > 0;
+
+            var (classSunMassDays, classClassDays) = AttendanceRateCalculator.ComputeClassSessionTotals(
+                enrollments.SelectMany(e => e.Attendances));
+
             foreach (var env in enrollments)
             {
                 var student = env.Student!;
-                var sem1Cols = configs.Where(c => c.Semester == 1).ToList();
-                var sem2Cols = configs.Where(c => c.Semester == 2).ToList();
 
-                decimal? sem1Avg = CalculateWeightedSemesterAverage(env.GradeRecords, sem1Cols);
-                decimal? sem2Avg = CalculateWeightedSemesterAverage(env.GradeRecords, sem2Cols);
+                var sem1Scores = env.GradeRecords
+                    .Where(r => sem1Ids.Contains(r.GradeConfigurationId))
+                    .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
+                var sem2Scores = env.GradeRecords
+                    .Where(r => sem2Ids.Contains(r.GradeConfigurationId))
+                    .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
+
+                // INV-G6 FIX: Dùng chung IGradeCalculationService thay vì tự tính lại trọng số riêng
+                decimal? sem1Avg = _gradeCalcService.CalculateSemesterAverage(sem1Scores, sem1Cols);
+                decimal? sem2Avg = _gradeCalcService.CalculateSemesterAverage(sem2Scores, sem2Cols);
                 decimal? yearAvg = _gradeCalcService.CalculateYearAverage(sem1Avg, sem2Avg);
 
-                // Điểm thi khảo hạch Bí tích (nếu cột điểm có ScoreType == "SACRAMENT_EXAM" hoặc tên chứa "Khảo hạch")
-                var sacramentRecord = env.GradeRecords
-                    .Where(gr => gr.GradeConfiguration != null &&
-                                (gr.GradeConfiguration.ScoreType == "SACRAMENT_EXAM" ||
-                                 gr.GradeConfiguration.DisplayName.Contains("Khảo hạch", StringComparison.OrdinalIgnoreCase) ||
-                                 gr.GradeConfiguration.DisplayName.Contains("Giáo lý Bí tích", StringComparison.OrdinalIgnoreCase)))
-                    .OrderByDescending(gr => gr.Id)
-                    .FirstOrDefault();
+                // Điểm thi khảo hạch Bí tích (đồng bộ theo IsSacramentExam + ScoreType/DisplayName)
+                decimal? sacramentScore = null;
+                if (hasSacramentExamCol)
+                {
+                    var validSacScores = env.GradeRecords
+                        .Where(gr => sacramentExamColIds.Contains(gr.GradeConfigurationId) && gr.Score.HasValue)
+                        .Select(gr => gr.Score!.Value)
+                        .ToList();
 
-                decimal? sacramentScore = sacramentRecord?.Score;
+                    if (validSacScores.Count > 0)
+                    {
+                        sacramentScore = Math.Round(validSacScores.Average(), 2, MidpointRounding.AwayFromZero);
+                    }
+                }
 
-                // Tính chuyên cần Lễ & Học
-                var (massRate, classRate, combinedRate) = CalculateAttendanceRates(env.Attendances);
+                // INV-G6 FIX: Tính chuyên cần Lễ & Học thống nhất qua AttendanceRateCalculator
+                var (massRate, classRate, combinedRate) = AttendanceRateCalculator.ComputeStudentRates(
+                    env.Attendances, classSunMassDays, classClassDays);
                 var (rank, _) = _gradeCalcService.EvaluateStudent(yearAvg, combinedRate, classRoom.GradeLevel, 0);
 
                 int campaignAttended = campaignAttendedByEnrollment.TryGetValue(env.Id, out int cDays) ? cDays : 0;
@@ -310,8 +338,12 @@ namespace ManagerStudentCaltholic.Services
                 if (combinedRate < vm.MinAttendanceRate)
                     reasons.Add($"Chuyên cần < {vm.MinAttendanceRate:0}%");
 
-                if (descriptor.SacramentType.HasValue && sacramentScore.HasValue && sacramentScore.Value < vm.MinSacramentExamScore)
-                    reasons.Add($"Khảo hạch < {vm.MinSacramentExamScore:0.0}");
+                // INV-G6 FIX: Nếu lớp có cột Khảo hạch Bí tích và học sinh chưa thi (null) hoặc điểm < ngưỡng -> không đạt
+                if (descriptor.SacramentType.HasValue && hasSacramentExamCol &&
+                    (!sacramentScore.HasValue || sacramentScore.Value < vm.MinSacramentExamScore))
+                {
+                    reasons.Add($"Khảo hạch ({(sacramentScore?.ToString("0.00") ?? "Chưa thi")}) < {vm.MinSacramentExamScore:0.0}");
+                }
 
                 if (descriptor.RequireCampaignCheck && activeCampaign != null && !campaignMet)
                     reasons.Add($"Chiến dịch lễ ({campaignAttended}/{campaignTarget} ngày)");
@@ -582,88 +614,5 @@ namespace ManagerStudentCaltholic.Services
             }
         }
 
-        private static decimal? CalculateWeightedSemesterAverage(
-            ICollection<GradeRecord> records,
-            List<GradeConfiguration> semesterCols)
-        {
-            if (semesterCols == null || !semesterCols.Any() || records == null || !records.Any())
-                return null;
-
-            decimal totalWeighted = 0m;
-            int totalWeights = 0;
-
-            foreach (var col in semesterCols)
-            {
-                var rec = records.FirstOrDefault(r => r.GradeConfigurationId == col.Id);
-                if (rec?.Score != null)
-                {
-                    int weight = Math.Max(1, col.WeightFactor);
-                    totalWeighted += rec.Score.Value * weight;
-                    totalWeights += weight;
-                }
-            }
-
-            if (totalWeights == 0) return null;
-            return Math.Round(totalWeighted / totalWeights, 2, MidpointRounding.AwayFromZero);
-        }
-
-        private static (double MassRate, double ClassRate, double CombinedRate) CalculateAttendanceRates(
-            ICollection<Attendance> attendances)
-        {
-            if (attendances == null || !attendances.Any())
-                return (100.0, 100.0, 100.0);
-
-            var sundayOrThuMass = attendances.ToList();
-            double massPoints = 0;
-            foreach (var a in sundayOrThuMass)
-            {
-                if (a.AttendedMass)
-                {
-                    massPoints += a.MassStatus == AttendanceStatus.Late ? 0.8 : 1.0;
-                }
-                else if (a.MassStatus == AttendanceStatus.AbsentPermitted)
-                {
-                    massPoints += 0.5;
-                }
-            }
-
-            var classSessions = attendances.Where(a => a.AttendanceDate.DayOfWeek == DayOfWeek.Sunday).ToList();
-            double classPoints = 0;
-            foreach (var a in classSessions)
-            {
-                if (a.ClassAttended)
-                {
-                    classPoints += a.ClassStatus == AttendanceStatus.Late ? 0.8 : 1.0;
-                }
-                else if (a.ClassStatus == AttendanceStatus.AbsentPermitted)
-                {
-                    classPoints += 0.5;
-                }
-            }
-
-            double massRate = sundayOrThuMass.Count > 0
-                ? Math.Round(massPoints * 100.0 / sundayOrThuMass.Count, 1)
-                : 100.0;
-
-            double classRate = classSessions.Count > 0
-                ? Math.Round(classPoints * 100.0 / classSessions.Count, 1)
-                : 100.0;
-
-            double combined = Math.Round((massRate + classRate) / 2.0, 1);
-            return (massRate, classRate, combined);
-        }
-
-        private static string RemoveDiacritics(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-            var normalized = text.Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder();
-            foreach (var c in normalized)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
-                    sb.Append(c);
-            }
-            return sb.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
-        }
     }
 }

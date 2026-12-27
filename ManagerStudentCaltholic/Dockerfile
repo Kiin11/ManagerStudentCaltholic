@@ -24,11 +24,12 @@ RUN dotnet publish "ManagerStudentCaltholic.csproj" \
         /p:UseAppHost=false \
         /p:DebugType=None \
         /p:DebugSymbols=false \
-    # Defense-in-depth: ensure local/dev secret config files can never enter the image
+    # Defense-in-depth: ensure local/dev secret config files and 5.5MB .map source maps never enter the image
     && rm -f /app/publish/appsettings.Development.json \
              /app/publish/appsettings.Production.json \
              /app/publish/appsettings.*.local.json \
-             /app/publish/appsettings-copy.json
+             /app/publish/appsettings-copy.json \
+    && find /app/publish/wwwroot -name '*.map' -delete
 
 # ------------------------------------------------------------------------------
 # Stage 2: Slim Production Runtime (< 250 MB target)
@@ -56,6 +57,9 @@ ARG APP_IMAGE_TAG=""
 
 ENV TZ=Asia/Ho_Chi_Minh \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    DOTNET_GCDynamicAdaptationMode=1 \
+    DOTNET_GCConserveMemory=5 \
+    DOTNET_GCHeapHardLimitPercent=70 \
     ASPNETCORE_HTTP_PORTS=8080 \
     APP_IMAGE_TAG=${APP_IMAGE_TAG}
 

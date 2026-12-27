@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.RegularExpressions;
 using Hangfire;
 using Hangfire.PostgreSql;
@@ -8,6 +9,7 @@ using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Security;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Serilog;
@@ -26,10 +28,30 @@ AppVersionInfo.Initialize(builder.Configuration, builder.Environment.ContentRoot
 // TASK-706 / FEAT-P5-08: Config limit payload và timeout in Kestrel & Multipart Form layer
 builder.Services.Configure<KestrelServerOptions>(options =>
 {
+    options.AddServerHeader = false;
     options.Limits.MaxRequestBodySize = 30 * 1024 * 1024; // 30 MB
     options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(2);
     options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(30);
 });
+
+// Performance Optimization: Brotli + Gzip Response Compression (cuts HTML/JSON/CSS/JS bandwidth by 65-80%)
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(new[]
+    {
+        "application/json",
+        "application/manifest+json",
+        "image/svg+xml"
+    });
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+
+// Performance Optimization: .NET 8 Output Caching for static/public endpoints
+builder.Services.AddOutputCache();
 
 builder.Services.Configure<FormOptions>(options =>
 {
@@ -49,25 +71,6 @@ builder.Services
     .AddAppRateLimiter()  // task-705: Add Rate Limiting
     .AddMemoryCache();  // Make sure IMemoryCache active for LookupController
 
-//builder.Services.AddAuthorization(options =>
-//{
-//    options.AddPolicy("RequireAdminOnly", policy =>
-//        policy.RequireRole(UserRole.Admin));
-
-//    options.AddPolicy("RequireSpiritualDirector", policy =>
-//        policy.RequireRole(UserRole.SpiritualDirector));
-
-//    options.AddPolicy("RequireExecutiveBoard", policy =>
-//        policy.RequireRole(UserRole.ExecutiveBoard, UserRole.Admin));
-
-//    options.AddPolicy("RequireLeadership", policy =>
-//        policy.RequireRole(UserRole.Admin, UserRole.SpiritualDirector, UserRole.ExecutiveBoard));
-
-//    options.AddPolicy("RequireStaff", policy =>
-//        policy.RequireRole(UserRole.Admin, UserRole.SpiritualDirector, UserRole.ExecutiveBoard, UserRole.BranchHead, UserRole.Teacher));
-//});
-//builder.Services.AddControllersWithViews();
-
 // 4. FEAT-P3-09: Config Redis Cache Distribution (Auto Fallback )
 var redisConnStr = builder.Configuration.GetConnectionString("RedisConnection");
 var instancePrefix = builder.Configuration["CacheSettings:InstanceName"] ?? "ParishQLGL:";
@@ -78,8 +81,10 @@ if (!string.IsNullOrWhiteSpace(redisConnStr))
     {
         var opts = ConfigurationOptions.Parse(redisConnStr);
         opts.AbortOnConnectFail = false;
-        opts.ConnectTimeout = 2000;
-        opts.SyncTimeout = 2000;
+        opts.ConnectTimeout = 1000;
+        opts.SyncTimeout = 1000;
+        opts.AsyncTimeout = 1000;
+        opts.KeepAlive = 30;
         return ConnectionMultiplexer.Connect(opts);
     });
 
@@ -110,12 +115,14 @@ builder.Services.AddHangfire(config => config
         {
             SchemaName = "hangfire",
             PrepareSchemaIfNecessary = true,
-            QueuePollInterval = TimeSpan.FromSeconds(5)
+            QueuePollInterval = TimeSpan.FromSeconds(15)
         }));
 
 builder.Services.AddHangfireServer(options =>
 {
-    options.WorkerCount = Math.Max(2, Environment.ProcessorCount);
+    options.WorkerCount = 2;
+    options.SchedulePollingInterval = TimeSpan.FromSeconds(30);
+    options.HeartbeatInterval = TimeSpan.FromSeconds(60);
     options.Queues = new[] { "default", "exports", "maintenance" };
 });
 
@@ -155,12 +162,9 @@ if (!app.Environment.IsDevelopment())
 
 app.ApplyDatabaseMigrations();
 
-// 1. IP & HTTPS from Nginx Reverse Proxy
+// 1. IP & HTTPS from Nginx Reverse Proxy + HTTP Compression
 app.UseForwardedHeaders();
-
-// 2. Logging & Security Headers
-app.UseCustomRequestLogging();
-app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseResponseCompression();
 
 if (!app.Environment.IsDevelopment())
 {
@@ -168,7 +172,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-/*app.UseStaticFiles()*/;
+// 2. Serve Static Files EARLY (before RequestLogging & SecurityHeadersMiddleware to avoid CSPRNG/CSP/Logging on static assets)
 var contentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
 contentTypeProvider.Mappings[".webmanifest"] = "application/manifest+json";
 
@@ -177,16 +181,31 @@ app.UseStaticFiles(new StaticFileOptions
     ContentTypeProvider = contentTypeProvider,
     OnPrepareResponse = ctx =>
     {
-        var fileName = ctx.File.Name.ToLowerInvariant();
-        if (fileName == "sw.js" || fileName == "manifest.json" || fileName.EndsWith(".webmanifest"))
+        var fileName = ctx.File.Name;
+        if (fileName.Equals("sw.js", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".webmanifest", StringComparison.OrdinalIgnoreCase))
         {
             ctx.Context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+        }
+        else if (ctx.Context.Request.Query.ContainsKey("v"))
+        {
+            ctx.Context.Response.Headers["Cache-Control"] = "public, max-age=31536000, immutable";
+        }
+        else
+        {
+            ctx.Context.Response.Headers["Cache-Control"] = "public, max-age=604800";
         }
     }
 });
 
+// 3. Logging & Security Headers (only for dynamic requests)
+app.UseCustomRequestLogging();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+
 app.UseRouting();
 app.UseCookiePolicy();
+app.UseOutputCache();
 
 // 3. Active Rate Limiter, Authentication & Authorization 
 app.UseRateLimiter();
@@ -197,7 +216,8 @@ app.UseAuthorization();
 app.UseHangfireDashboard("/Admin/Hangfire", new DashboardOptions
 {
     Authorization = new[] { new HangfireAdminAuthorizationFilter() },
-    DashboardTitle = "Background Task Queue Management - Phu Trung Parish"
+    DashboardTitle = "Background Task Queue Management - Phu Trung Parish",
+    StatsPollingInterval = 10000
 });
 var vnTimeZone = VietnamTimeHelper.VietnamTimeZone;
 
@@ -216,11 +236,11 @@ RecurringJob.AddOrUpdate<IRedisAttendanceService>(
     "30 16 * * 4", // 16:30 Thursday Afternoon
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
-// TASK-P3-12.4 / TASK-INF-08 (Job 3): Fallback safety-net job syncing any remaining dirty Redis attendance partitions to PostgreSQL every 2 minutes (primary batched Write-Behind runs every ~5s via AttendanceWriteBehindBackgroundService + immediate single-row DB fallback when Redis is down)
+// TASK-P3-12.4 / TASK-INF-08 (Job 3): Fallback safety-net job syncing any remaining dirty Redis attendance partitions to PostgreSQL every 10 minutes (primary batched Write-Behind runs every ~5s via AttendanceWriteBehindBackgroundService + immediate single-row DB fallback when Redis is down)
 RecurringJob.AddOrUpdate<IRedisAttendanceService>(
     "syncback-redis-attendance-to-db",
     service => service.SyncDirtyAttendancesToDatabaseAsync(null),
-    "*/2 * * * *", // Every 2 minutes
+    "*/10 * * * *", // Every 10 minutes
     new RecurringJobOptions { TimeZone = vnTimeZone });
 
 // P2-LOG-17 (Job 4): Automatically mark absent students to DB at 20:30 every Thursday (for Thursday Mass)

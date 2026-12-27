@@ -37,18 +37,18 @@ namespace ManagerStudentCaltholic.Extensions
         {
             var connectionString = configuration.GetConnectionString("DefaultConnection");
 
-            services.AddDbContext<ParishDbContext>(options =>
+            // Performance Optimization: DbContext pooling (reuses context instances + reduces per-request EF allocations)
+            // Keep SingleQuery default (explicit .AsSplitQuery() is already applied on multi-collection Include queries)
+            services.AddDbContextPool<ParishDbContext>(options =>
                 options.UseNpgsql(connectionString, npgsqlOptions =>
                 {
-                    // Tránh Cartesian explosion cho các truy vấn Include nhiều collection navigation
-                    npgsqlOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
-
-                    // Tự động retry khi kết nối DB bị gián đoạn tạm thời
+                    // Tự động retry khi kết nối DB bị gián đoạn tạm thời (fail-fast hơn để không nghẽn Kestrel thread pool)
                     npgsqlOptions.EnableRetryOnFailure(
-                        maxRetryCount: 5,
-                        maxRetryDelay: TimeSpan.FromSeconds(10),
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(3),
                         errorCodesToAdd: null);
-                }));
+                }),
+                poolSize: 64);
 
             return services;
         }
@@ -207,6 +207,13 @@ namespace ManagerStudentCaltholic.Extensions
 
             // Bổ sung vào Program.cs (cùng cụm đăng ký dịch vụ trước dòng var app = builder.Build();):
             services.AddSingleton<SystemMetricsCollector>();
+            services.AddOptions<ContainerMonitoringOptions>()
+                    .BindConfiguration(ContainerMonitoringOptions.SectionName);
+            services.AddHttpClient("ContainerMonitoring", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(2);
+            });
+            services.AddSingleton<IContainerRamMonitoringService, ContainerRamMonitoringService>();
             // TASK-INF-08: Tín hiệu gom nhóm & BackgroundService đồng bộ Write-Behind điểm danh QR từ Redis xuống PostgreSQL
             services.AddSingleton<IAttendanceFlushSignal, AttendanceWriteBehindSignal>();
             services.AddHostedService<AttendanceWriteBehindBackgroundService>();

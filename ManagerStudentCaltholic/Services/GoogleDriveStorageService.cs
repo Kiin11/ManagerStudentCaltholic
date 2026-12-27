@@ -314,23 +314,7 @@ namespace ManagerStudentCaltholic.Services
                             long actualSize = tmpStream.Length;
                             tmpStream.Position = 0;
 
-                            if (actualSize <= MemoryDownloadThresholdBytes)
-                            {
-                                var memoryStream = new MemoryStream((int)actualSize);
-                                await tmpStream.CopyToAsync(memoryStream, 65536, ct);
-                                await tmpStream.DisposeAsync();
-                                memoryStream.Position = 0;
-
-                                return new CloudDownloadResult
-                                {
-                                    ContentStream = memoryStream,
-                                    ContentType = media.ContentType,
-                                    FileName = media.OriginalFileName,
-                                    FileSize = actualSize,
-                                    StorageProvider = CloudStorageProvider.GoogleDrive
-                                };
-                            }
-
+                            // Performance Optimization: Always return DeleteOnClose FileStream directly (eliminates 85KB-2MB LOH MemoryStream copies)
                             return new CloudDownloadResult
                             {
                                 ContentStream = tmpStream,

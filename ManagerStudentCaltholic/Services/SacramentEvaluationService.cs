@@ -138,25 +138,17 @@ namespace ManagerStudentCaltholic.Services
             var savedItemDict = loadedBatch?.Items.ToDictionary(i => i.StudentId, i => i)
                                 ?? new Dictionary<long, SacramentApprovalItem>();
 
-            // Tính tổng số buổi Lễ Chúa Nhật và Giờ Học theo từng lớp
+            // INV-G6 FIX: Dùng chung AttendanceRateCalculator cho tổng số buổi theo từng lớp
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
+
             var attendancesByClass = enrollments
                 .GroupBy(e => e.ClassRoomId)
                 .ToDictionary(
                     g => g.Key,
-                    g =>
-                    {
-                        var classEnrollmentIds = g.Select(x => x.Id).ToHashSet();
-                        var classAtts = attendances.Where(a => classEnrollmentIds.Contains(a.EnrollmentId)).ToList();
-                        int sunMassDays = classAtts
-                            .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                            .Select(a => a.AttendanceDate.Date).Distinct().Count();
-                        int classDays = classAtts
-                            .Where(a => a.ClassAttended || (a.DayOfWeek == DayOfWeek.Sunday && a.ClassStatus != AttendanceStatus.AbsentUnpermitted))
-                            .Select(a => a.AttendanceDate.Date).Distinct().Count();
-                        return (SunMassDays: sunMassDays, ClassDays: classDays);
-                    });
+                    g => AttendanceRateCalculator.ComputeClassSessionTotals(
+                        g.SelectMany(enr => attendancesByEnrollment[enr.Id])));
 
-            var candidateRows = new List<StudentSacramentEvalRowDto>();
+            var candidateRows = new List<StudentSacramentEvalRowDto>(enrollments.Count);
             int seqIndex = 1;
 
             foreach (var e in enrollments)
@@ -169,13 +161,16 @@ namespace ManagerStudentCaltholic.Services
                 var hk1Configs = classConfigs.Where(c => c.Semester == 1).ToList();
                 var hk2Configs = classConfigs.Where(c => c.Semester == 2).ToList();
                 var sacExamConfigs = classConfigs.Where(c => c.IsSacramentExam).ToList();
+                var hk1Ids = hk1Configs.Select(c => c.Id).ToHashSet();
+                var hk2Ids = hk2Configs.Select(c => c.Id).ToHashSet();
+                var sacExamIds = sacExamConfigs.Select(c => c.Id).ToHashSet();
 
                 var hk1Scores = e.GradeRecords
-                    .Where(r => hk1Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk1Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var hk2Scores = e.GradeRecords
-                    .Where(r => hk2Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk2Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Scores, hk1Configs);
@@ -187,7 +182,7 @@ namespace ManagerStudentCaltholic.Services
                 if (hasSacExamCol)
                 {
                     var validSacScores = e.GradeRecords
-                        .Where(r => sacExamConfigs.Select(c => c.Id).Contains(r.GradeConfigurationId) && r.Score.HasValue)
+                        .Where(r => sacExamIds.Contains(r.GradeConfigurationId) && r.Score.HasValue)
                         .Select(r => r.Score!.Value)
                         .ToList();
 
@@ -197,31 +192,11 @@ namespace ManagerStudentCaltholic.Services
                     }
                 }
 
-                // Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý
-                var stuAtts = attendances.Where(a => a.EnrollmentId == e.Id).ToList();
+                // INV-G6 FIX: Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý thống nhất qua AttendanceRateCalculator
+                var stuAtts = attendancesByEnrollment[e.Id];
                 var sessionTotals = attendancesByClass.TryGetValue(e.ClassRoomId, out var totals) ? totals : (SunMassDays: 0, ClassDays: 0);
-
-                var sunPresent = stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass &&
-                                                   (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp));
-                var sunLate = stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass && a.MassStatus == AttendanceStatus.Late);
-
-                var clsPresent = stuAtts.Count(a => a.ClassAttended &&
-                                                   (a.ClassStatus == AttendanceStatus.Present || a.ClassStatus == AttendanceStatus.LinedUp));
-                var clsLate = stuAtts.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Late);
-
-                int stuSundayCount = stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday);
-                int massDenominator = sessionTotals.SunMassDays > 0 ? sessionTotals.SunMassDays : stuSundayCount;
-                int classDenominator = sessionTotals.ClassDays > 0 ? sessionTotals.ClassDays : stuSundayCount;
-
-                double massRate = massDenominator > 0
-                    ? Math.Min(100.0, Math.Round(((sunPresent + sunLate * 0.8) / massDenominator) * 100.0, 1))
-                    : 100.0;
-
-                double classRate = classDenominator > 0
-                    ? Math.Min(100.0, Math.Round(((clsPresent + clsLate * 0.8) / classDenominator) * 100.0, 1))
-                    : 100.0;
-
-                double combinedRate = Math.Round((massRate + classRate) / 2.0, 1);
+                var (massRate, classRate, combinedRate) = AttendanceRateCalculator.ComputeStudentRates(
+                    stuAtts, sessionTotals.SunMassDays, sessionTotals.ClassDays);
 
                 var (academicRank, _) = _gradeService.EvaluateStudent(yearAvg, combinedRate, e.ClassRoom.GradeLevel, 0);
 

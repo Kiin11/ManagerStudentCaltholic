@@ -1,4 +1,5 @@
 ﻿using ManagerStudentCaltholic.Data;
+using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.Entities;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -13,11 +14,13 @@ namespace ManagerStudentCaltholic.Controllers
     {
         private readonly ParishDbContext _context;
         private readonly ILogger<GovernanceController> _logger;
+        private readonly ICacheService? _cache;
 
-        public GovernanceController(ParishDbContext context, ILogger<GovernanceController> logger)
+        public GovernanceController(ParishDbContext context, ILogger<GovernanceController> logger, ICacheService? cache = null)
         {
             _context = context;
             _logger = logger;
+            _cache = cache;
         }
         
         /// <summary>
@@ -28,7 +31,7 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpGet]
         public async Task<IActionResult> Index(int? academicYearId)
         {
-            var years = await _context.AcademicYears.OrderByDescending(y => y.StartDate).ToListAsync();
+            var years = await _context.AcademicYears.AsNoTracking().OrderByDescending(y => y.StartDate).ToListAsync();
             var currentYear = years.FirstOrDefault(y => y.IsCurrent) ?? years.FirstOrDefault();
             var selectedYearId = academicYearId ?? currentYear?.Id ?? 0;
 
@@ -37,6 +40,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             // 1. Lấy danh sách 4 Trưởng khối của niên khóa được chọn (TASK-906)
             var branchHeadAssignments = await _context.BranchHeadAssignments
+                .AsNoTracking()
                 .Include(b => b.User)
                 .Include(b => b.AssignedByUser)
                 .Where(b => b.AcademicYearId == selectedYearId)
@@ -46,6 +50,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             // 2. Danh sách Ban Điều Hành hiện hành
             var executiveMembers = await _context.Users
+                .AsNoTracking()
                 .Where(u => u.Role == UserRole.ExecutiveBoard && u.IsActive)
                 .OrderBy(u => u.FirstName)
                 .ToListAsync();
@@ -54,6 +59,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             // 3. Lịch sử Audit bàn giao vai trò BĐH (TASK-907)
             var roleHistories = await _context.UserRoleHistories
+                .AsNoTracking()
                 .Include(h => h.User)
                 .Include(h => h.AcademicYear)
                 .Include(h => h.ChangedByUser)
@@ -65,6 +71,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             // 4. Danh sách tài khoản GLV hợp lệ để chỉ định bổ nhiệm
             var candidateTeachers = await _context.Users
+                .AsNoTracking()
                 .Where(u => u.IsActive && u.Role != UserRole.Admin && u.Role != UserRole.SpiritualDirector)
                 .OrderBy(u => u.FirstName)
                 .Select(u => new { u.Id, u.Username, FullName = (u.ChristianName + " " + u.FirstName + " " + u.LastName).Trim(), u.Role, u.ManagedGradeLevel })
@@ -210,6 +217,14 @@ namespace ManagerStudentCaltholic.Controllers
                         t.ReplacedByToken = "REVOKED_ON_BRANCH_HEAD_CHANGE";
                     }
                     await _context.SaveChangesAsync();
+
+                    if (_cache != null)
+                    {
+                        foreach (var uid in affectedUserIds)
+                        {
+                            await _cache.RemoveAsync(CacheKeys.UserPrincipalState(uid));
+                        }
+                    }
                 }
 
                 return Json(new { success = true, message = $"Bổ nhiệm thành công Trưởng khối {gradeLevel} cho niên khóa!" });
@@ -351,6 +366,10 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             await _context.SaveChangesAsync();
+            if (_cache != null)
+            {
+                await _cache.RemoveAsync(CacheKeys.UserPrincipalState(userId));
+            }
             _logger.LogInformation("Bàn giao vai trò User ID {UserId} từ {OldRole} -> {NewRole} bởi Operator ID {OperatorId}",
                 userId, oldRole, targetRole, operatorUserId);
 

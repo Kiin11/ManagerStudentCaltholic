@@ -69,6 +69,11 @@ namespace ManagerStudentCaltholic.Services
         private static bool IsOfficialTeacherRole(ClaimsPrincipal user) =>
             user?.Identity?.IsAuthenticated == true && user.IsInRole(UserRole.Teacher);
 
+        private sealed class CachedAccessFlag
+        {
+            public bool Allowed { get; set; }
+        }
+
         public async Task<bool> CanAccessPageAsync(ClaimsPrincipal user)
         {
             if (user?.Identity?.IsAuthenticated != true) return false;
@@ -78,20 +83,31 @@ namespace ManagerStudentCaltholic.Services
             long uid = GetUserId(user);
             if (uid <= 0) return false;
 
-            var currentYearId = await _context.AcademicYears
-                .AsNoTracking()
-                .Where(y => y.IsCurrent)
-                .Select(y => (int?)y.Id)
-                .FirstOrDefaultAsync();
+            var currentYear = await _cacheService.GetOrSetAsync(
+                CacheKeys.CurrentAcademicYear,
+                async () => await _context.AcademicYears
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(y => y.IsCurrent),
+                TimeSpan.FromHours(12));
 
-            if (!currentYearId.HasValue) return false;
+            if (currentYear == null) return false;
 
-            return await _context.ClassTeachers
+            var cacheKey = CacheKeys.AttendanceReviewCanAccess(uid, currentYear.Id);
+            var cachedFlag = await _cacheService.GetAsync<CachedAccessFlag>(cacheKey);
+            if (cachedFlag != null)
+            {
+                return cachedFlag.Allowed;
+            }
+
+            bool allowed = await _context.ClassTeachers
                 .AsNoTracking()
                 .AnyAsync(ct => ct.UserId == uid
-                             && ct.AcademicYearId == currentYearId.Value
-                             && ct.ClassRoom.AcademicYearId == currentYearId.Value
+                             && ct.AcademicYearId == currentYear.Id
+                             && ct.ClassRoom.AcademicYearId == currentYear.Id
                              && ct.RoleInClass == HomeroomRoleInClass);
+
+            await _cacheService.SetAsync(cacheKey, new CachedAccessFlag { Allowed = allowed }, TimeSpan.FromMinutes(5));
+            return allowed;
         }
 
         public async Task<bool> CanAccessClassAsync(ClaimsPrincipal user, int classId, int academicYearId)
