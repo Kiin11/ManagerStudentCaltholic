@@ -22,11 +22,23 @@ namespace ManagerStudentCaltholic.Services
         private static readonly Regex SafeNameRegex = new(@"[^a-zA-Z0-9._-]", RegexOptions.Compiled);
         private static readonly Regex RestoredPrefixRegex = new(@"^drive_(\d+)_", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        private const int FileLockStripeCount = 16;
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IWebHostEnvironment _env;
         private readonly ILogger<RestoredDriveLogService> _logger;
         private readonly ConcurrentDictionary<string, RestoredDriveLogItemDto> _activeLogs = new(StringComparer.OrdinalIgnoreCase);
-        private readonly ConcurrentDictionary<long, SemaphoreSlim> _fileLocks = new();
+        private readonly SemaphoreSlim[] _fileLockStripes = CreateFileLockStripes();
+        private volatile bool _initialDiskScanDone;
+
+        private static SemaphoreSlim[] CreateFileLockStripes()
+        {
+            var locks = new SemaphoreSlim[FileLockStripeCount];
+            for (int i = 0; i < FileLockStripeCount; i++) locks[i] = new SemaphoreSlim(1, 1);
+            return locks;
+        }
+
+        private SemaphoreSlim GetFileLock(long cloudMediaFileId) =>
+            _fileLockStripes[(int)((ulong)cloudMediaFileId % FileLockStripeCount)];
 
         public TimeSpan RetentionDuration => AutoDeleteTtl;
 
@@ -55,7 +67,7 @@ namespace ManagerStudentCaltholic.Services
 
             CleanupExpiredLogs();
 
-            var fileLock = _fileLocks.GetOrAdd(cloudMediaFileId, _ => new SemaphoreSlim(1, 1));
+            var fileLock = GetFileLock(cloudMediaFileId);
             await fileLock.WaitAsync(ct);
 
             try
@@ -333,6 +345,12 @@ namespace ManagerStudentCaltholic.Services
 
         public int CleanupExpiredLogs()
         {
+            // Performance Optimization: Short-circuit in O(1) when startup disk sweep already ran and no restored logs are active
+            if (_initialDiskScanDone && _activeLogs.IsEmpty)
+            {
+                return 0;
+            }
+
             int deletedCount = 0;
             var nowUtc = DateTime.UtcNow;
             var rootDir = GetRestoredLogsDirectory();
@@ -416,6 +434,8 @@ namespace ManagerStudentCaltholic.Services
                     }
                 }
             }
+
+            _initialDiskScanDone = true;
 
             if (deletedCount > 0)
             {
@@ -585,7 +605,7 @@ namespace ManagerStudentCaltholic.Services
     {
         private readonly IRestoredDriveLogService _restoredLogService;
         private readonly ILogger<RestoredLogCleanupBackgroundService> _logger;
-        private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(2);
 
         public RestoredLogCleanupBackgroundService(
             IRestoredDriveLogService restoredLogService,

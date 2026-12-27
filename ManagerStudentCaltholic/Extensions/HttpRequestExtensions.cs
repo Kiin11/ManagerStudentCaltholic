@@ -39,10 +39,11 @@ namespace ManagerStudentCaltholic.Extensions
                 if (qStr == "desktop") return false;
             }
 
-            // 2. Client Hints HTTP header hiện đại
-            if (request.Headers.TryGetValue("Sec-CH-UA-Mobile", out var secChMobile) && secChMobile == "?1")
+            // 2. Client Hints HTTP header hiện đại (short-circuit cả ?1 và ?0 để Desktop Chromium không chạy regex WURFL)
+            if (request.Headers.TryGetValue("Sec-CH-UA-Mobile", out var secChMobile))
             {
-                return true;
+                if (secChMobile == "?1") return true;
+                if (secChMobile == "?0") return false;
             }
 
             // 4. Kiểm tra User-Agent

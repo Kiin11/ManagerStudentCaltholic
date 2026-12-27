@@ -109,47 +109,6 @@ namespace ManagerStudentCaltholic.Controllers
             ViewBag.SessionContext = await _redisAttendance.GetOrLoadSessionContextAsync(targetClass.Id, targetDate);
             ViewBag.PendingDisputesCount = await _disputeService.GetPendingDisputeCountForClassAsync(targetClass.Id);
             return View(viewModel);
-
-            //var enrollmentIds = enrollments.Select(e => e.Id).ToList();
-
-            //// Nạp thông tin điểm danh trong ngày đã có trong CSDL
-            //var attendances = await _context.Attendances
-            //    .Where(a => enrollmentIds.Contains(a.EnrollmentId) && a.AttendanceDate == targetDate)
-            //    .AsNoTracking()
-            //    .ToDictionaryAsync(a => a.EnrollmentId);
-
-            //var studentRows = enrollments.Select(e =>
-            //{
-            //    attendances.TryGetValue(e.Id, out var att);
-            //    return new StudentAttendanceRowItem
-            //    {
-            //        EnrollmentId = e.Id,
-            //        StudentId = e.StudentId,
-            //        StudentCode = e.Student.StudentCode,
-            //        ChristianName = e.Student.ChristianName,
-            //        FullName = $"{e.Student.FirstName} {e.Student.LastName}".Trim(),
-            //        Gender = e.Student.Gender,
-            //        AttendedMass = att?.AttendedMass ?? false,
-            //        MassStatus = att?.MassStatus ?? AttendanceStatus.AbsentUnpermitted,
-            //        MassCheckInTime = att?.MassCheckInTime,
-            //        ClassAttended = att?.ClassAttended ?? false,
-            //        ClassStatus = att?.ClassStatus ?? AttendanceStatus.AbsentUnpermitted,
-            //        ClassCheckInTime = att?.ClassCheckInTime,
-            //        IsMakeUp = att?.IsMakeUp ?? false,
-            //        Note = att?.Note
-            //    };
-            //}).ToList();
-
-            //var viewModel = new ClassAttendanceSheetViewModel
-            //{
-            //    ClassId = targetClass.Id,
-            //    ClassName = targetClass.Name,
-            //    GradeLevel = targetClass.GradeLevel,
-            //    AttendanceDate = targetDate,
-            //    Students = studentRows
-            //};
-
-            //return View(viewModel);
         }
 
 

@@ -38,8 +38,11 @@ namespace ManagerStudentCaltholic.Controllers
             // FEAT-P4-07: Tự động nhận diện (Detect) thiết bị đã tra cứu học sinh nào để hiển thị thông báo của lớp đó
             workspace.DeviceStudentContext = await _deviceRecognitionService.DetectStudentsAndLoadAnnouncementsAsync(HttpContext);
 
-            // FEAT-P5-01: Nếu GLV/BĐH đã đăng nhập, tải trước danh sách tùy chọn tra cứu & danh sách đã tra cứu gần đây
-            if (User.Identity?.IsAuthenticated == true && !User.IsInRole(UserRole.Parent))
+            // FEAT-P5-01: Chỉ tải trước tùy chọn & lịch sử tra cứu khi đang ở tab COMMON (nơi hiển thị _StaffStudentLookupWidget)
+            if (User.Identity?.IsAuthenticated == true &&
+                !User.IsInRole(UserRole.Parent) &&
+                (string.IsNullOrEmpty(workspace.ActiveMasterCode) ||
+                 string.Equals(workspace.ActiveMasterCode, "COMMON", StringComparison.OrdinalIgnoreCase)))
             {
                 var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
                 if (long.TryParse(userIdClaim, out long userId))

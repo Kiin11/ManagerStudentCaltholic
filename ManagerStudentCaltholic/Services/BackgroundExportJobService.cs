@@ -225,7 +225,13 @@ namespace ManagerStudentCaltholic.Services
                     }
                     sRow++;
                 }
-                summarySheet.Columns().AdjustToContents();
+                // Performance Optimization: Explicit column widths (avoids loading SixLabors.Fonts glyph caches into permanent static RAM via AdjustToContents)
+                summarySheet.Column(1).Width = 7;
+                summarySheet.Column(2).Width = 18;
+                summarySheet.Column(3).Width = 24;
+                summarySheet.Column(4).Width = 18;
+                summarySheet.Column(5).Width = 18;
+                summarySheet.Column(6).Width = 26;
 
                 // Tạo các Sheet chi tiết cho từng Lớp học
                 int sheetCounter = 1;
@@ -273,7 +279,14 @@ namespace ManagerStudentCaltholic.Services
                         }
                         rIdx++;
                     }
-                    ws.Columns().AdjustToContents();
+                    ws.Column(1).Width = 7;
+                    ws.Column(2).Width = 16;
+                    ws.Column(3).Width = 16;
+                    ws.Column(4).Width = 28;
+                    ws.Column(5).Width = 9;
+                    ws.Column(6).Width = 14;
+                    ws.Column(7).Width = 16;
+                    ws.Column(8).Width = 16;
                 }
 
                 var exportsDir = Path.Combine(_env.ContentRootPath, "PrivateUploads", "exports");

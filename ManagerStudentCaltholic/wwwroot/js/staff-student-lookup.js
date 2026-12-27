@@ -6,9 +6,35 @@
  */
 
 const student360ClientCache = new Map();
+const STUDENT_360_CACHE_MAX_ITEMS = 25;
+const STUDENT_360_CACHE_TTL_MS = 5 * 60 * 1000; // Đồng bộ 5 phút với Redis TTL
 let currentLoadedStudent = null;
 let searchDebounceTimer = null;
+let activeSearchAbortController = null;
 let currentParentTemplates = [];
+
+function getCachedStudent360(studentId) {
+    const entry = student360ClientCache.get(studentId);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+        student360ClientCache.delete(studentId);
+        return null;
+    }
+    // LRU touch
+    student360ClientCache.delete(studentId);
+    student360ClientCache.set(studentId, entry);
+    return entry.data;
+}
+
+function setCachedStudent360(studentId, data) {
+    if (student360ClientCache.has(studentId)) {
+        student360ClientCache.delete(studentId);
+    } else if (student360ClientCache.size >= STUDENT_360_CACHE_MAX_ITEMS) {
+        const oldestKey = student360ClientCache.keys().next().value;
+        if (oldestKey !== undefined) student360ClientCache.delete(oldestKey);
+    }
+    student360ClientCache.set(studentId, { data, expiresAt: Date.now() + STUDENT_360_CACHE_TTL_MS });
+}
 
 document.addEventListener('DOMContentLoaded', function () {
     const searchInput = document.getElementById('staffStudentQuickSearchInput');
@@ -34,8 +60,14 @@ document.addEventListener('DOMContentLoaded', function () {
         if (spinner) spinner.classList.remove('d-none');
 
         searchDebounceTimer = setTimeout(async () => {
+            if (activeSearchAbortController) {
+                activeSearchAbortController.abort();
+            }
+            activeSearchAbortController = new AbortController();
+            const currentSignal = activeSearchAbortController.signal;
+
             try {
-                const res = await fetch(`/Home/StaffSearchSuggestions?term=${encodeURIComponent(term)}`);
+                const res = await fetch(`/Home/StaffSearchSuggestions?term=${encodeURIComponent(term)}`, { signal: currentSignal });
                 const json = await res.json();
                 if (spinner) spinner.classList.add('d-none');
 
@@ -43,6 +75,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     renderSuggestionsDropdown(json.data, term);
                 }
             } catch (err) {
+                if (err && err.name === 'AbortError') return;
                 if (spinner) spinner.classList.add('d-none');
                 console.error('Lỗi tìm kiếm gợi ý:', err);
             }
@@ -132,9 +165,10 @@ async function fetchStudent360Detail(studentId, option = 'OVERVIEW', searchTerm 
     const wrapper = document.getElementById('staffLookupResultWrapper');
     const spinner = document.getElementById('staffSearchSpinner');
 
-    // 1. Kiểm tra cache phía Client (0ms latency tức thì)
-    if (student360ClientCache.has(studentId)) {
-        currentLoadedStudent = student360ClientCache.get(studentId);
+    // 1. Kiểm tra cache phía Client có giới hạn LRU + TTL 5 phút (0ms latency tức thì)
+    const cachedStudent = getCachedStudent360(studentId);
+    if (cachedStudent) {
+        currentLoadedStudent = cachedStudent;
         renderStudent360ToDom(currentLoadedStudent, option);
         if (wrapper) {
             wrapper.classList.remove('d-none');
@@ -152,7 +186,7 @@ async function fetchStudent360Detail(studentId, option = 'OVERVIEW', searchTerm 
         if (spinner) spinner.classList.add('d-none');
 
         if (json.success && json.data) {
-            student360ClientCache.set(studentId, json.data);
+            setCachedStudent360(studentId, json.data);
             currentLoadedStudent = json.data;
             renderStudent360ToDom(currentLoadedStudent, option);
 

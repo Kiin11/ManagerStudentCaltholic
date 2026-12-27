@@ -24,14 +24,20 @@ namespace ManagerStudentCaltholic.Extensions
                     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
                     .MinimumLevel.Override("Microsoft.AspNetCore.Antiforgery", LogEventLevel.Fatal)
                     .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
+                    .MinimumLevel.Override("Hangfire", LogEventLevel.Warning)
+                    .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
                     .Enrich.FromLogContext()
                     .WriteTo.Console(outputTemplate: StandardOutputTemplate)
-                    // 1. Tệp log tổng hợp toàn hệ thống theo ngày
+                    // 1. Tệp log tổng hợp toàn hệ thống theo ngày (buffered=true + shared=false: loại bỏ OS mutex & disk flush đồng bộ trên từng HTTP request)
                     .WriteTo.File(
                         path: Path.Combine(logsDir, "parish-log-.log"),
                         rollingInterval: RollingInterval.Day,
                         retainedFileCountLimit: 90,
-                        shared: true,
+                        fileSizeLimitBytes: 50 * 1024 * 1024,
+                        rollOnFileSizeLimit: true,
+                        shared: false,
+                        buffered: true,
+                        flushToDiskInterval: TimeSpan.FromSeconds(2),
                         outputTemplate: StandardOutputTemplate)
                     // 2. Tệp log tách riêng chỉ chứa Error & Fatal để Admin tra cứu sự cố tức thì (TASK-P3-11.1)
                     .WriteTo.Logger(lc => lc
@@ -40,7 +46,9 @@ namespace ManagerStudentCaltholic.Extensions
                             path: Path.Combine(logsDir, "parish-errors-.log"),
                             rollingInterval: RollingInterval.Day,
                             retainedFileCountLimit: 90,
-                            shared: true,
+                            fileSizeLimitBytes: 50 * 1024 * 1024,
+                            rollOnFileSizeLimit: true,
+                            shared: false,
                             outputTemplate: StandardOutputTemplate));
             });
         }
@@ -51,12 +59,16 @@ namespace ManagerStudentCaltholic.Extensions
             {
                 var path = context.Request.Path.Value ?? "/";
 
-                // Bỏ qua ghi log cho các tệp tĩnh để tránh làm rác file log
-                if (path.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase) ||
+                // Bỏ qua ghi log cho các tệp tĩnh & health probe để tránh rác log và tiết kiệm I/O
+                if (path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("/lib/", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("/css/", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("/js/", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("/image/", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("/icons/", StringComparison.OrdinalIgnoreCase) ||
+                    path.Equals("/sw.js", StringComparison.OrdinalIgnoreCase) ||
+                    path.Equals("/manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                    path.Equals("/manifest.webmanifest", StringComparison.OrdinalIgnoreCase) ||
                     path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
                 {
                     await next();

@@ -3114,11 +3114,27 @@ namespace ManagerStudentCaltholic.Services
                 return false;
             }
 
-            return await _context.ClassTeachers
+            // Performance Optimization: Cache Teacher-Class assignment for 5 min so Sunday QR bursts execute 0 PostgreSQL queries per scan
+            var accessCacheKey = CacheKeys.TeacherClassAccess(callerUserId, classId, targetClass.AcademicYearId);
+            var cachedAccess = await _cache.GetAsync<CachedTeacherClassAccessFlag>(accessCacheKey);
+            if (cachedAccess != null)
+            {
+                return cachedAccess.Allowed;
+            }
+
+            bool isAssigned = await _context.ClassTeachers
                 .AsNoTracking()
                 .AnyAsync(ct => ct.ClassRoomId == classId &&
                                 ct.UserId == callerUserId &&
                                 ct.AcademicYearId == targetClass.AcademicYearId);
+
+            await _cache.SetAsync(accessCacheKey, new CachedTeacherClassAccessFlag { Allowed = isAssigned }, TimeSpan.FromMinutes(5));
+            return isAssigned;
+        }
+
+        private sealed class CachedTeacherClassAccessFlag
+        {
+            public bool Allowed { get; set; }
         }
 
         private static long ParseCallerUserId(ClaimsPrincipal? caller) =>

@@ -1,15 +1,16 @@
-﻿const CACHE_VERSION = 'parish-qlgl-pwa-v3.5.0';
+﻿const CACHE_VERSION = 'parish-qlgl-pwa-v3.6.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const DYNAMIC_PAGES_CACHE = `${CACHE_VERSION}-pages`;
+const MAX_DYNAMIC_PAGES = 25;
 
 // Danh sách tài nguyên tĩnh cốt lõi (App Shell) cần tải trước khi cài đặt
+// Performance Optimization: Không ép toàn bộ phụ huynh precache html5-qrcode.min.js (439 KB); chỉ cache on-demand khi mở /Attendance/ScanQr
 const PRECACHE_ASSETS = [
     '/Offline',
     '/manifest.json',
     '/image/logo.jpg',
     '/icons/icon-192x192.png',
     '/icons/icon-512x512.png',
-    '/lib/html5-qrcode/html5-qrcode.min.js',
     '/js/pwa-installer.js',
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css',
@@ -77,32 +78,74 @@ function isStaticAsset(url) {
     );
 }
 
-// Kiểm tra các đường dẫn nhạy cảm không được lưu vào Cache
+// Kiểm tra các đường dẫn nhạy cảm / chứa PII không được lưu vào Cache trình duyệt
 function shouldBypassCache(url) {
     const path = url.pathname.toLowerCase();
     return (
         path.startsWith('/account/login') ||
         path.startsWith('/account/logout') ||
         path.startsWith('/account/refreshtoken') ||
-        path.startsWith('/admin/logs') ||
+        path.startsWith('/admin/') ||
+        path.startsWith('/students') ||
+        path.startsWith('/grades') ||
+        path.startsWith('/users') ||
+        path.startsWith('/sacraments') ||
+        path.startsWith('/lookup/quickview') ||
+        path.startsWith('/tracuu/quickview') ||
         path.includes('export')
     );
+}
+
+function isImmutableStaticAsset(url) {
+    return (
+        url.searchParams.has('v') ||
+        url.hostname.includes('cdn.jsdelivr.net') ||
+        url.hostname.includes('fonts.gstatic.com')
+    );
+}
+
+async function trimCache(cacheName, maxItems) {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length > maxItems) {
+        await Promise.all(keys.slice(0, keys.length - maxItems).map((k) => cache.delete(k)));
+    }
 }
 
 // 3. SỰ KIỆN FETCH: Điều phối chiến lược Caching thông minh
 self.addEventListener('fetch', (event) => {
     const request = event.request;
+    const url = new URL(request.url);
+
+    // Xóa cache trang động ngay khi đăng xuất để bảo vệ PII trên thiết bị dùng chung
+    if (url.pathname.toLowerCase().startsWith('/account/logout')) {
+        caches.delete(DYNAMIC_PAGES_CACHE).catch(() => {});
+        return;
+    }
 
     // Chỉ can thiệp vào các truy vấn GET qua giao thức http/https
     if (request.method !== 'GET') return;
-
-    const url = new URL(request.url);
     if (!url.protocol.startsWith('http')) return;
-
     if (shouldBypassCache(url)) return;
 
-    // CHIẾN LƯỢC A: Stale-While-Revalidate cho các tệp tĩnh (CSS, JS, Fonts, Icons, Ảnh)
+    // CHIẾN LƯỢC A: Cache-First cho tài nguyên tĩnh bất biến (?v= hoặc CDN gắn version), Stale-While-Revalidate cho file tĩnh khác
     if (isStaticAsset(url)) {
+        if (isImmutableStaticAsset(url)) {
+            event.respondWith(
+                caches.match(request).then((cachedResponse) => {
+                    if (cachedResponse) return cachedResponse;
+                    return fetch(request).then((networkResponse) => {
+                        if (networkResponse && (networkResponse.ok || networkResponse.type === 'opaque')) {
+                            const clone = networkResponse.clone();
+                            caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone));
+                        }
+                        return networkResponse;
+                    });
+                })
+            );
+            return;
+        }
+
         event.respondWith(
             caches.match(request).then((cachedResponse) => {
                 const networkFetch = fetch(request)
@@ -121,15 +164,18 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // CHIẾN LƯỢC B: Network-First kèm Cache & Offline Fallback cho các trang HTML điều hướng
+    // CHIẾN LƯỢC B: Network-First kèm Cache (giới hạn MAX_DYNAMIC_PAGES) & Offline Fallback cho các trang HTML điều hướng
     if (request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html')) {
         event.respondWith(
             fetch(request)
                 .then((networkResponse) => {
-                    // Lưu bản sao trang hợp lệ vào DYNAMIC_PAGES_CACHE để GLV mở lại được khi mất sóng
+                    // Lưu bản sao trang hợp lệ vào DYNAMIC_PAGES_CACHE (có giới hạn số lượng tránh phình bộ nhớ)
                     if (networkResponse && networkResponse.ok && networkResponse.status === 200) {
                         const clone = networkResponse.clone();
-                        caches.open(DYNAMIC_PAGES_CACHE).then((cache) => cache.put(request, clone));
+                        caches.open(DYNAMIC_PAGES_CACHE)
+                            .then((cache) => cache.put(request, clone))
+                            .then(() => trimCache(DYNAMIC_PAGES_CACHE, MAX_DYNAMIC_PAGES))
+                            .catch(() => {});
                     }
                     return networkResponse;
                 })

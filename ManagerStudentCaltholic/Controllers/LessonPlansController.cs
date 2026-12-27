@@ -454,6 +454,24 @@ namespace ManagerStudentCaltholic.Controllers
                     ? targetClass.AcademicYear.Name
                     : $"Year_{targetClass.AcademicYearId}";
 
+                // Performance Optimization: Upload to Google Drive BEFORE opening DB transaction (prevents holding Npgsql connection pool for 2-15s)
+                CloudMediaFile uploadedMedia;
+                await using (var uploadStream = file.OpenReadStream())
+                {
+                    uploadedMedia = await _storageService.UploadAsync(new CloudUploadRequest
+                    {
+                        Content = uploadStream,
+                        OriginalFileName = safeOriginalName,
+                        ContentType = safeContentType,
+                        Category = CloudMediaCategory.LessonPlan,
+                        EntityName = nameof(ClassLessonDocument),
+                        EntityId = null,
+                        FolderSegments = new[] { yearName, "LessonPlans" },
+                        UploadedBy = User.Identity?.Name,
+                        UploadedByUserId = CurrentUserId > 0 ? CurrentUserId : null
+                    });
+                }
+
                 var strategy = _context.Database.CreateExecutionStrategy();
                 var savedDoc = await strategy.ExecuteAsync(async () =>
                 {
@@ -465,35 +483,25 @@ namespace ManagerStudentCaltholic.Controllers
                             ClassRoomId = targetClass.Id,
                             AcademicYearId = targetClass.AcademicYearId,
                             FileName = safeOriginalName,
-                            StoredFileName = storedFileName,
+                            StoredFileName = TruncateValue(uploadedMedia.StoredFileName, 255),
                             FilePath = "/LessonPlans/DownloadDocument/0",
                             ContentType = safeContentType,
                             FileSize = file.Length,
                             Description = safeDescription,
                             UploadedBy = safeUploadedBy,
-                            UploadedAt = DateTime.UtcNow
+                            UploadedAt = DateTime.UtcNow,
+                            CloudFileId = uploadedMedia.Id
                         };
 
                         _context.ClassLessonDocuments.Add(doc);
                         await _context.SaveChangesAsync();
 
-                        await using var uploadStream = file.OpenReadStream();
-                        var media = await _storageService.UploadAsync(new CloudUploadRequest
-                        {
-                            Content = uploadStream,
-                            OriginalFileName = safeOriginalName,
-                            ContentType = safeContentType,
-                            Category = CloudMediaCategory.LessonPlan,
-                            EntityName = nameof(ClassLessonDocument),
-                            EntityId = doc.Id,
-                            FolderSegments = new[] { yearName, "LessonPlans" },
-                            UploadedBy = User.Identity?.Name,
-                            UploadedByUserId = CurrentUserId > 0 ? CurrentUserId : null
-                        });
-
-                        doc.CloudFileId = media.Id;
-                        doc.StoredFileName = TruncateValue(media.StoredFileName, 255);
                         doc.FilePath = $"/LessonPlans/DownloadDocument/{doc.Id}";
+                        var trackedMedia = await _context.CloudMediaFiles.FirstOrDefaultAsync(m => m.Id == uploadedMedia.Id);
+                        if (trackedMedia != null)
+                        {
+                            trackedMedia.EntityId = doc.Id;
+                        }
                         await _context.SaveChangesAsync();
 
                         await transaction.CommitAsync();

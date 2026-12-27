@@ -29,8 +29,8 @@ namespace ManagerStudentCaltholic.Services
         /// </summary>
         public (bool IsEligible, string SacramentBadge) EvaluateSacramentClassEligibility(string? className, string? gradeLevel)
         {
-            var normalizedClass = RemoveDiacritics(className ?? string.Empty).ToUpperInvariant();
-            var normalizedGrade = RemoveDiacritics(gradeLevel ?? string.Empty).ToUpperInvariant();
+            var normalizedClass = VietnameseStringHelper.RemoveDiacritics(className ?? string.Empty).ToUpperInvariant();
+            var normalizedGrade = VietnameseStringHelper.RemoveDiacritics(gradeLevel ?? string.Empty).ToUpperInvariant();
 
             if (normalizedClass.Contains("RUOC LE 2") || normalizedClass.StartsWith("RL2") || normalizedClass.Contains("RL 2"))
                 return (true, "Chuẩn bị Xưng Tội & Rước Lễ Lần Đầu (RL2)");
@@ -892,19 +892,6 @@ namespace ManagerStudentCaltholic.Services
             DayOfWeek.Saturday => "T7",
             _ => ""
         };
-
-        private static string RemoveDiacritics(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-            var normalized = text.Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder();
-            foreach (var c in normalized)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
-                    sb.Append(c);
-            }
-            return sb.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
-        }
 
         private static string SanitizeExcelValue(string? input)
         {

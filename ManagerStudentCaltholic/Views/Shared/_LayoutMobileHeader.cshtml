@@ -5,9 +5,11 @@
 @inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
 @inject IFeatureNavigationService FeatureNavigationNavService
 @{
-    bool canSeeAttendanceScoreReviewMobile = User.Identity?.IsAuthenticated == true &&
-        (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.Teacher)) &&
-        await AttendanceScoreReviewNavService.CanAccessPageAsync(User);
+    bool canSeeAttendanceScoreReviewMobile = ViewData["CanSeeAttendanceScoreReviewNav"] is bool precomputedCanSee
+        ? precomputedCanSee
+        : (User.Identity?.IsAuthenticated == true &&
+           (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.Teacher)) &&
+           await AttendanceScoreReviewNavService.CanAccessPageAsync(User));
     bool isAuthenticated = User.Identity != null && User.Identity.IsAuthenticated;
     bool isLead = isAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard));
     bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher) || User.IsInRole(UserRole.ProbationaryTeacher)));
@@ -18,7 +20,8 @@
     var currentAct = ViewContext.RouteData.Values["action"]?.ToString() ?? "Index";
     var fullName = User.FindFirst("FullName")?.Value ?? User.Identity?.Name ?? "Khách";
     var role = User.FindFirst(ClaimTypes.Role)?.Value ?? "";
-    var seasonalActiveCodes = await FeatureNavigationNavService.GetSeasonallyActiveFeatureCodesAsync();
+    var seasonalActiveCodes = ViewData["SeasonalActiveCodes"] as HashSet<string>
+        ?? await FeatureNavigationNavService.GetSeasonallyActiveFeatureCodesAsync();
 }
 
 <!-- FEAT-P5-02 / TASK-P5-02.1: HEADER THU GỌN TRÊN DI ĐỘNG (SUB-TASK 02.1.2) -->

@@ -22,6 +22,20 @@
             $"auth:user_linked_student:{userId}";
 
         public const string ActivePopupConfig = "system:active_popup_config";
+
+        // Performance Optimization: Shared metadata & hot-path cache keys
+        public const string FeaturePermissionRulesAll = "nav:feature_permission_rules:all";
+        public const string LookupViewOptions = "staff_lookup:view_options";
+        public const string StaffQuickSearchDirectory = "staff_lookup:student_directory";
+
+        public static string AttendanceReviewCanAccess(long userId, int academicYearId) =>
+            $"att_review:can_access:{academicYearId}:{userId}";
+
+        public static string TeacherClassAccess(long userId, int classId, int academicYearId) =>
+            $"auth:teacher_class:{academicYearId}:{userId}:{classId}";
+
+        public static string ExecutiveDashboard(int yearId, string grade, int? month) =>
+            $"dashboard:exec:{yearId}:{grade}:{month?.ToString() ?? "all"}";
     }
 
     public interface ICacheService

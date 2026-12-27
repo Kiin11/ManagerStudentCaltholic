@@ -140,7 +140,7 @@ namespace ManagerStudentCaltholic.Services
     {
         private static readonly TimeSpan StartupRecoveryDelay = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan CoalesceDebounceWindow = TimeSpan.FromSeconds(5);
-        private static readonly TimeSpan SafetySweepInterval = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan SafetySweepInterval = TimeSpan.FromMinutes(2);
 
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IAttendanceFlushSignal _signal;

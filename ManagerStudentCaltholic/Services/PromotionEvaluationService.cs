@@ -169,39 +169,53 @@ namespace ManagerStudentCaltholic.Services
                 .AsNoTracking()
                 .ToListAsync();
 
-            var result = new List<StudentPromotionEvalItem>();
+            var result = new List<StudentPromotionEvalItem>(enrollments.Count);
             var promotedStudentIds = new List<long>();
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
+            var hk1Ids = hk1Configs.Select(c => c.Id).ToHashSet();
+            var hk2Ids = hk2Configs.Select(c => c.Id).ToHashSet();
+            var sacramentConfigIds = sacramentConfigs.Select(c => c.Id).ToHashSet();
+            bool hasSacramentCol = sacramentConfigs.Any();
 
             foreach (var e in enrollments)
             {
                 var hk1Dict = e.GradeRecords
-                    .Where(r => hk1Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk1Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var hk2Dict = e.GradeRecords
-                    .Where(r => hk2Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk2Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Dict, hk1Configs);
                 var sem2Avg = _gradeService.CalculateSemesterAverage(hk2Dict, hk2Configs);
                 var yearAvg = _gradeService.CalculateYearAverage(sem1Avg, sem2Avg);
 
-                // Tính % chuyên cần kết hợp (Lễ + Học Giáo lý)
-                var studentAtts = attendances.Where(a => a.EnrollmentId == e.Id).ToList();
+                // Tính % chuyên cần kết hợp (Lễ + Học Giáo lý) bằng O(1) lookup
+                var studentAtts = attendancesByEnrollment[e.Id];
                 double attRate = 100.0;
                 if (totalMassSessions > 0 || totalClassSessions > 0)
                 {
-                    var classPresent = studentAtts.Count(a =>
-                        a.DayOfWeek == DayOfWeek.Sunday &&
-                        ((a.ClassAttended && (a.ClassStatus == AttendanceStatus.Present ||
-                                              a.ClassStatus == AttendanceStatus.Late ||
-                                              a.ClassStatus == AttendanceStatus.LinedUp)) ||
-                         a.ClassStatus == AttendanceStatus.AbsentPermitted));
-                    var massPresent = studentAtts.Count(a =>
-                        (a.AttendedMass && (a.MassStatus == AttendanceStatus.Present ||
-                                            a.MassStatus == AttendanceStatus.Late ||
-                                            a.MassStatus == AttendanceStatus.LinedUp)) ||
-                        a.MassStatus == AttendanceStatus.AbsentPermitted);
+                    int classPresent = 0, massPresent = 0;
+                    foreach (var a in studentAtts)
+                    {
+                        if (a.DayOfWeek == DayOfWeek.Sunday &&
+                            ((a.ClassAttended && (a.ClassStatus == AttendanceStatus.Present ||
+                                                  a.ClassStatus == AttendanceStatus.Late ||
+                                                  a.ClassStatus == AttendanceStatus.LinedUp)) ||
+                             a.ClassStatus == AttendanceStatus.AbsentPermitted))
+                        {
+                            classPresent++;
+                        }
+
+                        if ((a.AttendedMass && (a.MassStatus == AttendanceStatus.Present ||
+                                                a.MassStatus == AttendanceStatus.Late ||
+                                                a.MassStatus == AttendanceStatus.LinedUp)) ||
+                            a.MassStatus == AttendanceStatus.AbsentPermitted)
+                        {
+                            massPresent++;
+                        }
+                    }
 
                     double classRate = totalClassSessions > 0
                         ? Math.Min(100.0, (classPresent / (double)totalClassSessions) * 100.0)
@@ -214,11 +228,10 @@ namespace ManagerStudentCaltholic.Services
 
                 // Kiểm tra điểm thi khảo hạch Bí tích (nếu lớp có cột IsSacramentExam)
                 decimal? sacramentScore = null;
-                bool hasSacramentCol = sacramentConfigs.Any();
                 if (hasSacramentCol)
                 {
                     var sacScores = e.GradeRecords
-                        .Where(r => sacramentConfigs.Select(c => c.Id).Contains(r.GradeConfigurationId) && r.Score.HasValue)
+                        .Where(r => sacramentConfigIds.Contains(r.GradeConfigurationId) && r.Score.HasValue)
                         .Select(r => r.Score!.Value)
                         .ToList();
 

@@ -256,6 +256,29 @@ namespace ManagerStudentCaltholic.Controllers
             string? webpFileName,
             string? optimizedContentType)
         {
+            // Performance Optimization: Upload to Google Drive BEFORE opening DB transaction (prevents holding Npgsql connection pool during external HTTPS I/O)
+            CloudMediaFile? uploadedMedia = null;
+            if (optimizedStream != null)
+            {
+                if (optimizedStream.CanSeek)
+                {
+                    optimizedStream.Position = 0;
+                }
+
+                uploadedMedia = await _storageService.UploadAsync(new CloudUploadRequest
+                {
+                    Content = optimizedStream,
+                    OriginalFileName = string.IsNullOrWhiteSpace(webpFileName) ? $"incident_{DateTime.UtcNow:yyyyMMddHHmmss}.webp" : webpFileName,
+                    ContentType = string.IsNullOrWhiteSpace(optimizedContentType) ? "image/webp" : optimizedContentType,
+                    Category = CloudMediaCategory.IncidentImage,
+                    EntityName = nameof(RoomIncidentReport),
+                    EntityId = null,
+                    FolderSegments = new[] { currentYearName, "Incidents" },
+                    UploadedBy = User.Identity?.Name,
+                    UploadedByUserId = reporterUserId > 0 ? reporterUserId : null
+                });
+            }
+
             var strategy = _context.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>
             {
@@ -270,34 +293,21 @@ namespace ManagerStudentCaltholic.Controllers
                         Severity = severity,
                         Description = description,
                         Status = "PENDING",
-                        ReportedAt = DateTime.UtcNow
+                        ReportedAt = DateTime.UtcNow,
+                        CloudImageFileId = uploadedMedia?.Id
                     };
 
                     _context.RoomIncidentReports.Add(report);
                     await _context.SaveChangesAsync();
 
-                    if (optimizedStream != null)
+                    if (uploadedMedia != null)
                     {
-                        if (optimizedStream.CanSeek)
+                        var trackedMedia = await _context.CloudMediaFiles.FirstOrDefaultAsync(m => m.Id == uploadedMedia.Id);
+                        if (trackedMedia != null)
                         {
-                            optimizedStream.Position = 0;
+                            trackedMedia.EntityId = report.Id;
+                            await _context.SaveChangesAsync();
                         }
-
-                        var media = await _storageService.UploadAsync(new CloudUploadRequest
-                        {
-                            Content = optimizedStream,
-                            OriginalFileName = string.IsNullOrWhiteSpace(webpFileName) ? $"incident_{report.Id}.webp" : webpFileName,
-                            ContentType = string.IsNullOrWhiteSpace(optimizedContentType) ? "image/webp" : optimizedContentType,
-                            Category = CloudMediaCategory.IncidentImage,
-                            EntityName = nameof(RoomIncidentReport),
-                            EntityId = report.Id,
-                            FolderSegments = new[] { currentYearName, "Incidents" },
-                            UploadedBy = User.Identity?.Name,
-                            UploadedByUserId = reporterUserId > 0 ? reporterUserId : null
-                        });
-
-                        report.CloudImageFileId = media.Id;
-                        await _context.SaveChangesAsync();
                     }
 
                     await transaction.CommitAsync();

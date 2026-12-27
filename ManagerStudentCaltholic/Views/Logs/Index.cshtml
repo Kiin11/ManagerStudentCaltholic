@@ -997,9 +997,21 @@
             });
         }
 
+        let restoredCountdownTimerId = null;
         function startRestoredCountdownTicker() {
             updateRestoredCountdowns();
-            setInterval(updateRestoredCountdowns, 1000);
+            const hasBadges = document.querySelectorAll('.restored-countdown[data-expires-utc]').length > 0;
+            if (hasBadges && !restoredCountdownTimerId) {
+                restoredCountdownTimerId = setInterval(() => {
+                    const badges = document.querySelectorAll('.restored-countdown[data-expires-utc]');
+                    if (badges.length === 0) {
+                        clearInterval(restoredCountdownTimerId);
+                        restoredCountdownTimerId = null;
+                        return;
+                    }
+                    updateRestoredCountdowns();
+                }, 1000);
+            }
         }
 
         function renderRestoredLogsTable(activeLogs) {

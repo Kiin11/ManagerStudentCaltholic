@@ -21,6 +21,7 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly IPasswordHasherService _passwordHasher;
         private readonly ITokenService _tokenService; // SEC-06 FIX: Bổ sung ITokenService
         private readonly ILogger<UsersController> _logger;
+        private readonly ICacheService? _cache;
         private static readonly HashSet<string> ValidRoles = new()
         {
             UserRole.Admin,
@@ -36,12 +37,14 @@ namespace ManagerStudentCaltholic.Controllers
             ParishDbContext context,
             IPasswordHasherService passwordHasher,
             ILogger<UsersController> logger,
-            ITokenService tokenService)
+            ITokenService tokenService,
+            ICacheService? cache = null)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _logger = logger;
             _tokenService = tokenService;
+            _cache = cache;
         }
 
 
@@ -430,11 +433,16 @@ namespace ManagerStudentCaltholic.Controllers
 
             await _context.SaveChangesAsync();
 
-            // SEC-06 FIX: Nếu khóa tài khoản thì thu hồi ngay toàn bộ Refresh Token đang hoạt động
+            // SEC-06 FIX: Nếu khóa tài khoản thì thu hồi ngay toàn bộ Refresh Token đang hoạt động & xóa cache phiên nhân sự
             if (!user.IsActive)
             {
                 var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
                 await _tokenService.RevokeAllUserTokensAsync(user.Id, clientIp, "DEACTIVATED_BY_ADMIN");
+            }
+
+            if (_cache != null)
+            {
+                await _cache.RemoveAsync(CacheKeys.UserPrincipalState(user.Id));
             }
 
             var statusStr = user.IsActive ? "kích hoạt" : "vô hiệu hóa";
@@ -1046,13 +1054,14 @@ namespace ManagerStudentCaltholic.Controllers
             try
             {
                 int deactivatedCount = 0;
+                var deactivatedUserIds = new List<long>();
 
                 await strategy.ExecuteAsync(async () =>
                 {
                     await using var transaction = await _context.Database.BeginTransactionAsync();
 
                     var usersToDeactivate = await _context.Users
-                        .Include(u => u.RefreshTokens)
+                        .Include(u => u.RefreshTokens.Where(rt => rt.RevokedAt == null))
                         .Where(u => request.UserIds.Contains(u.Id) && u.IsActive)
                         .ToListAsync();
 
@@ -1064,6 +1073,7 @@ namespace ManagerStudentCaltholic.Controllers
                     foreach (var user in usersToDeactivate)
                     {
                         user.IsActive = false;
+                        deactivatedUserIds.Add(user.Id);
 
                         // Thu hồi toàn bộ RefreshToken còn hiệu lực để ngắt phiên đăng nhập
                         foreach (var token in user.RefreshTokens.Where(rt => rt.IsActive))
@@ -1079,6 +1089,14 @@ namespace ManagerStudentCaltholic.Controllers
                     await _context.SaveChangesAsync();
                     await transaction.CommitAsync();
                 });
+
+                if (_cache != null)
+                {
+                    foreach (var uid in deactivatedUserIds)
+                    {
+                        await _cache.RemoveAsync(CacheKeys.UserPrincipalState(uid));
+                    }
+                }
 
                 _logger.LogInformation("Đã vô hiệu hóa hàng loạt {Count} GLV nghỉ niên khóa mới bởi {Admin}. Lý do: {Reason}",
                     deactivatedCount, User.Identity?.Name, request.Reason);

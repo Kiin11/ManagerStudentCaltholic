@@ -14,24 +14,66 @@ namespace ManagerStudentCaltholic.Services
     {
         private readonly ParishDbContext _context;
         private readonly ILogger<FeatureNavigationService> _logger;
+        private readonly ICacheService? _cache;
         private readonly Func<DateTime> _todayProvider;
 
         [ActivatorUtilitiesConstructor]
         public FeatureNavigationService(
             ParishDbContext context,
-            ILogger<FeatureNavigationService> logger)
-            : this(context, logger, () => VietnamTimeHelper.Today)
+            ILogger<FeatureNavigationService> logger,
+            ICacheService? cache = null)
+            : this(context, logger, () => VietnamTimeHelper.Today, cache)
         {
         }
 
         public FeatureNavigationService(
             ParishDbContext context,
             ILogger<FeatureNavigationService> logger,
-            Func<DateTime> todayProvider)
+            Func<DateTime> todayProvider,
+            ICacheService? cache = null)
         {
             _context = context;
             _logger = logger;
             _todayProvider = todayProvider ?? (() => VietnamTimeHelper.Today);
+            _cache = cache;
+        }
+
+        private async Task<List<FeaturePermissionRule>> GetCachedAllRulesAsync()
+        {
+            if (_cache != null)
+            {
+                var cached = await _cache.GetAsync<List<FeaturePermissionRule>>(CacheKeys.FeaturePermissionRulesAll);
+                if (cached is { Count: > 0 })
+                {
+                    return cached;
+                }
+            }
+
+            await EnsureDefaultRulesSeededAsync();
+            var rules = await _context.FeaturePermissionRules
+                .AsNoTracking()
+                .OrderBy(r => r.SortOrder)
+                .ToListAsync();
+
+            if (_cache != null && rules.Count > 0)
+            {
+                await _cache.SetAsync(CacheKeys.FeaturePermissionRulesAll, rules, TimeSpan.FromMinutes(30));
+            }
+
+            return rules;
+        }
+
+        private async Task<AcademicYear?> GetCachedCurrentAcademicYearAsync()
+        {
+            if (_cache != null)
+            {
+                return await _cache.GetOrSetAsync(
+                    CacheKeys.CurrentAcademicYear,
+                    async () => await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent),
+                    TimeSpan.FromHours(12));
+            }
+
+            return await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
         }
 
         public async Task EnsureDefaultRulesSeededAsync()
@@ -177,29 +219,14 @@ namespace ManagerStudentCaltholic.Services
             ClaimsPrincipal user,
             string? activeMasterCode = "COMMON")
         {
-            await EnsureDefaultRulesSeededAsync();
-
-            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
-            int totalStudents = await _context.Students.CountAsync(s => s.IsActive);
-            int totalClasses = 0;
-            int totalEnrolled = 0;
-
-            if (currentYear != null)
-            {
-                totalClasses = await _context.Classes.CountAsync(c => c.AcademicYearId == currentYear.Id);
-                totalEnrolled = await _context.Enrollments.CountAsync(e => e.ClassRoom.AcademicYearId == currentYear.Id && e.Student.IsActive);
-            }
-
-            int pendingRegs = await _context.StudentRegistrationRequests.CountAsync(r => r.Status == "PENDING");
+            // Performance Optimization: Read cached rules & current AcademicYear (eliminates per-request tracked seed + 5 unused COUNT/Announcement queries)
+            var allRules = await GetCachedAllRulesAsync();
+            var currentYear = await GetCachedCurrentAcademicYearAsync();
 
             var vm = new MasterWorkspaceViewModel
             {
                 IsAuthenticated = user?.Identity?.IsAuthenticated == true,
-                CurrentAcademicYearName = currentYear?.Name ?? "Chưa thiết lập",
-                TotalStudents = totalStudents,
-                TotalClasses = totalClasses,
-                TotalEnrolled = totalEnrolled,
-                PendingRegistrations = pendingRegs
+                CurrentAcademicYearName = currentYear?.Name ?? "Chưa thiết lập"
             };
 
             string currentRole = "Anonymous";
@@ -238,7 +265,7 @@ namespace ManagerStudentCaltholic.Services
                             foreach (var c in branchClasses)
                             {
                                 userClassIds.Add(c.Id);
-                                if (IsSacramentClassName(c.Name, c.GradeLevel))
+                                if (VietnameseStringHelper.IsSacramentClass(c.Name, c.GradeLevel))
                                     hasSacramentClass = true;
                             }
                         }
@@ -269,7 +296,7 @@ namespace ManagerStudentCaltholic.Services
                             var cls = item.ClassRoom;
                             userClassIds.Add(cls.Id);
                             vm.AssignedClassNames.Add(cls.Name);
-                            if (IsSacramentClassName(cls.Name, cls.GradeLevel))
+                            if (VietnameseStringHelper.IsSacramentClass(cls.Name, cls.GradeLevel))
                                 hasSacramentClass = true;
                             if (currentRole == UserRole.Teacher &&
                                 string.Equals(item.RoleInClass, AttendanceScoreReviewService.HomeroomRoleInClass, StringComparison.OrdinalIgnoreCase))
@@ -279,11 +306,10 @@ namespace ManagerStudentCaltholic.Services
                 }
             }
 
-            var allEnabledRules = await _context.FeaturePermissionRules
-                .AsNoTracking()
+            var allEnabledRules = allRules
                 .Where(r => r.IsEnabled)
                 .OrderBy(r => r.SortOrder)
-                .ToListAsync();
+                .ToList();
 
             var masterDefinitions = new List<MasterTabDto>
             {
@@ -365,23 +391,16 @@ namespace ManagerStudentCaltholic.Services
                 ? requestedMaster
                 : "COMMON";
 
-            var nowUtc = DateTime.UtcNow;
-            vm.PinAnnouncements = await _context.Announcements
-                .AsNoTracking()
-                .Where(a => a.IsActive &&
-                            (a.Scope == "ALL" || a.Scope == "PARISH") &&
-                            (!a.ExpireAt.HasValue || a.ExpireAt.Value >= nowUtc))
-                .OrderByDescending(a => a.IsPinned)
-                .ThenByDescending(a => a.CreatedAt)
-                .Take(6)
-                .ToListAsync();
-
             return vm;
         }
 
         public async Task<List<FeaturePermissionRule>> GetAllRulesForManagementAsync()
         {
             await EnsureDefaultRulesSeededAsync();
+            if (_cache != null)
+            {
+                await _cache.RemoveAsync(CacheKeys.FeaturePermissionRulesAll);
+            }
             return await _context.FeaturePermissionRules
                 .AsNoTracking()
                 .OrderBy(r => r.MasterCode)
@@ -391,21 +410,8 @@ namespace ManagerStudentCaltholic.Services
 
         public async Task<HashSet<string>> GetSeasonallyActiveFeatureCodesAsync()
         {
-            var rules = await _context.FeaturePermissionRules
-                .AsNoTracking()
-                .ToListAsync();
-
-            if (!rules.Any())
-            {
-                await EnsureDefaultRulesSeededAsync();
-                rules = await _context.FeaturePermissionRules
-                    .AsNoTracking()
-                    .ToListAsync();
-            }
-
-            var currentYear = await _context.AcademicYears
-                .AsNoTracking()
-                .FirstOrDefaultAsync(y => y.IsCurrent);
+            var rules = await GetCachedAllRulesAsync();
+            var currentYear = await GetCachedCurrentAcademicYearAsync();
 
             var today = _todayProvider().Date;
             return rules
@@ -536,6 +542,11 @@ namespace ManagerStudentCaltholic.Services
 
             await _context.SaveChangesAsync();
 
+            if (_cache != null)
+            {
+                await _cache.RemoveAsync(CacheKeys.FeaturePermissionRulesAll);
+            }
+
             _logger.LogInformation(
                 "AUDIT UPDATE_FEATURE_PERMISSIONS: User={User} updated {Count} feature rules from IP={IP}",
                 updatedBy, items.Count, ipAddress);
@@ -634,16 +645,6 @@ namespace ManagerStudentCaltholic.Services
             _ => null
         };
 
-        private static bool IsSacramentClassName(string? className, string? gradeLevel)
-        {
-            var clean = RemoveDiacritics(className ?? "").ToUpperInvariant();
-            var grade = RemoveDiacritics(gradeLevel ?? "").ToUpperInvariant();
-            return clean.Contains("RUOC LE 2") || clean.StartsWith("RL2") || clean.Contains("RL 2") ||
-                   clean.Contains("THEM SUC 3") || clean.StartsWith("TS3") || clean.Contains("TS 3") ||
-                   clean.Contains("BAO DONG 3") || clean.StartsWith("BD3") || clean.Contains("BD 3") ||
-                   clean.Contains("DU BI 4") || clean.StartsWith("DB4") || clean.Contains("DB 4") || grade.Contains("DU BI");
-        }
-
         private static string GetRoleVietnameseLabel(string role) => role switch
         {
             UserRole.Admin => "Quản Trị Hệ Thống",
@@ -654,18 +655,5 @@ namespace ManagerStudentCaltholic.Services
             UserRole.ProbationaryTeacher => "GLV Dự Bị",
             _ => "Thành viên"
         };
-
-        private static string RemoveDiacritics(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-            var normalized = text.Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder();
-            foreach (var c in normalized)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
-                    sb.Append(c);
-            }
-            return sb.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
-        }
     }
 }

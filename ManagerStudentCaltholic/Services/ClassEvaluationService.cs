@@ -34,8 +34,8 @@ namespace ManagerStudentCaltholic.Services
         /// </summary>
         public ClassEvaluationActionDescriptor ResolveClassEvaluationAction(string? className, string? gradeLevel)
         {
-            var cleanName = RemoveDiacritics(className ?? string.Empty).Trim().ToUpperInvariant();
-            var cleanGrade = RemoveDiacritics(gradeLevel ?? string.Empty).Trim().ToUpperInvariant();
+            var cleanName = VietnameseStringHelper.RemoveDiacritics(className ?? string.Empty).Trim().ToUpperInvariant();
+            var cleanGrade = VietnameseStringHelper.RemoveDiacritics(gradeLevel ?? string.Empty).Trim().ToUpperInvariant();
 
             if (cleanName.Contains("RUOC LE 2") || cleanName.StartsWith("RL2") || cleanName.Contains("RL 2"))
             {
@@ -651,19 +651,6 @@ namespace ManagerStudentCaltholic.Services
 
             double combined = Math.Round((massRate + classRate) / 2.0, 1);
             return (massRate, classRate, combined);
-        }
-
-        private static string RemoveDiacritics(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-            var normalized = text.Normalize(NormalizationForm.FormD);
-            var sb = new StringBuilder();
-            foreach (var c in normalized)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
-                    sb.Append(c);
-            }
-            return sb.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
         }
     }
 }

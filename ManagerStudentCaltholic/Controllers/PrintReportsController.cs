@@ -100,7 +100,7 @@ namespace ManagerStudentCaltholic.Controllers
                     Name = c.Name,
                     GradeLevel = c.GradeLevel,
                     StudentCount = c.StudentCount,
-                    IsSacramentClass = IsSacramentClass(c.Name, c.GradeLevel)
+                    IsSacramentClass = VietnameseStringHelper.IsSacramentClass(c.Name, c.GradeLevel)
                 })
                 .ToList();
 
@@ -168,6 +168,7 @@ namespace ManagerStudentCaltholic.Controllers
         private async Task<BatchPrintViewModel?> BuildBatchPrintData(int classId)
         {
             var targetClass = await _context.Classes
+                .AsNoTracking()
                 .Include(c => c.AcademicYear)
                 .Include(c => c.Enrollments)
                     .ThenInclude(e => e.Student)
@@ -203,33 +204,48 @@ namespace ManagerStudentCaltholic.Controllers
 
             var hk1Configs = configs.Where(c => c.Semester == 1).ToList();
             var hk2Configs = configs.Where(c => c.Semester == 2).ToList();
+            var hk1ConfigIds = hk1Configs.Select(c => c.Id).ToHashSet();
+            var hk2ConfigIds = hk2Configs.Select(c => c.Id).ToHashSet();
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
+            bool hasAnyAttendances = attendances.Count > 0;
 
             var studentItems = targetClass.Enrollments
                 .Where(e => e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode).ThenBy(e => e.Student.LastName)
                 .Select(e =>
                 {
-                    var attList = attendances.Where(a => a.EnrollmentId == e.Id).ToList();
+                    var attList = attendancesByEnrollment[e.Id];
 
-                    var massPresent = attList.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass && (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp));
-                    var massLate = attList.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass && a.MassStatus == AttendanceStatus.Late);
-                    var massRate = attendances.Any()
+                    int massPresent = 0, massLate = 0, classPresent = 0, classLate = 0;
+                    foreach (var a in attList)
+                    {
+                        if (a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass)
+                        {
+                            if (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp) massPresent++;
+                            else if (a.MassStatus == AttendanceStatus.Late) massLate++;
+                        }
+                        if (a.ClassAttended)
+                        {
+                            if (a.ClassStatus == AttendanceStatus.Present) classPresent++;
+                            else if (a.ClassStatus == AttendanceStatus.Late) classLate++;
+                        }
+                    }
+
+                    var massRate = hasAnyAttendances
                         ? Math.Min(100.0, ((massPresent + massLate * 0.8) / totalSunMassSessions) * 100.0)
                         : 100.0;
 
-                    var classPresent = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Present);
-                    var classLate = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Late);
-                    var classRate = attendances.Any()
+                    var classRate = hasAnyAttendances
                         ? Math.Min(100.0, ((classPresent + classLate * 0.8) / totalClassSessions) * 100.0)
                         : 100.0;
 
                     var combinedAttRate = Math.Round((massRate + classRate) / 2.0, 1);
 
-                    var hk1Dict = e.GradeRecords.Where(r => hk1Configs.Any(c => c.Id == r.GradeConfigurationId))
+                    var hk1Dict = e.GradeRecords.Where(r => hk1ConfigIds.Contains(r.GradeConfigurationId))
                                                .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
                     var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Dict, hk1Configs);
 
-                    var hk2Dict = e.GradeRecords.Where(r => hk2Configs.Any(c => c.Id == r.GradeConfigurationId))
+                    var hk2Dict = e.GradeRecords.Where(r => hk2ConfigIds.Contains(r.GradeConfigurationId))
                                                .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
                     var sem2Avg = _gradeService.CalculateSemesterAverage(hk2Dict, hk2Configs);
 
@@ -286,34 +302,8 @@ namespace ManagerStudentCaltholic.Controllers
             if (!long.TryParse(userIdStr, out var uid)) return false;
 
             return await _context.ClassTeachers
+                .AsNoTracking()
                 .AnyAsync(ct => ct.ClassRoomId == targetClass.Id && ct.UserId == uid);
-        }
-
-        private static bool IsSacramentClass(string? className, string? gradeLevel)
-        {
-            var normalizedName = (className ?? string.Empty).Normalize(System.Text.NormalizationForm.FormD);
-            var sb = new System.Text.StringBuilder();
-            foreach (var ch in normalizedName)
-            {
-                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
-                    sb.Append(ch);
-            }
-            var clean = sb.ToString().Normalize(System.Text.NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D').ToUpperInvariant();
-
-            var normalizedGrade = (gradeLevel ?? string.Empty).Normalize(System.Text.NormalizationForm.FormD);
-            sb.Clear();
-            foreach (var ch in normalizedGrade)
-            {
-                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
-                    sb.Append(ch);
-            }
-            var grade = sb.ToString().Normalize(System.Text.NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D').ToUpperInvariant();
-
-            return clean.Contains("RUOC LE 2") || clean.StartsWith("RL2") || clean.Contains("RL 2") ||
-                   clean.Contains("THEM SUC 3") || clean.StartsWith("TS3") || clean.Contains("TS 3") ||
-                   clean.Contains("BAO DONG 3") || clean.StartsWith("BD3") || clean.Contains("BD 3") ||
-                   clean.Contains("DU BI 4") || clean.StartsWith("DB4") || clean.Contains("DB 4") ||
-                   grade.Contains("DU BI");
         }
     }
 }
