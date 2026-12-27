@@ -26,6 +26,7 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly IDriveLogUploadService? _driveLogUploadService;
         private readonly IRestoredDriveLogService? _restoredDriveLogService;
         private readonly ILocalMediaMigrationService? _localMediaMigrationService;
+        private readonly IContainerRamMonitoringService? _containerRamMonitoringService;
         private readonly DriveLogUploadOptions _driveLogOptions;
         private readonly ILogger<LogsController> _logger;
 
@@ -66,7 +67,8 @@ namespace ManagerStudentCaltholic.Controllers
             IDriveLogUploadService? driveLogUploadService = null,
             IRestoredDriveLogService? restoredDriveLogService = null,
             ILocalMediaMigrationService? localMediaMigrationService = null,
-            IOptions<DriveLogUploadOptions>? driveLogOptions = null)
+            IOptions<DriveLogUploadOptions>? driveLogOptions = null,
+            IContainerRamMonitoringService? containerRamMonitoringService = null)
         {
             _env = env;
             _context = context;
@@ -78,6 +80,7 @@ namespace ManagerStudentCaltholic.Controllers
             _restoredDriveLogService = restoredDriveLogService;
             _localMediaMigrationService = localMediaMigrationService;
             _driveLogOptions = driveLogOptions?.Value ?? new DriveLogUploadOptions();
+            _containerRamMonitoringService = containerRamMonitoringService;
         }
 
         /// <summary>
@@ -974,6 +977,19 @@ namespace ManagerStudentCaltholic.Controllers
                 var (restoredCount, restoredMb) = _restoredDriveLogService.GetStorageSummary();
                 health.RestoredTempLogsCount = restoredCount;
                 health.RestoredTempLogsSizeMb = restoredMb;
+            }
+
+            // 4. Thu thập thông số RAM tất cả container (App .NET, Redis, Nginx)
+            if (_containerRamMonitoringService != null)
+            {
+                try
+                {
+                    health.ContainerRam = await _containerRamMonitoringService.GetContainerRamSummaryAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Không thu thập được thông số RAM container.");
+                }
             }
 
             return health;

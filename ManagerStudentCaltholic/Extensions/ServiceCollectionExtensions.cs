@@ -207,6 +207,13 @@ namespace ManagerStudentCaltholic.Extensions
 
             // Bổ sung vào Program.cs (cùng cụm đăng ký dịch vụ trước dòng var app = builder.Build();):
             services.AddSingleton<SystemMetricsCollector>();
+            services.AddOptions<ContainerMonitoringOptions>()
+                    .BindConfiguration(ContainerMonitoringOptions.SectionName);
+            services.AddHttpClient("ContainerMonitoring", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(2);
+            });
+            services.AddSingleton<IContainerRamMonitoringService, ContainerRamMonitoringService>();
             // TASK-INF-08: Tín hiệu gom nhóm & BackgroundService đồng bộ Write-Behind điểm danh QR từ Redis xuống PostgreSQL
             services.AddSingleton<IAttendanceFlushSignal, AttendanceWriteBehindSignal>();
             services.AddHostedService<AttendanceWriteBehindBackgroundService>();

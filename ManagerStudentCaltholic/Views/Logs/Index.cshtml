@@ -233,6 +233,123 @@
         </div>
     </div>
 
+    <!-- HÀNG 1.5: GIÁM SÁT RAM TẤT CẢ CONTAINER (APP .NET • REDIS • NGINX) -->
+    @{
+        var cram = Model.Health.ContainerRam ?? new ManagerStudentCaltholic.Models.ViewModels.ContainerRamSummaryDto();
+        var totalBudgetBarClass = cram.TotalBudgetUsagePercent >= 85
+            ? "bg-danger"
+            : (cram.TotalBudgetUsagePercent >= 70 ? "bg-warning" : "bg-primary");
+    }
+    <div class="card border-0 shadow-sm rounded-4 mb-4 bg-white">
+        <div class="card-header bg-white py-3 border-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h6 class="fw-bold text-dark mb-0">
+                    <i class="bi bi-boxes text-primary me-2"></i>Giám Sát RAM Tất Cả Container (App .NET • Redis • Nginx)
+                </h6>
+                <small class="text-muted">
+                    Tổng RAM đo được: <strong id="containerRamTotal" class="text-dark">@cram.TotalContainersRamMb MB</strong>
+                    / Hạn mức VM: <strong id="containerRamBudget">@cram.HostMemoryBudgetMb MB</strong>
+                    (<span id="containerRamBudgetPct" class="fw-semibold">@cram.TotalBudgetUsagePercent%</span>)
+                    <span id="containerSnapshotBadge" class="badge @(cram.HasFreshHostSnapshot ? "bg-success-subtle text-success border border-success-subtle" : "bg-light text-secondary border") rounded-pill ms-1">
+                        @(cram.HasFreshHostSnapshot ? $"Docker Snapshot: {cram.HostSnapshotCapturedAtVietnam}" : "Native Probes (.NET cgroup + Redis INFO)")
+                    </span>
+                </small>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <div style="width: 140px;" class="d-none d-sm-block">
+                    <div class="progress" style="height: 8px;" title="Tổng RAM container so với hạn mức VM">
+                        <div id="containerTotalBudgetBar"
+                             class="progress-bar @totalBudgetBarClass"
+                             role="progressbar"
+                             style="width: @cram.TotalBudgetUsagePercent.ToString(System.Globalization.CultureInfo.InvariantCulture)%"
+                             aria-valuenow="@cram.TotalBudgetUsagePercent"
+                             aria-valuemin="0"
+                             aria-valuemax="100"></div>
+                    </div>
+                </div>
+                <button type="button"
+                        id="btnRefreshContainers"
+                        class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold"
+                        style="min-height: 30px;"
+                        onclick="refreshSystemHealth(this)">
+                    <i class="bi bi-arrow-clockwise me-1"></i>Đo RAM Containers
+                </button>
+            </div>
+        </div>
+        <div class="card-body pt-0">
+            <div id="containerRamGrid" class="row g-3">
+                @foreach (var item in cram.Containers)
+                {
+                    var barClass = item.StatusLevel == "CRITICAL"
+                        ? "bg-danger"
+                        : (item.StatusLevel == "WARNING" ? "bg-warning" : (item.StatusLevel == "OFFLINE" || item.StatusLevel == "UNCONFIGURED" ? "bg-secondary" : $"bg-{item.AccentColor}"));
+                    var statusBadgeClass = item.StatusLevel switch
+                    {
+                        "CRITICAL" => "bg-danger",
+                        "WARNING" => "bg-warning text-dark",
+                        "OFFLINE" => "bg-secondary",
+                        "UNCONFIGURED" => "bg-light text-secondary border",
+                        _ => "bg-success-subtle text-success border border-success-subtle"
+                    };
+                    var statusText = item.StatusLevel switch
+                    {
+                        "CRITICAL" => "Cảnh báo cao",
+                        "WARNING" => "Chú ý",
+                        "OFFLINE" => "Offline",
+                        "UNCONFIGURED" => "Chưa cấu hình",
+                        _ => "Ổn định"
+                    };
+                    <div class="col-12 col-md-4">
+                        <div class="border rounded-4 p-3 h-100 bg-light-subtle">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="bi @item.IconClass text-@item.AccentColor fs-5"></i>
+                                    <div>
+                                        <div class="fw-bold text-dark small">@item.DisplayName</div>
+                                        <div class="text-muted font-monospace" style="font-size: 0.72rem;">@item.ContainerName</div>
+                                    </div>
+                                </div>
+                                <span class="badge @statusBadgeClass rounded-pill">@statusText</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <div>
+                                    @if (item.IsMeasured)
+                                    {
+                                        <span class="fs-5 fw-bold text-dark">@item.MemoryUsageMb</span>
+                                        <small class="text-muted">MB</small>
+                                        @if (item.MemoryLimitMb > 0)
+                                        {
+                                            <small class="text-muted ms-1">/ @item.MemoryLimitMb MB</small>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="fs-6 fw-semibold text-muted">-- MB</span>
+                                    }
+                                </div>
+                                <span class="small fw-semibold text-dark">
+                                    @(item.IsMeasured && item.MemoryLimitMb > 0 ? $"{item.UsagePercent}%" : item.DataSource)
+                                </span>
+                            </div>
+                            <div class="progress mb-2" style="height: 6px;">
+                                <div class="progress-bar @barClass"
+                                     role="progressbar"
+                                     style="width: @(item.IsMeasured ? item.UsagePercent.ToString(System.Globalization.CultureInfo.InvariantCulture) : "0")%"
+                                     aria-valuenow="@item.UsagePercent"
+                                     aria-valuemin="0"
+                                     aria-valuemax="100"></div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center text-muted" style="font-size: 0.73rem;">
+                                <span class="text-truncate me-2" title="@item.DetailNote">@item.DetailNote</span>
+                                <span class="badge bg-white text-secondary border font-monospace flex-shrink-0">@item.DataSource</span>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
     <!-- HÀNG 2: BIỂU ĐỒ MẬT ĐỘ LOG THEO 24 GIỜ & PHÂN BỔ THEO PHÂN HỆ -->
     <div class="row g-4 mb-4">
         <div class="col-lg-8">
@@ -869,10 +986,12 @@
         async function refreshSystemHealth(btn) {
             const ramBtn = document.getElementById('btnRefreshRam');
             const diskBtn = document.getElementById('btnRefreshDisk');
+            const containersBtn = document.getElementById('btnRefreshContainers');
             const targetBtn = btn || ramBtn;
             setDriveActionBusy(targetBtn, true, 'Đang đo...');
             if (ramBtn && ramBtn !== targetBtn) ramBtn.disabled = true;
             if (diskBtn && diskBtn !== targetBtn) diskBtn.disabled = true;
+            if (containersBtn && containersBtn !== targetBtn) containersBtn.disabled = true;
 
             try {
                 const response = await fetch('/Admin/Logs/HealthStats', {
@@ -959,13 +1078,117 @@
                 }
                 const localLogsEl = document.getElementById('healthLocalLogs');
                 if (localLogsEl) localLogsEl.textContent = `${h.totalLogFilesCount} tệp (${h.totalLogsSizeMb} MB)`;
+
+                // 5. RAM Tất cả Container (App .NET, Redis, Nginx)
+                if (h.containerRam) {
+                    renderContainerRamSummary(h.containerRam);
+                }
             } catch (err) {
                 alert('Không thể làm mới thông số RAM / Bộ nhớ: ' + (err?.message || String(err)));
             } finally {
                 setDriveActionBusy(targetBtn, false);
                 if (ramBtn) ramBtn.disabled = false;
                 if (diskBtn) diskBtn.disabled = false;
+                if (containersBtn) containersBtn.disabled = false;
             }
+        }
+
+        function escapeContainerHtml(val) {
+            return String(val ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function renderContainerRamSummary(cram) {
+            const totalEl = document.getElementById('containerRamTotal');
+            if (totalEl) totalEl.textContent = `${cram.totalContainersRamMb ?? 0} MB`;
+
+            const budgetEl = document.getElementById('containerRamBudget');
+            if (budgetEl) budgetEl.textContent = `${cram.hostMemoryBudgetMb ?? 1024} MB`;
+
+            const pctEl = document.getElementById('containerRamBudgetPct');
+            const totalPct = Math.max(0, Math.min(100, Number(cram.totalBudgetUsagePercent || 0)));
+            if (pctEl) pctEl.textContent = `${totalPct}%`;
+
+            const totalBar = document.getElementById('containerTotalBudgetBar');
+            if (totalBar) {
+                totalBar.style.width = `${totalPct}%`;
+                totalBar.setAttribute('aria-valuenow', totalPct);
+                totalBar.className = `progress-bar ${totalPct >= 85 ? 'bg-danger' : (totalPct >= 70 ? 'bg-warning' : 'bg-primary')}`;
+            }
+
+            const snapBadge = document.getElementById('containerSnapshotBadge');
+            if (snapBadge) {
+                if (cram.hasFreshHostSnapshot) {
+                    snapBadge.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill ms-1';
+                    snapBadge.textContent = `Docker Snapshot: ${cram.hostSnapshotCapturedAtVietnam || ''}`;
+                } else {
+                    snapBadge.className = 'badge bg-light text-secondary border rounded-pill ms-1';
+                    snapBadge.textContent = 'Native Probes (.NET cgroup + Redis INFO)';
+                }
+            }
+
+            const grid = document.getElementById('containerRamGrid');
+            if (!grid || !Array.isArray(cram.containers)) return;
+
+            const statusLabels = {
+                CRITICAL: { text: 'Cảnh báo cao', cls: 'bg-danger' },
+                WARNING: { text: 'Chú ý', cls: 'bg-warning text-dark' },
+                OFFLINE: { text: 'Offline', cls: 'bg-secondary' },
+                UNCONFIGURED: { text: 'Chưa cấu hình', cls: 'bg-light text-secondary border' },
+                HEALTHY: { text: 'Ổn định', cls: 'bg-success-subtle text-success border border-success-subtle' }
+            };
+
+            const allowedColors = new Set(['primary', 'danger', 'success', 'info', 'warning', 'secondary']);
+            grid.innerHTML = cram.containers.map(item => {
+                const statusInfo = statusLabels[item.statusLevel] || statusLabels.HEALTHY;
+                const accent = allowedColors.has(item.accentColor) ? item.accentColor : 'primary';
+                const pct = Math.max(0, Math.min(100, Number(item.usagePercent || 0)));
+                const barCls = item.statusLevel === 'CRITICAL'
+                    ? 'bg-danger'
+                    : (item.statusLevel === 'WARNING'
+                        ? 'bg-warning'
+                        : ((item.statusLevel === 'OFFLINE' || item.statusLevel === 'UNCONFIGURED') ? 'bg-secondary' : `bg-${accent}`));
+
+                const memHtml = item.isMeasured
+                    ? `<span class="fs-5 fw-bold text-dark">${escapeContainerHtml(item.memoryUsageMb)}</span> <small class="text-muted">MB</small>` +
+                      (Number(item.memoryLimitMb) > 0 ? `<small class="text-muted ms-1">/ ${escapeContainerHtml(item.memoryLimitMb)} MB</small>` : '')
+                    : `<span class="fs-6 fw-semibold text-muted">-- MB</span>`;
+
+                const rightLabel = item.isMeasured && Number(item.memoryLimitMb) > 0
+                    ? `${pct}%`
+                    : escapeContainerHtml(item.dataSource);
+
+                return `
+                    <div class="col-12 col-md-4">
+                        <div class="border rounded-4 p-3 h-100 bg-light-subtle">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="bi ${escapeContainerHtml(item.iconClass || 'bi-box-seam')} text-${accent} fs-5"></i>
+                                    <div>
+                                        <div class="fw-bold text-dark small">${escapeContainerHtml(item.displayName)}</div>
+                                        <div class="text-muted font-monospace" style="font-size: 0.72rem;">${escapeContainerHtml(item.containerName)}</div>
+                                    </div>
+                                </div>
+                                <span class="badge ${statusInfo.cls} rounded-pill">${statusInfo.text}</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <div>${memHtml}</div>
+                                <span class="small fw-semibold text-dark">${rightLabel}</span>
+                            </div>
+                            <div class="progress mb-2" style="height: 6px;">
+                                <div class="progress-bar ${barCls}" role="progressbar" style="width: ${item.isMeasured ? pct : 0}%" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"></div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center text-muted" style="font-size: 0.73rem;">
+                                <span class="text-truncate me-2" title="${escapeContainerHtml(item.detailNote)}">${escapeContainerHtml(item.detailNote)}</span>
+                                <span class="badge bg-white text-secondary border font-monospace flex-shrink-0">${escapeContainerHtml(item.dataSource)}</span>
+                            </div>
+                        </div>
+                    </div>`;
+            }).join('');
         }
 
         function formatCountdownMmSs(remainingSec) {
