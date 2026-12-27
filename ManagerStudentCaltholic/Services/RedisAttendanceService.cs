@@ -729,14 +729,20 @@ namespace ManagerStudentCaltholic.Services
 
                     if (latestPayload != null && latestRow != null)
                     {
-                        if (updateMass)
+                        bool revisionUnchanged = latestPayload.Revision == preTxnRevision;
+                        // INV-C3 FIX: Nếu trong lúc đang chạy DB transaction có lượt quét QR song song
+                        // đánh dấu Có mặt (false -> true) trên Redis, tuyệt đối không để bản ghi stale ghi đè thành Vắng.
+                        bool concurrentMassQrScan = !revisionUnchanged && latestRow.AttendedMass && !initialRow.AttendedMass;
+                        bool concurrentClassQrScan = !revisionUnchanged && latestRow.ClassAttended && !initialRow.ClassAttended;
+
+                        if (updateMass && !(concurrentMassQrScan && !finalMassAtt))
                         {
                             latestRow.AttendedMass = finalMassAtt;
                             latestRow.MassStatus = finalMassSt;
                             latestRow.MassCheckInTime = finalMassTime;
                         }
 
-                        if (updateClass)
+                        if (updateClass && !(concurrentClassQrScan && !finalClassAtt))
                         {
                             latestRow.ClassAttended = finalClassAtt;
                             latestRow.ClassStatus = finalClassSt;
@@ -748,7 +754,7 @@ namespace ManagerStudentCaltholic.Services
                             latestRow.Note = finalNote;
                         }
 
-                        if (!studentWasDirtyPreTxn && latestPayload.Revision == preTxnRevision)
+                        if (!studentWasDirtyPreTxn && revisionUnchanged)
                         {
                             latestPayload.DirtyEnrollmentIds?.Remove(request.EnrollmentId);
                             latestPayload.DirtyAuditMetaByEnrollment?.Remove(request.EnrollmentId);
@@ -1058,6 +1064,7 @@ namespace ManagerStudentCaltholic.Services
             }
 
             // Cập nhật Redis ClassSheet an toàn dưới per-class striped lock (không mất lượt quét khi nhiều GLV quét cùng lớp)
+            long scanRevision = 0;
             var sheetLock = GetClassSheetLock(lookupItem.ClassId, todayUtc);
             await sheetLock.WaitAsync();
             try
@@ -1155,6 +1162,7 @@ namespace ManagerStudentCaltholic.Services
                     payload.LastActionType = "QR_SCAN";
                     payload.IsDirty = true;
                     payload.Revision++;
+                    scanRevision = payload.Revision;
 
                     updatedRowSnapshot = CloneRow(targetRow);
                     await _cache.SetAsync(sheetKey, payload, DefaultCacheTtl);
@@ -1223,7 +1231,8 @@ namespace ManagerStudentCaltholic.Services
                         lookupItem.StudentId,
                         lookupItem.EnrollmentId,
                         modifiedBy,
-                        clientIp);
+                        clientIp,
+                        scanRevision);
                 }
             }
 
@@ -1641,6 +1650,34 @@ namespace ManagerStudentCaltholic.Services
                             }
 
                             stillDirty = latestPayload.IsDirty;
+
+                            // INV-C2 FIX: Gỡ khỏi DirtyPartitionsIndex ngay TRONG sheetLock (thứ tự Flush -> Sheet -> Dirty)
+                            // để không bao giờ xóa nhầm lớp vừa có lượt quét QR mới chen vào sau khi nhả sheetLock.
+                            if (!stillDirty)
+                            {
+                                await RemoveCleanClassesFromDirtyIndexAsync(todayUtc, new[] { effectiveClassId });
+                            }
+                        }
+                        else
+                        {
+                            await RemoveCleanClassesFromDirtyIndexAsync(todayUtc, new[] { effectiveClassId });
+                        }
+                    }
+                    finally
+                    {
+                        sheetLock.Release();
+                    }
+                }
+                else
+                {
+                    await sheetLock.WaitAsync();
+                    try
+                    {
+                        var latestPayload = await _cache.GetAsync<RedisClassAttendancePayload>(sheetKey);
+                        stillDirty = latestPayload?.IsDirty == true;
+                        if (!stillDirty)
+                        {
+                            await RemoveCleanClassesFromDirtyIndexAsync(todayUtc, new[] { effectiveClassId });
                         }
                     }
                     finally
@@ -1656,11 +1693,7 @@ namespace ManagerStudentCaltholic.Services
                     await _cache.RemoveAsync(RedisAttendanceKeys.CampaignScanMarker(campId, dto.EnrollmentId, todayUtc));
                 }
 
-                if (!stillDirty)
-                {
-                    await RemoveCleanClassesFromDirtyIndexAsync(todayUtc, new[] { effectiveClassId });
-                }
-                else if (_cache.IsRedisAvailable)
+                if (stillDirty && _cache.IsRedisAvailable)
                 {
                     await MarkClassDirtyAsync(effectiveClassId, todayUtc);
                     _flushSignal.NotifyDirty(todayUtc, effectiveClassId);
@@ -1696,33 +1729,22 @@ namespace ManagerStudentCaltholic.Services
                 if (dirtyClassIds == null || dirtyClassIds.Count == 0)
                     continue;
 
-                var cleanedClassIds = new HashSet<int>();
-
                 foreach (var classId in dirtyClassIds.ToList())
                 {
                     try
                     {
-                        var (affected, stillDirty) = await FlushSingleClassByIdAsync(classId, dt);
+                        // INV-C2 FIX: FlushSingleClassByIdAsync đã gỡ classId sạch khỏi DirtyPartitionsIndex ngay trong sheetLock.
+                        var (affected, _) = await FlushSingleClassByIdAsync(classId, dt);
                         if (affected > 0)
                         {
                             recordsUpserted += affected;
                             classesSynced++;
-                        }
-
-                        if (!stillDirty)
-                        {
-                            cleanedClassIds.Add(classId);
                         }
                     }
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "[SyncBackJob] Lỗi khi đồng bộ điểm danh từ Redis về DB cho Lớp ID={ClassId}, Ngày={Date:yyyy-MM-dd}", classId, dt);
                     }
-                }
-
-                if (cleanedClassIds.Count > 0)
-                {
-                    await RemoveCleanClassesFromDirtyIndexAsync(dt, cleanedClassIds);
                 }
             }
 
@@ -1743,12 +1765,7 @@ namespace ManagerStudentCaltholic.Services
             if (classId <= 0) return (0, 0);
 
             var dt = VietnamTimeHelper.NormalizeBusinessDateUtcKind(targetDate);
-            var (affected, stillDirty) = await FlushSingleClassByIdAsync(classId, dt);
-
-            if (!stillDirty)
-            {
-                await RemoveCleanClassesFromDirtyIndexAsync(dt, new[] { classId });
-            }
+            var (affected, _) = await FlushSingleClassByIdAsync(classId, dt);
 
             return (affected > 0 ? 1 : 0, affected);
         }
@@ -1770,22 +1787,17 @@ namespace ManagerStudentCaltholic.Services
             foreach (var group in groupedByDate)
             {
                 var dt = group.Key;
-                var cleanedClassIds = new HashSet<int>();
 
                 foreach (var (classId, _) in group)
                 {
                     try
                     {
-                        var (affected, stillDirty) = await FlushSingleClassByIdAsync(classId, dt);
+                        // INV-C2 FIX: FlushSingleClassByIdAsync đã gỡ classId sạch khỏi DirtyPartitionsIndex ngay trong sheetLock.
+                        var (affected, _) = await FlushSingleClassByIdAsync(classId, dt);
                         if (affected > 0)
                         {
                             recordsUpserted += affected;
                             classesSynced++;
-                        }
-
-                        if (!stillDirty)
-                        {
-                            cleanedClassIds.Add(classId);
                         }
                     }
                     catch (Exception ex)
@@ -1794,11 +1806,6 @@ namespace ManagerStudentCaltholic.Services
                             "[SyncPartitions] Lỗi đồng bộ điểm danh cho Lớp ID={ClassId}, Ngày={Date:yyyy-MM-dd}",
                             classId, dt);
                     }
-                }
-
-                if (cleanedClassIds.Count > 0)
-                {
-                    await RemoveCleanClassesFromDirtyIndexAsync(dt, cleanedClassIds);
                 }
             }
 
@@ -2289,7 +2296,8 @@ namespace ManagerStudentCaltholic.Services
             long studentId,
             long enrollmentId,
             string modifiedBy,
-            string? clientIp)
+            string? clientIp,
+            long expectedRevision)
         {
             var rows = persistAttendance && rowSnapshot != null
                 ? new List<StudentAttendanceRowItem> { rowSnapshot }
@@ -2340,7 +2348,8 @@ namespace ManagerStudentCaltholic.Services
                 try
                 {
                     var latestPayload = await _cache.GetAsync<RedisClassAttendancePayload>(sheetKey);
-                    if (latestPayload != null)
+                    // INV-C4 FIX: Chỉ gỡ cờ Dirty nếu Revision chưa tăng trong lúc đang ghi DB (không xóa nhầm lượt quét mới song song).
+                    if (latestPayload != null && latestPayload.Revision == expectedRevision)
                     {
                         latestPayload.DirtyEnrollmentIds?.Remove(enrollmentId);
                         latestPayload.DirtyAuditMetaByEnrollment?.Remove(enrollmentId);
@@ -2356,6 +2365,7 @@ namespace ManagerStudentCaltholic.Services
                             (latestPayload.PendingCampaignCheckIns == null || latestPayload.PendingCampaignCheckIns.Count == 0))
                         {
                             latestPayload.IsDirty = false;
+                            await RemoveCleanClassesFromDirtyIndexAsync(targetDateUtc, new[] { classId });
                         }
 
                         await _cache.SetAsync(sheetKey, latestPayload, DefaultCacheTtl);
@@ -2414,6 +2424,8 @@ namespace ManagerStudentCaltholic.Services
                 var payload = await _cache.GetAsync<RedisClassAttendancePayload>(sheetKey);
                 if (payload == null || !payload.IsDirty || payload.Students.Count == 0)
                 {
+                    // INV-C2 FIX: Chỉ gỡ khỏi DirtyPartitionsIndex ngay trong sheetLock khi xác nhận payload thực sự sạch.
+                    await RemoveCleanClassesFromDirtyIndexAsync(targetDateUtc, new[] { classId });
                     return (0, false);
                 }
 
@@ -2490,6 +2502,9 @@ namespace ManagerStudentCaltholic.Services
                         latestPayload.DirtyAuditMetaByEnrollment = null;
                         latestPayload.PendingCampaignCheckIns = null;
                         await _cache.SetAsync(sheetKey, latestPayload, DefaultCacheTtl);
+                        // INV-C2 FIX: Gỡ khỏi DirtyPartitionsIndex ngay trong sheetLock (sau khi đánh dấu IsDirty = false)
+                        // đảm bảo mọi lượt quét QR kế tiếp vào sheetLock đều sẽ thêm lại DirtyPartitionsIndex sau lệnh gỡ này.
+                        await RemoveCleanClassesFromDirtyIndexAsync(targetDateUtc, new[] { classId });
                         stillDirty = false;
                     }
                     else

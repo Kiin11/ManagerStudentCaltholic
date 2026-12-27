@@ -51,7 +51,19 @@ namespace ManagerStudentCaltholic.Services
             }
 
             var digits = new string(academicYearName.Where(char.IsDigit).ToArray());
-            return digits.Length >= 4 ? digits[^4..] : $"{DateTime.UtcNow.Year % 100:D2}";
+            if (digits.Length >= 4)
+            {
+                return digits[^4..];
+            }
+
+            // INV-R2 FIX: Luôn trả về đúng hậu tố 4 chữ số (YY(YY+1)) kể cả khi tên niên khóa chỉ có 2 chữ số (VD: "NK26" -> "2627")
+            if (digits.Length == 2 && int.TryParse(digits, out int shortYear))
+            {
+                return $"{shortYear % 100:D2}{(shortYear + 1) % 100:D2}";
+            }
+
+            var fallbackYr = DateTime.UtcNow.Year;
+            return $"{(fallbackYr - 1) % 100:D2}{fallbackYr % 100:D2}";
         }
 
         /// <summary>
@@ -72,8 +84,18 @@ namespace ManagerStudentCaltholic.Services
                 return cleanCode;
             }
 
-            // Nếu mã đã có hậu tố năm cũ khác (VD: _2425), cắt hậu tố cũ trước khi gắn hậu tố năm vừa học
-            var baseCode = Regex.Replace(cleanCode, @"_\d{4}$", "");
+            // INV-R2 FIX: Chỉ cắt hậu tố _YYYY nếu 4 chữ số cuối đúng là cặp niên khóa liên tiếp (VD: _2425, _2526)
+            // để không phá hủy hoặc gây va chạm với mã gốc hợp lệ có hậu tố số tùy ý (VD: KT1A_1234).
+            var baseCode = cleanCode;
+            var trailingYearMatch = Regex.Match(cleanCode, @"_(\d{2})(\d{2})$");
+            if (trailingYearMatch.Success &&
+                int.TryParse(trailingYearMatch.Groups[1].Value, out int y1) &&
+                int.TryParse(trailingYearMatch.Groups[2].Value, out int y2) &&
+                ((y1 + 1) % 100) == y2)
+            {
+                baseCode = cleanCode[..^5];
+            }
+
             return $"{baseCode}{suffixToken}";
         }
 

@@ -262,9 +262,10 @@ namespace ManagerStudentCaltholic.Controllers
                     {
                         foreach (var pu in validProbationaryUsers)
                         {
-                            if (pu.LinkedStudent != null && pu.LinkedStudent.StudentCode != pu.Username)
+                            if (pu.LinkedStudent != null &&
+                                !string.Equals(pu.LinkedStudent.StudentCode, pu.Username, StringComparison.OrdinalIgnoreCase))
                             {
-                                pu.LinkedStudent.StudentCode = pu.Username;
+                                pu.LinkedStudent.StudentCode = pu.Username.Trim().ToUpperInvariant();
                             }
                         }
                     }

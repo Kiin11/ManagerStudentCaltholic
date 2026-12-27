@@ -8,6 +8,7 @@ using ManagerStudentCaltholic.Extensions;
 using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.DTOs;
 using ManagerStudentCaltholic.Models.Entities;
+using ManagerStudentCaltholic.Models.Enum;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Http;
@@ -133,7 +134,7 @@ public class BugRegressionPropertyTests
             decimal? result = svc.CalculateSemesterAverage(scores, configs, requireAttendance);
 
             bool hasNegativeWeight = configs.Any(c => c.WeightFactor < 0);
-            var attCols = configs.Where(c => c.ScoreType == GradeConfiguration.ScoreTypeAttendance).ToList();
+            var attCols = configs.Where(c => c.ScoreType == GradeConfiguration.ScoreTypeAttendance && c.WeightFactor > 0).ToList();
             bool missingRequiredAttCol = requireAttendance && attCols.Count == 0;
             bool missingAttScore = attCols.Count > 0 && !attCols.Any(c => scores.TryGetValue(c.Id, out var v) && v.HasValue);
 
@@ -1010,6 +1011,354 @@ public class BugRegressionPropertyTests
             await controller.ToggleStatus(targetUserId);
 
             Assert.Contains(CacheKeys.UserPrincipalState(targetUserId), cache.RemovedKeys);
+        });
+    }
+
+    // =========================================================================
+    // 18. FORMAL INVARIANT REGRESSION SUITE (INV-D1/D2, G2/G3/G4/G6/G7, A1/A3, R1/R2, T1)
+    //     Encodes every disproven counterexample from IMPLICIT-INVARIANTS-FORMAL-ANALYSIS.md
+    //     as an executable property test verifying the invariant now HOLDS.
+    // =========================================================================
+
+    private sealed class NoOpStudentPlacementService : IStudentPlacementService
+    {
+        public Task<int?> DetermineBestClassForNewStudentAsync(int academicYearId, string gradeLevel, string gender) => Task.FromResult<int?>(null);
+        public Task<Dictionary<long, int>> BatchAssignToTargetClassesAsync(List<long> studentIds, int targetYearId, string targetGradeLevel, string? preferredClassPrefix = null)
+            => Task.FromResult(new Dictionary<long, int>());
+    }
+
+    [Fact]
+    public void Property_INV_D1_EnrollmentModel_HasFilteredUniqueIndexOnStudentAndAcademicYear()
+    {
+        using var db = CreateInMemoryContext(nameof(Property_INV_D1_EnrollmentModel_HasFilteredUniqueIndexOnStudentAndAcademicYear));
+        var entityType = db.Model.FindEntityType(typeof(Enrollment));
+        Assert.NotNull(entityType);
+
+        var uniqueIndex = entityType!.GetIndexes().FirstOrDefault(ix =>
+            ix.IsUnique &&
+            ix.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(Enrollment.StudentId), nameof(Enrollment.AcademicYearId) }));
+
+        Assert.NotNull(uniqueIndex);
+        Assert.Contains("IsDeleted", uniqueIndex!.GetFilter() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Property_INV_D2_SyncSaveChanges_EnforcesSoftDeleteAndUppercaseStudentCode()
+    {
+        ForAll(seed: 1023, trials: 20, (rng, trial) =>
+        {
+            using var db = CreateInMemoryContext($"SyncSoftDel_{trial}");
+            string rawCode = $"  kt1a{rng.Next(1, 999):D3}  ";
+            var student = new Student
+            {
+                Id = trial + 1,
+                StudentCode = rawCode,
+                ChristianName = "Maria",
+                FirstName = "Nguyễn",
+                LastName = "An",
+                DateOfBirth = new DateTime(2016, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+            };
+            db.Students.Add(student);
+            db.SaveChanges(); // Synchronous SaveChanges() must normalize StudentCode!
+
+            Assert.Equal(rawCode.Trim().ToUpperInvariant(), student.StudentCode);
+
+            db.Students.Remove(student);
+            db.SaveChanges(); // Synchronous SaveChanges() must convert delete to soft-delete!
+
+            var persisted = db.Students.IgnoreQueryFilters().Single(s => s.Id == student.Id);
+            Assert.True(persisted.IsDeleted);
+            Assert.NotNull(persisted.DeletedAt);
+        });
+    }
+
+    [Fact]
+    public void Property_INV_G2_ZeroWeightAttendanceColumn_CannotSatisfyRequireAttendanceColumn()
+    {
+        var svc = new GradeCalculationService();
+        ForAll(seed: 1024, trials: DefaultTrials, (rng, _) =>
+        {
+            var configs = new List<GradeConfiguration>
+            {
+                new() { Id = 1, ScoreType = GradeConfiguration.ScoreTypeAttendance, WeightFactor = 0, DisplayName = "CC" },
+                new() { Id = 2, ScoreType = "SEMESTER_EXAM", WeightFactor = rng.Next(1, 4), DisplayName = "Thi" }
+            };
+            var scores = new Dictionary<int, decimal?>
+            {
+                [1] = 0.0m,
+                [2] = Math.Round((decimal)(rng.NextDouble() * 10.0), 2)
+            };
+
+            Assert.Null(svc.CalculateSemesterAverage(scores, configs, requireAttendanceColumn: true));
+        });
+    }
+
+    [Fact]
+    public void Property_INV_G3_EvaluateGradeFormula_OutputAlwaysClampedZeroToTen()
+    {
+        var svc = new GradeCalculationService();
+        ForAll(seed: 1025, trials: DefaultTrials, (rng, _) =>
+        {
+            decimal a = Math.Round((decimal)(rng.NextDouble() * 10.0), 2);
+            decimal b = Math.Round((decimal)(rng.NextDouble() * 10.0), 2);
+            var scores = new Dictionary<string, decimal?> { ["A"] = a, ["B"] = b };
+
+            var sum = svc.EvaluateGradeFormula("A + B", scores);
+            var diff = svc.EvaluateGradeFormula("A - B", scores);
+
+            Assert.NotNull(sum);
+            Assert.InRange(sum!.Value, 0m, 10m);
+            Assert.NotNull(diff);
+            Assert.InRange(diff!.Value, 0m, 10m);
+        });
+    }
+
+    [Fact]
+    public void Property_INV_G4_AttendanceHybridFormula_GapTiersRemainMonotonic()
+    {
+        ForAll(seed: 1026, trials: 100, (rng, _) =>
+        {
+            // Deliberately construct tiers WITH GAPS (e.g., excused gap at 3, unexcused gap at 2, mass gap at 4)
+            var formula = AttendanceHybridFormulaDto.CreateParishStandard(weight: 2, includeSundayMass: true);
+            formula.ParishRule!.ClassRule.ExcusedTiers = new List<ClassExcusedTierDto>
+            {
+                new() { MinAbsent = 1, MaxAbsent = 2, Score = 9m },
+                new() { MinAbsent = 4, MaxAbsent = 5, Score = 7m }
+            };
+            formula.ParishRule.ClassRule.UnexcusedTiers = new List<ClassUnexcusedTierDto>
+            {
+                new() { AbsentCount = 1, Score = 8m, RemindedScore = 8.5m },
+                new() { AbsentCount = 3, Score = 4m, RemindedScore = 5m }
+            };
+            formula.ParishRule.SundayMassRule.Tiers = new List<SundayMassTierDto>
+            {
+                new() { MinEffective = 1, MaxEffective = 3, Score = 5m },
+                new() { MinEffective = 5, MaxEffective = 10, Score = 10m }
+            };
+            formula.ParishRule.ThursdayBonusRule.Enabled = false;
+
+            // Monotonically non-increasing in excused absences (0..8)
+            decimal prevExcused = 10m;
+            for (int e = 0; e <= 8; e++)
+            {
+                var r = AttendanceHybridFormulaEngine.Calculate(new StudentAttendanceCountersDto { SundayClassAbsentExcused = e }, formula);
+                decimal sc = r.ClassAttendanceScore!.Value;
+                Assert.True(sc <= prevExcused, $"Excused monotonicity violated at {e}: {prevExcused} -> {sc}");
+                prevExcused = sc;
+            }
+
+            // Monotonically non-increasing in unexcused absences (0..6)
+            decimal prevUnexcused = 10m;
+            for (int u = 0; u <= 6; u++)
+            {
+                var r = AttendanceHybridFormulaEngine.Calculate(new StudentAttendanceCountersDto { SundayClassAbsentUnexcused = u }, formula);
+                decimal sc = r.ClassAttendanceScore!.Value;
+                Assert.True(sc <= prevUnexcused, $"Unexcused monotonicity violated at {u}: {prevUnexcused} -> {sc}");
+                prevUnexcused = sc;
+            }
+
+            // Monotonically non-decreasing in effective Sunday Mass attendance (0..10)
+            decimal prevMass = 0m;
+            for (int linedUp = 0; linedUp <= 10; linedUp++)
+            {
+                var r = AttendanceHybridFormulaEngine.Calculate(new StudentAttendanceCountersDto { SundayMassLinedUp = linedUp }, formula);
+                decimal sc = r.SundayMassAttendanceScore!.Value;
+                Assert.True(sc >= prevMass, $"Sunday mass monotonicity violated at linedUp={linedUp}: {prevMass} -> {sc}");
+                prevMass = sc;
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Property_INV_G6_CrossServiceEvaluationAgreement_AttendanceRateAndSacramentExamMatch()
+    {
+        string[] statuses =
+        {
+            AttendanceStatus.Present,
+            AttendanceStatus.Late,
+            AttendanceStatus.AbsentPermitted,
+            AttendanceStatus.AbsentUnpermitted
+        };
+
+        await ForAllAsync(seed: 1027, trials: 15, async (rng, trial) =>
+        {
+            await using var db = CreateInMemoryContext($"CrossServiceEval_{trial}");
+            var year = new AcademicYear { Id = 1, Name = "2026-2027", StartDate = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc), EndDate = new DateTime(2027, 6, 30, 0, 0, 0, DateTimeKind.Utc), IsCurrent = true };
+            var cls = new ClassRoom { Id = 10, Name = "Rước Lễ 2A", GradeLevel = GradeLevel.RuocLe, AcademicYearId = 1 };
+            var stu = new Student { Id = 100, StudentCode = $"RL2A{trial:D3}", ChristianName = "Maria", FirstName = "Trần", LastName = "An", DateOfBirth = new DateTime(2017, 1, 1, 0, 0, 0, DateTimeKind.Utc), IsActive = true };
+            var enr = new Enrollment { Id = 1000, StudentId = 100, ClassRoomId = 10, AcademicYearId = 1 };
+
+            var cfgHk1 = new GradeConfiguration { Id = 1, AcademicYearId = 1, GradeLevel = GradeLevel.RuocLe, Semester = 1, ScoreType = "SEMESTER_EXAM", DisplayName = "Thi HK1", WeightFactor = 1 };
+            var cfgSac = new GradeConfiguration { Id = 2, AcademicYearId = 1, GradeLevel = GradeLevel.RuocLe, Semester = 2, ScoreType = "SACRAMENT_EXAM", DisplayName = "Khảo hạch", WeightFactor = 0, IsSacramentExam = true };
+
+            db.AcademicYears.Add(year);
+            db.Classes.Add(cls);
+            db.Students.Add(stu);
+            db.Enrollments.Add(enr);
+            db.GradeConfigurations.AddRange(cfgHk1, cfgSac);
+            db.GradeRecords.Add(new GradeRecord { Id = 1, EnrollmentId = 1000, GradeConfigurationId = 1, Score = 8.0m });
+            // Intentionally leave Sacrament Exam NULL on half the trials to verify all 3 services reject missing exam!
+            bool hasSacExam = trial % 2 == 0;
+            if (hasSacExam)
+            {
+                db.GradeRecords.Add(new GradeRecord { Id = 2, EnrollmentId = 1000, GradeConfigurationId = 2, Score = 7.5m });
+            }
+
+            var startSun = new DateTime(2026, 10, 4, 0, 0, 0, DateTimeKind.Utc);
+            for (int w = 0; w < 8; w++)
+            {
+                string mSt = statuses[rng.Next(statuses.Length)];
+                string cSt = statuses[rng.Next(statuses.Length)];
+                db.Attendances.Add(new Attendance
+                {
+                    EnrollmentId = 1000,
+                    AttendanceDate = startSun.AddDays(w * 7),
+                    DayOfWeek = DayOfWeek.Sunday,
+                    AttendedMass = mSt is AttendanceStatus.Present or AttendanceStatus.Late,
+                    MassStatus = mSt,
+                    ClassAttended = cSt is AttendanceStatus.Present or AttendanceStatus.Late,
+                    ClassStatus = cSt
+                });
+            }
+            await db.SaveChangesAsync();
+
+            var gradeSvc = new GradeCalculationService();
+            var classEval = new ClassEvaluationService(db, gradeSvc, NullLogger<ClassEvaluationService>.Instance);
+            var sacEval = new SacramentEvaluationService(db, gradeSvc, NullLogger<SacramentEvaluationService>.Instance);
+            var promoEval = new PromotionEvaluationService(db, gradeSvc, new NoOpStudentPlacementService());
+
+            var sheet = await classEval.BuildEvaluationSheetAsync(10);
+            var sacVm = await sacEval.EvaluateCandidatesAsync(1, GradeLevel.RuocLe, 10, (int)SacramentTypeEnum.FirstCommunion, 5.0m, 80.0, true, 5.0m);
+            var promoList = await promoEval.EvaluateClassEligibilityAsync(10, 1);
+
+            var rClass = Assert.Single(sheet.Students);
+            var rSac = Assert.Single(sacVm.Candidates);
+            var rPromo = Assert.Single(promoList);
+
+            Assert.Equal(rClass.CombinedAttendanceRate, rSac.CombinedAttendanceRate);
+            Assert.Equal(rClass.CombinedAttendanceRate, rPromo.AttendanceRate);
+            Assert.Equal(rClass.YearAvg, rSac.YearAverage);
+            Assert.Equal(rClass.YearAvg, rPromo.YearAverage);
+            Assert.Equal(rClass.IsAutoEligible, rSac.IsSystemEligible);
+            Assert.Equal(rClass.IsAutoEligible, rPromo.IsPromoted);
+
+            if (!hasSacExam)
+            {
+                Assert.False(rClass.IsAutoEligible);
+                Assert.False(rSac.IsSystemEligible);
+                Assert.False(rPromo.IsPromoted);
+            }
+        });
+    }
+
+    [Fact]
+    public void Property_INV_G7_PromotionProgression_MatchesParishGradeStructure()
+    {
+        using var db = CreateInMemoryContext(nameof(Property_INV_G7_PromotionProgression_MatchesParishGradeStructure));
+        var svc = new PromotionEvaluationService(db, new GradeCalculationService(), new NoOpStudentPlacementService());
+
+        Assert.Equal(("Thêm Sức", "Thêm Sức 1", false), svc.ResolveProgressionTarget("Rước Lễ 2A", GradeLevel.RuocLe, null));
+        Assert.Equal(("Bao Đồng", "Bao Đồng 1", false), svc.ResolveProgressionTarget("Thêm Sức 3B", GradeLevel.ThemSuc, null));
+        Assert.Equal(("Dự Bị", "Dự Bị 1", false), svc.ResolveProgressionTarget("Bao Đồng 3A", GradeLevel.BaoDong, null));
+        Assert.Equal((GradeLevel.DuBi, "Dự Bị 3", false), svc.ResolveProgressionTarget("Dự Bị 2A", GradeLevel.DuBi, null));
+        Assert.Equal(("Vào Đời", "Vào Đời", true), svc.ResolveProgressionTarget("Dự Bị 4A", GradeLevel.DuBi, null));
+    }
+
+    [Fact]
+    public async Task Property_INV_A1_BatchDeactivateTeachers_BlocksExecBoardPeerKillAndSelfDeactivation()
+    {
+        await ForAllAsync(seed: 1028, trials: 20, async (rng, trial) =>
+        {
+            await using var db = CreateInMemoryContext($"BatchDeactivate_{trial}");
+            var execCaller = new User { Id = 10, Username = "exec_caller", PasswordHash = "h", FirstName = "A", Role = UserRole.ExecutiveBoard, IsActive = true };
+            var execPeer = new User { Id = 11, Username = "exec_peer", PasswordHash = "h", FirstName = "B", Role = UserRole.ExecutiveBoard, IsActive = true };
+            var adminUser = new User { Id = 12, Username = "admin1", PasswordHash = "h", FirstName = "C", Role = UserRole.Admin, IsActive = true };
+            var teacher = new User { Id = 13, Username = $"glv_{trial}", PasswordHash = "h", FirstName = "D", Role = UserRole.Teacher, IsActive = true };
+            db.Users.AddRange(execCaller, execPeer, adminUser, teacher);
+            await db.SaveChangesAsync();
+
+            var cache = new RecordingCacheService();
+            var controller = new UsersController(db, new PasswordHasherService(), NullLogger<UsersController>.Instance, new NoOpTokenService(), cache)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext { User = BuildPrincipal(execCaller.Id, UserRole.ExecutiveBoard, execCaller.Username) }
+                }
+            };
+
+            await controller.BatchDeactivateTeachers(new BatchDeactivateTeachersRequestDto
+            {
+                UserIds = new List<long> { execCaller.Id, execPeer.Id, adminUser.Id, teacher.Id },
+                Reason = "test"
+            });
+
+            Assert.True((await db.Users.FindAsync(execCaller.Id))!.IsActive);
+            Assert.True((await db.Users.FindAsync(execPeer.Id))!.IsActive);
+            Assert.True((await db.Users.FindAsync(adminUser.Id))!.IsActive);
+            Assert.False((await db.Users.FindAsync(teacher.Id))!.IsActive);
+            Assert.Contains(CacheKeys.UserPrincipalState(teacher.Id), cache.RemovedKeys);
+            Assert.DoesNotContain(CacheKeys.UserPrincipalState(execPeer.Id), cache.RemovedKeys);
+        });
+    }
+
+    [Fact]
+    public async Task Property_INV_R1_And_INV_R2_StudentCodeNeverReusesHistoricalCode_AndSuffixAlwaysFourDigitsInjective()
+    {
+        await using var db = CreateInMemoryContext(nameof(Property_INV_R1_And_INV_R2_StudentCodeNeverReusesHistoricalCode_AndSuffixAlwaysFourDigitsInjective));
+        db.StudentCodeHistories.Add(new StudentCodeHistory
+        {
+            Id = 1,
+            StudentId = 999,
+            SourceAcademicYearId = 1,
+            TargetAcademicYearId = 2,
+            OriginalCode = "TS3A001",
+            ArchivedYearCode = "TS3A001_2526",
+            NewCode = "BD1A001"
+        });
+        await db.SaveChangesAsync();
+
+        var gen = new StudentCodeGenerator(db);
+        var rollover = new StudentCodeRolloverService(db, gen, NullLogger<StudentCodeRolloverService>.Instance);
+
+        // INV-R1: Must skip historical TS3A001 and allocate TS3A002
+        var nextCode = await gen.GenerateOrValidateStudentCodeAsync("Thêm Sức 3A");
+        Assert.Equal("TS3A002", nextCode);
+
+        // INV-R2: BuildAcademicYearSuffix always returns 4 digits; AppendOldYearSuffix preserves non-year _1234
+        string[] yearNames = { "2025-2026", "2026 - 2027", "NK26", "2026", "", "abc" };
+        foreach (var y in yearNames)
+        {
+            var suffix = rollover.BuildAcademicYearSuffix(y);
+            Assert.Matches(@"^\d{4}$", suffix);
+
+            var c1 = rollover.AppendOldYearSuffix("KT1A", y);
+            var c2 = rollover.AppendOldYearSuffix("KT1A_1234", y);
+            Assert.NotEqual(c1, c2);
+            // Idempotent when called twice for same year
+            Assert.Equal(c1, rollover.AppendOldYearSuffix(c1, y));
+        }
+    }
+
+    [Fact]
+    public void Property_INV_T1_NormalizeBusinessDateUtcKind_MatchesVietnamCalendarDayForAllUtcTimestamps()
+    {
+        ForAll(seed: 1029, trials: 200, (rng, _) =>
+        {
+            var baseUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                .AddDays(rng.Next(0, 365))
+                .AddHours(rng.Next(0, 24))
+                .AddMinutes(rng.Next(0, 60))
+                .AddSeconds(rng.Next(1, 60)); // non-midnight UTC timestamp
+
+            var normalized = VietnamTimeHelper.NormalizeBusinessDateUtcKind(baseUtc);
+            var expectedVnDate = VietnamTimeHelper.ToVietnamTime(baseUtc).Date;
+
+            Assert.Equal(DateTimeKind.Utc, normalized.Kind);
+            Assert.Equal(TimeSpan.Zero, normalized.TimeOfDay);
+            Assert.Equal(expectedVnDate, normalized.Date);
+
+            // Idempotence: already-normalized midnight UTC business date must NOT shift again
+            Assert.Equal(normalized, VietnamTimeHelper.NormalizeBusinessDateUtcKind(normalized));
         });
     }
 }

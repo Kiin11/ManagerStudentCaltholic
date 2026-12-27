@@ -144,11 +144,17 @@ namespace ManagerStudentCaltholic.Data
                       .OnDelete(DeleteBehavior.SetNull);
             });
 
-            // Ràng buộc duy nhất: 1 học sinh chỉ xếp vào 1 lớp trong cùng 1 niên khóa
-            modelBuilder.Entity<Enrollment>()
-                    .HasIndex(e => new { e.StudentId, e.ClassRoomId })
-                    .IsUnique()
-                    .HasFilter("\"IsDeleted\" = false");                        
+            // INV-D1 FIX: Ràng buộc duy nhất thực sự theo (StudentId, AcademicYearId) cho bản ghi chưa xóa mềm:
+            // 1 học sinh chỉ được xếp tối đa 1 lớp trong cùng 1 niên khóa.
+            modelBuilder.Entity<Enrollment>(entity =>
+            {
+                entity.HasIndex(e => new { e.StudentId, e.AcademicYearId })
+                      .IsUnique()
+                      .HasDatabaseName("UX_Enrollments_StudentId_AcademicYearId_Active")
+                      .HasFilter("\"IsDeleted\" = false");
+
+                entity.HasIndex(e => new { e.StudentId, e.ClassRoomId });
+            });
 
             modelBuilder.Entity<Attendance>(entity =>
             {
@@ -1164,10 +1170,23 @@ namespace ManagerStudentCaltholic.Data
         }
 
         /// <summary>
-        /// TASK-710: Ghi đè SaveChangesAsync để khi gọi _context.Remove(),
-        /// EF Core tự động chuyển thành Soft Delete (cập nhật IsDeleted = true và DeletedAt)
+        /// TASK-710 & INV-D2 FIX: Ghi đè cả SaveChanges(bool) và SaveChangesAsync(bool, CancellationToken)
+        /// (mọi overload của EF Core đều đi qua 2 phương thức gốc này) để đảm bảo Soft Delete và chuẩn hóa
+        /// StudentCode chữ hoa không bao giờ bị bỏ qua bởi lời gọi đồng bộ hoặc acceptAllChangesOnSuccess.
         /// </summary>
-        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            ApplyEntitySaveConventions();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            ApplyEntitySaveConventions();
+            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private void ApplyEntitySaveConventions()
         {
             foreach (var entry in ChangeTracker.Entries<ISoftDelete>())
             {
@@ -1188,8 +1207,6 @@ namespace ManagerStudentCaltholic.Data
                     studentEntry.Entity.StudentCode = studentEntry.Entity.StudentCode.Trim().ToUpperInvariant();
                 }
             }
-
-            return base.SaveChangesAsync(cancellationToken);
         }
     }
 }

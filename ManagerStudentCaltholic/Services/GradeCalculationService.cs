@@ -51,8 +51,13 @@ namespace ManagerStudentCaltholic.Services
 
                 if (string.Equals(col.ScoreType, GradeConfiguration.ScoreTypeAttendance, StringComparison.OrdinalIgnoreCase))
                 {
-                    hasAnyAttendanceCol = true;
-                    if (hasScore) hasAttendanceScore = true;
+                    // INV-G2 FIX: Chỉ tính cột Chuyên cần có WeightFactor > 0 để tránh cột trọng số 0
+                    // vượt qua requireAttendanceColumn=true mà không đóng góp vào ĐTB.
+                    if (col.WeightFactor > 0)
+                    {
+                        hasAnyAttendanceCol = true;
+                        if (hasScore) hasAttendanceScore = true;
+                    }
                 }
 
                 if (hasScore && col.WeightFactor > 0)
@@ -159,7 +164,9 @@ namespace ManagerStudentCaltholic.Services
                 if (double.IsNaN(numericResult) || double.IsInfinity(numericResult))
                     return null;
 
-                return Math.Round(Convert.ToDecimal(numericResult), 2, MidpointRounding.AwayFromZero);
+                // INV-G3 FIX: Chặn biên [0, 10] cho kết quả công thức động NCalc để tránh ĐTB ngoài thang 10
+                decimal clamped = Math.Clamp(Convert.ToDecimal(numericResult), 0m, 10m);
+                return Math.Round(clamped, 2, MidpointRounding.AwayFromZero);
             }
             catch
             {

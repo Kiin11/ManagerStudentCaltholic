@@ -127,17 +127,39 @@ namespace ManagerStudentCaltholic.Services
                 .Select(s => s.StudentCode)
                 .ToListAsync();
 
+            // INV-R1 FIX: Tính cả mã lịch sử trong StudentCodeHistories để học sinh mới
+            // không bao giờ được cấp trùng mã thẻ cũ của học sinh đã lên lớp (chống quét nhầm học sinh).
+            var historicalCodes = await _context.StudentCodeHistories
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(h => h.OriginalCode.ToUpper().StartsWith(prefix) ||
+                            h.ArchivedYearCode.ToUpper().StartsWith(prefix))
+                .Select(h => new { h.OriginalCode, h.ArchivedYearCode })
+                .ToListAsync();
+
             // Chỉ lấy những mã có phần đuôi sau prefix hoàn toàn là chữ số (tránh nhầm RL2 với RL2A)
             var seqRegex = new Regex($"^{Regex.Escape(prefix)}(\\d+)$", RegexOptions.IgnoreCase);
             int maxSeq = 0;
 
-            foreach (var code in existingCodes)
+            void ScanCode(string? rawCode)
             {
-                var match = seqRegex.Match(code.Trim());
+                if (string.IsNullOrWhiteSpace(rawCode)) return;
+                var match = seqRegex.Match(rawCode.Trim());
                 if (match.Success && int.TryParse(match.Groups[1].Value, out int seq) && seq > maxSeq)
                 {
                     maxSeq = seq;
                 }
+            }
+
+            foreach (var code in existingCodes)
+            {
+                ScanCode(code);
+            }
+
+            foreach (var hist in historicalCodes)
+            {
+                ScanCode(hist.OriginalCode);
+                ScanCode(hist.ArchivedYearCode);
             }
 
             return $"{prefix}{(maxSeq + 1):D3}";

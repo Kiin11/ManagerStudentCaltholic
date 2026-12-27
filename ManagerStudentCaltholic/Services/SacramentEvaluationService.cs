@@ -138,29 +138,15 @@ namespace ManagerStudentCaltholic.Services
             var savedItemDict = loadedBatch?.Items.ToDictionary(i => i.StudentId, i => i)
                                 ?? new Dictionary<long, SacramentApprovalItem>();
 
-            // Tính tổng số buổi Lễ Chúa Nhật và Giờ Học theo từng lớp (dùng ToLookup tránh quét O(N*M))
+            // INV-G6 FIX: Dùng chung AttendanceRateCalculator cho tổng số buổi theo từng lớp
             var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
 
             var attendancesByClass = enrollments
                 .GroupBy(e => e.ClassRoomId)
                 .ToDictionary(
                     g => g.Key,
-                    g =>
-                    {
-                        var sunDates = new HashSet<DateTime>();
-                        var clsDates = new HashSet<DateTime>();
-                        foreach (var enr in g)
-                        {
-                            foreach (var a in attendancesByEnrollment[enr.Id])
-                            {
-                                if (a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                                    sunDates.Add(a.AttendanceDate.Date);
-                                if (a.ClassAttended || (a.DayOfWeek == DayOfWeek.Sunday && a.ClassStatus != AttendanceStatus.AbsentUnpermitted))
-                                    clsDates.Add(a.AttendanceDate.Date);
-                            }
-                        }
-                        return (SunMassDays: sunDates.Count, ClassDays: clsDates.Count);
-                    });
+                    g => AttendanceRateCalculator.ComputeClassSessionTotals(
+                        g.SelectMany(enr => attendancesByEnrollment[enr.Id])));
 
             var candidateRows = new List<StudentSacramentEvalRowDto>(enrollments.Count);
             int seqIndex = 1;
@@ -206,41 +192,11 @@ namespace ManagerStudentCaltholic.Services
                     }
                 }
 
-                // Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý (O(1) lookup thay vì quét toàn bộ list attendances)
+                // INV-G6 FIX: Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý thống nhất qua AttendanceRateCalculator
                 var stuAtts = attendancesByEnrollment[e.Id];
                 var sessionTotals = attendancesByClass.TryGetValue(e.ClassRoomId, out var totals) ? totals : (SunMassDays: 0, ClassDays: 0);
-
-                int sunPresent = 0, sunLate = 0, clsPresent = 0, clsLate = 0, stuSundayCount = 0;
-                foreach (var a in stuAtts)
-                {
-                    if (a.DayOfWeek == DayOfWeek.Sunday)
-                    {
-                        stuSundayCount++;
-                        if (a.AttendedMass)
-                        {
-                            if (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp) sunPresent++;
-                            else if (a.MassStatus == AttendanceStatus.Late) sunLate++;
-                        }
-                    }
-                    if (a.ClassAttended)
-                    {
-                        if (a.ClassStatus == AttendanceStatus.Present || a.ClassStatus == AttendanceStatus.LinedUp) clsPresent++;
-                        else if (a.ClassStatus == AttendanceStatus.Late) clsLate++;
-                    }
-                }
-
-                int massDenominator = sessionTotals.SunMassDays > 0 ? sessionTotals.SunMassDays : stuSundayCount;
-                int classDenominator = sessionTotals.ClassDays > 0 ? sessionTotals.ClassDays : stuSundayCount;
-
-                double massRate = massDenominator > 0
-                    ? Math.Min(100.0, Math.Round(((sunPresent + sunLate * 0.8) / massDenominator) * 100.0, 1))
-                    : 100.0;
-
-                double classRate = classDenominator > 0
-                    ? Math.Min(100.0, Math.Round(((clsPresent + clsLate * 0.8) / classDenominator) * 100.0, 1))
-                    : 100.0;
-
-                double combinedRate = Math.Round((massRate + classRate) / 2.0, 1);
+                var (massRate, classRate, combinedRate) = AttendanceRateCalculator.ComputeStudentRates(
+                    stuAtts, sessionTotals.SunMassDays, sessionTotals.ClassDays);
 
                 var (academicRank, _) = _gradeService.EvaluateStudent(yearAvg, combinedRate, e.ClassRoom.GradeLevel, 0);
 

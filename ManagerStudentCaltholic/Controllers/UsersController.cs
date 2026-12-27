@@ -222,12 +222,12 @@ namespace ManagerStudentCaltholic.Controllers
                         var oldCode = linkedStudent.StudentCode;
                         SyncStudentFieldsToUser(linkedStudent, newUser);
 
-                        if (newUser.Role == UserRole.Teacher)
+                        if (newUser.Role == UserRole.Teacher || newUser.Role == UserRole.ExecutiveBoard)
                         {
                             if (!AgeValidationHelper.IsAtLeastAge(linkedStudent.DateOfBirth, VietnamTimeHelper.Today, 18))
                             {
                                 int currentAge = AgeValidationHelper.CalculateAgeAtDate(linkedStudent.DateOfBirth, VietnamTimeHelper.Today);
-                                conflictMessage = $"Học viên '{linkedStudent.StudentCode}' mới {currentAge} tuổi, chưa đủ 18 tuổi để tạo tài khoản Giáo lý viên chính thức.";
+                                conflictMessage = $"Học viên '{linkedStudent.StudentCode}' mới {currentAge} tuổi, chưa đủ 18 tuổi để tạo tài khoản Giáo lý viên / Ban Điều Hành.";
                                 return;
                             }
 
@@ -388,6 +388,12 @@ namespace ManagerStudentCaltholic.Controllers
 
             var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
             await _tokenService.RevokeAllUserTokensAsync(user.Id, clientIp, "REVOKED_ON_ADMIN_RESET_PASSWORD");
+
+            // INV-A3 FIX: Xóa ngay bộ đệm trạng thái xác thực phiên của người dùng sau khi đặt lại mật khẩu
+            if (_cache != null)
+            {
+                await _cache.RemoveAsync(CacheKeys.UserPrincipalState(user.Id));
+            }
 
             _logger.LogInformation("Mật khẩu tài khoản ID {UserId} ({Username}) đã được đặt lại bởi {CurrentUser}",
                 user.Id, user.Username, User.Identity?.Name);
@@ -1065,9 +1071,14 @@ namespace ManagerStudentCaltholic.Controllers
                         .Where(u => request.UserIds.Contains(u.Id) && u.IsActive)
                         .ToListAsync();
 
-                    // Chặn vô hiệu hóa nhầm tài khoản Admin hoặc Cha Tuyên Úy
+                    // INV-A1 FIX (SEC-03): Đồng bộ quy tắc thẩm quyền giống ToggleStatus —
+                    // chặn tự vô hiệu hóa chính mình và chặn ExecutiveBoard vô hiệu hóa Admin / Cha Tuyên Úy / ExecutiveBoard ngang cấp.
+                    long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var operatorUserId);
+                    var operatorUsername = User.Identity?.Name;
                     usersToDeactivate = usersToDeactivate
-                        .Where(u => u.Role != UserRole.Admin && u.Role != UserRole.SpiritualDirector)
+                        .Where(u => u.Id != operatorUserId &&
+                                    !string.Equals(u.Username, operatorUsername, StringComparison.OrdinalIgnoreCase) &&
+                                    CanManageTargetRole(u.Role))
                         .ToList();
 
                     foreach (var user in usersToDeactivate)

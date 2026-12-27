@@ -68,7 +68,8 @@ namespace ManagerStudentCaltholic.Services
 
             string grade = currentGradeLevel.Trim();
 
-            // Quy tắc chuyển cấp chuẩn giữa các khối Giáo lý Công giáo
+            // INV-G7 FIX: Quy tắc chuyển cấp đồng bộ với sơ đồ Giáo lý Giáo xứ Phú Trung & ClassEvaluationService:
+            // Khai Tâm (1..2) -> Rước Lễ (1..2) -> Thêm Sức (1..3) -> Bao Đồng (1..3) -> Dự Bị (1..4) -> Vào Đời
             if (grade.Contains("Khai Tâm", StringComparison.OrdinalIgnoreCase))
             {
                 if (levelNum < 2)
@@ -78,7 +79,7 @@ namespace ManagerStudentCaltholic.Services
 
             if (grade.Contains("Rước Lễ", StringComparison.OrdinalIgnoreCase))
             {
-                if (levelNum < 3)
+                if (levelNum < 2)
                     return (grade, $"Rước Lễ {levelNum + 1}", false);
                 return (configuredNextGrade ?? "Thêm Sức", "Thêm Sức 1", false);
             }
@@ -92,9 +93,15 @@ namespace ManagerStudentCaltholic.Services
 
             if (grade.Contains("Bao Đồng", StringComparison.OrdinalIgnoreCase))
             {
-                if (levelNum < 4)
+                if (levelNum < 3)
                     return (grade, $"Bao Đồng {levelNum + 1}", false);
-                // Bao Đồng năm cuối -> Hoàn thành chương trình / Vào Đời
+                return (configuredNextGrade ?? "Dự Bị", "Dự Bị 1", false);
+            }
+
+            if (grade.Contains("Dự Bị", StringComparison.OrdinalIgnoreCase))
+            {
+                if (levelNum < 4)
+                    return (grade, $"Dự Bị {levelNum + 1}", false);
                 return ("Vào Đời", "Vào Đời", true);
             }
 
@@ -149,12 +156,7 @@ namespace ManagerStudentCaltholic.Services
                 .AsNoTracking()
                 .ToListAsync();
 
-            var totalMassSessions = attendances.Select(a => a.AttendanceDate.Date).Distinct().Count();
-            var totalClassSessions = attendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Sunday)
-                .Select(a => a.AttendanceDate.Date)
-                .Distinct()
-                .Count();
+            var (classSunMassDays, classClassDays) = AttendanceRateCalculator.ComputeClassSessionTotals(attendances);
 
             // Kiểm tra những học sinh nào đã được xếp lớp ở niên khóa mới (tránh kết chuyển trùng)
             var existingTargetEnrollments = await _context.Enrollments
@@ -191,40 +193,10 @@ namespace ManagerStudentCaltholic.Services
                 var sem2Avg = _gradeService.CalculateSemesterAverage(hk2Dict, hk2Configs);
                 var yearAvg = _gradeService.CalculateYearAverage(sem1Avg, sem2Avg);
 
-                // Tính % chuyên cần kết hợp (Lễ + Học Giáo lý) bằng O(1) lookup
+                // INV-G6 FIX: Tính % chuyên cần kết hợp thống nhất qua AttendanceRateCalculator
                 var studentAtts = attendancesByEnrollment[e.Id];
-                double attRate = 100.0;
-                if (totalMassSessions > 0 || totalClassSessions > 0)
-                {
-                    int classPresent = 0, massPresent = 0;
-                    foreach (var a in studentAtts)
-                    {
-                        if (a.DayOfWeek == DayOfWeek.Sunday &&
-                            ((a.ClassAttended && (a.ClassStatus == AttendanceStatus.Present ||
-                                                  a.ClassStatus == AttendanceStatus.Late ||
-                                                  a.ClassStatus == AttendanceStatus.LinedUp)) ||
-                             a.ClassStatus == AttendanceStatus.AbsentPermitted))
-                        {
-                            classPresent++;
-                        }
-
-                        if ((a.AttendedMass && (a.MassStatus == AttendanceStatus.Present ||
-                                                a.MassStatus == AttendanceStatus.Late ||
-                                                a.MassStatus == AttendanceStatus.LinedUp)) ||
-                            a.MassStatus == AttendanceStatus.AbsentPermitted)
-                        {
-                            massPresent++;
-                        }
-                    }
-
-                    double classRate = totalClassSessions > 0
-                        ? Math.Min(100.0, (classPresent / (double)totalClassSessions) * 100.0)
-                        : 100.0;
-                    double massRate = totalMassSessions > 0
-                        ? Math.Min(100.0, (massPresent / (double)totalMassSessions) * 100.0)
-                        : 100.0;
-                    attRate = Math.Round((classRate + massRate) / 2.0, 1);
-                }
+                var (_, _, attRate) = AttendanceRateCalculator.ComputeStudentRates(
+                    studentAtts, classSunMassDays, classClassDays);
 
                 // Kiểm tra điểm thi khảo hạch Bí tích (nếu lớp có cột IsSacramentExam)
                 decimal? sacramentScore = null;

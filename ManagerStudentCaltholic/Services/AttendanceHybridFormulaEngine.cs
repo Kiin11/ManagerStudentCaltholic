@@ -509,6 +509,17 @@ namespace ManagerStudentCaltholic.Services
                 return Math.Clamp(highest.Score - (extra * cr.ExtraExcusedPenaltyPerSession), 0m, 10m);
             }
 
+            // INV-G4 FIX: Bảo toàn tính đơn điệu giảm khi khoảng cấu hình có lỗ hổng (gap) —
+            // rơi về bậc gần nhất phía dưới thay vì nhảy ngược lên baseScore (10.0).
+            var nearestLower = tiers
+                .Where(t => t.MaxAbsent < excusedCount)
+                .OrderByDescending(t => t.MaxAbsent)
+                .FirstOrDefault();
+            if (nearestLower != null)
+            {
+                return Math.Clamp(nearestLower.Score, 0m, 10m);
+            }
+
             return baseScore;
         }
 
@@ -535,6 +546,17 @@ namespace ManagerStudentCaltholic.Services
                 return Math.Clamp(anchor - (extra * cr.ExtraUnexcusedPenaltyPerSession), 0m, 10m);
             }
 
+            // INV-G4 FIX: Bảo toàn tính đơn điệu giảm khi danh sách UnexcusedTiers bị khuyết số buổi ở giữa.
+            var nearestLower = tiers
+                .Where(t => t.AbsentCount < unexcusedCount)
+                .OrderByDescending(t => t.AbsentCount)
+                .FirstOrDefault();
+            if (nearestLower != null)
+            {
+                decimal anchor = remindedOnTime ? nearestLower.RemindedScore : nearestLower.Score;
+                return Math.Clamp(anchor, 0m, 10m);
+            }
+
             return baseScore;
         }
 
@@ -548,6 +570,17 @@ namespace ManagerStudentCaltholic.Services
 
             var highest = tiers.OrderByDescending(t => t.MaxEffective).First();
             if (effectiveSessions > highest.MaxEffective) return Math.Clamp(highest.Score, 0m, 10m);
+
+            // INV-G4 FIX: Bảo toàn tính đơn điệu tăng khi danh sách bậc Lễ CN bị khuyết khoảng ở giữa —
+            // rơi về bậc gần nhất phía dưới thay vì rớt thẳng về 0.0.
+            var nearestLower = tiers
+                .Where(t => t.MaxEffective < effectiveSessions)
+                .OrderByDescending(t => t.MaxEffective)
+                .FirstOrDefault();
+            if (nearestLower != null)
+            {
+                return Math.Clamp(nearestLower.Score, 0m, 10m);
+            }
 
             return 0m;
         }
