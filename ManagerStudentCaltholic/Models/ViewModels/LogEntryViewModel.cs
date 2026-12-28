@@ -120,17 +120,10 @@ namespace ManagerStudentCaltholic.Models.ViewModels
 
     public class SystemLogsViewModel
     {
-        public const string Last7DaysFileKey = "__LAST_7_DAYS__";
-
         // Bộ lọc tìm kiếm
         public List<string> AvailableLogFiles { get; set; } = new();
-        public string SelectedFile { get; set; } = Last7DaysFileKey;
+        public string SelectedFile { get; set; } = string.Empty;
         public string SelectedSource { get; set; } = "local"; // "local" | "restored"
-        public bool IsWeeklyView =>
-            string.Equals(SelectedSource, "local", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(SelectedFile, Last7DaysFileKey, StringComparison.OrdinalIgnoreCase);
-        public int MatchedWeeklyFilesCount { get; set; }
-        public string WeeklyRangeDisplay { get; set; } = string.Empty;
         public RestoredDriveLogItemDto? ActiveRestoredLog { get; set; }
         public string LevelFilter { get; set; } = "ALL";
         public string ModuleFilter { get; set; } = "ALL";

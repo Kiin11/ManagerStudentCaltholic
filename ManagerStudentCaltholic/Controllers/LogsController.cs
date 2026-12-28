@@ -1,5 +1,4 @@
 ﻿using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ManagerStudentCaltholic.Data;
@@ -32,12 +31,7 @@ namespace ManagerStudentCaltholic.Controllers
 
         private const long MaxLogTailBytes = 5L * 1024 * 1024; // 5 MB tail read cap for 1 GiB VM safety
         private const int MaxParsedLogEntries = 5000;
-        private const long MaxWeeklyPerFileTailBytes = 2L * 1024 * 1024; // 2 MB tail cap per file in 7-day view
-        private const int MaxWeeklyEntriesPerFile = 2000;
-        private const int WeeklyWindowDays = 7;
         private const int MaxExceptionChars = 64 * 1024;
-
-        private static readonly Regex LogFileDateRegex = new(@"(\d{4})(\d{2})(\d{2})", RegexOptions.Compiled);
 
         // Regex bóc tách chuẩn dòng Header của Serilog
         private static readonly Regex LogHeaderRegex = new(
@@ -154,17 +148,12 @@ namespace ManagerStudentCaltholic.Controllers
             var files = logFileInfos.Select(f => f.Name).ToList();
             double totalLogsMb = Math.Round(logFileInfos.Sum(f => f.Length) / (1024.0 * 1024.0), 2);
             var activeRestoredLogs = _restoredDriveLogService?.GetActiveRestoredLogs() ?? new List<RestoredDriveLogItemDto>();
-            var todayVn = VietnamTimeHelper.Today;
-            var weekStartVn = todayVn.AddDays(-(WeeklyWindowDays - 1));
-            var weeklyFiles = SelectWeeklyLogFiles(logFileInfos, weekStartVn, todayVn);
 
             var model = new SystemLogsViewModel
             {
                 AvailableLogFiles = files,
                 RestoredDriveLogs = activeRestoredLogs,
                 SelectedSource = "local",
-                MatchedWeeklyFilesCount = weeklyFiles.Count,
-                WeeklyRangeDisplay = $"{weekStartVn:dd/MM/yyyy} – {todayVn:dd/MM/yyyy}",
                 LocalRetentionDays = Math.Max(1, _driveLogOptions.LocalRetentionDays),
                 LevelFilter = string.IsNullOrWhiteSpace(level) ? "ALL" : level.Trim().ToUpperInvariant(),
                 ModuleFilter = string.IsNullOrWhiteSpace(module) ? "ALL" : module.Trim().ToUpperInvariant(),
@@ -203,63 +192,28 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            List<LogEntryItem> allEntries;
-            if (!string.IsNullOrEmpty(fullPath))
+            if (string.IsNullOrEmpty(fullPath))
             {
-                model.SelectedFile = safeFileName;
-                allEntries = await ParseLogFileEntriesAsync(fullPath, MaxLogTailBytes, MaxParsedLogEntries, HttpContext.RequestAborted);
-            }
-            else
-            {
-                bool isWeeklyRequest = !isRestoredRequest &&
-                    (string.IsNullOrWhiteSpace(fileName) ||
-                     string.Equals(fileName.Trim(), SystemLogsViewModel.Last7DaysFileKey, StringComparison.OrdinalIgnoreCase));
+                var requestedFile = (!isRestoredRequest && !string.IsNullOrEmpty(fileName))
+                    ? fileName
+                    : files.FirstOrDefault();
 
-                if (isWeeklyRequest)
+                if (string.IsNullOrEmpty(requestedFile))
                 {
-                    model.SelectedFile = SystemLogsViewModel.Last7DaysFileKey;
-                    allEntries = new List<LogEntryItem>();
-
-                    foreach (var weeklyFile in weeklyFiles)
-                    {
-                        var fileEntries = await ParseLogFileEntriesAsync(
-                            weeklyFile.FullName,
-                            MaxWeeklyPerFileTailBytes,
-                            MaxWeeklyEntriesPerFile,
-                            HttpContext.RequestAborted);
-                        allEntries.AddRange(fileEntries);
-                    }
-
-                    if (weeklyFiles.Count > 1 && allEntries.Count > 1)
-                    {
-                        allEntries = allEntries
-                            .OrderBy(e => e.Timestamp ?? DateTime.MinValue)
-                            .ToList();
-                    }
+                    model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
+                    return View(model);
                 }
-                else
+
+                if (!TryGetSafeLogPath(requestedFile, out fullPath, out safeFileName))
                 {
-                    var requestedFile = (!isRestoredRequest && !string.IsNullOrEmpty(fileName))
-                        ? fileName
-                        : files.FirstOrDefault();
-
-                    if (string.IsNullOrEmpty(requestedFile))
-                    {
-                        model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
-                        return View(model);
-                    }
-
-                    if (!TryGetSafeLogPath(requestedFile, out fullPath, out safeFileName))
-                    {
-                        _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
-                            fileName, User.Identity?.Name);
-                        return BadRequest("Tên tệp nhật ký không hợp lệ.");
-                    }
-
-                    model.SelectedFile = safeFileName;
-                    allEntries = await ParseLogFileEntriesAsync(fullPath, MaxLogTailBytes, MaxParsedLogEntries, HttpContext.RequestAborted);
+                    _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
+                        fileName, User.Identity?.Name);
+                    return BadRequest("Tên tệp nhật ký không hợp lệ.");
                 }
             }
+
+            model.SelectedFile = safeFileName;
+            var allEntries = await ParseLogFileEntriesAsync(fullPath, HttpContext.RequestAborted);
 
             model.TotalLines = allEntries.Count;
 
@@ -665,58 +619,9 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         #region Helpers Phân tích Structured Log & Kiểm tra Sức khỏe Hạ tầng
-        private static List<FileInfo> SelectWeeklyLogFiles(List<FileInfo> logFileInfos, DateTime weekStartVn, DateTime todayVn)
+        private async Task<List<LogEntryItem>> ParseLogFileEntriesAsync(string fullPath, CancellationToken ct = default)
         {
-            var candidates = logFileInfos
-                .Select(f => new { File = f, DateVn = ResolveLogFileDateVn(f) })
-                .Where(x => x.DateVn >= weekStartVn && x.DateVn <= todayVn)
-                .ToList();
-
-            var datesWithGeneralLog = candidates
-                .Where(x => x.File.Name.StartsWith("parish-log-", StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.DateVn)
-                .ToHashSet();
-
-            return candidates
-                .Where(x => !(x.File.Name.StartsWith("parish-errors-", StringComparison.OrdinalIgnoreCase) &&
-                              datesWithGeneralLog.Contains(x.DateVn)))
-                .OrderBy(x => x.DateVn)
-                .ThenBy(x => x.File.LastWriteTimeUtc)
-                .ThenBy(x => x.File.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(x => x.File)
-                .ToList();
-        }
-
-        private static DateTime ResolveLogFileDateVn(FileInfo fileInfo)
-        {
-            var matches = LogFileDateRegex.Matches(fileInfo.Name);
-            foreach (Match match in matches)
-            {
-                if (!match.Success) continue;
-
-                if (int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int year)
-                    && int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int month)
-                    && int.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int day)
-                    && year is >= 2000 and <= 2100
-                    && month is >= 1 and <= 12
-                    && day >= 1
-                    && day <= DateTime.DaysInMonth(year, month))
-                {
-                    return new DateTime(year, month, day);
-                }
-            }
-
-            var lastWriteUtc = DateTime.SpecifyKind(fileInfo.LastWriteTimeUtc, DateTimeKind.Utc);
-            return VietnamTimeHelper.ToVietnamTime(lastWriteUtc).Date;
-        }
-
-        private async Task<List<LogEntryItem>> ParseLogFileEntriesAsync(
-            string fullPath,
-            long maxTailBytes = MaxLogTailBytes,
-            int maxEntries = MaxParsedLogEntries,
-            CancellationToken ct = default)
-        {
-            var entries = new Queue<LogEntryItem>(Math.Min(256, maxEntries));
+            var entries = new Queue<LogEntryItem>(Math.Min(256, MaxParsedLogEntries));
             int idx = 1;
 
             await using var stream = new FileStream(
@@ -727,10 +632,10 @@ namespace ManagerStudentCaltholic.Controllers
                 bufferSize: 65536,
                 options: FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-            bool seekedTail = stream.Length > maxTailBytes;
+            bool seekedTail = stream.Length > MaxLogTailBytes;
             if (seekedTail)
             {
-                stream.Seek(-maxTailBytes, SeekOrigin.End);
+                stream.Seek(-MaxLogTailBytes, SeekOrigin.End);
             }
 
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: !seekedTail);
@@ -759,7 +664,7 @@ namespace ManagerStudentCaltholic.Controllers
                 exceptionTruncated = false;
                 EnrichLogEntryMetadata(currentEntry);
 
-                if (entries.Count >= maxEntries)
+                if (entries.Count >= MaxParsedLogEntries)
                 {
                     entries.Dequeue();
                 }
