@@ -1,10 +1,50 @@
-﻿@using System.Security.Claims
+@using System.Security.Claims
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Interface.Services
+@using ManagerStudentCaltholic.Services
+@inject IAttendanceScoreReviewService AttendanceScoreReviewNavService
+@inject IFeatureNavigationService FeatureNavigationNavService
+@{
+    var currentCtrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home";
+    var currentAct = ViewContext.RouteData.Values["action"]?.ToString() ?? "Index";
+    bool canSeeAttendanceScoreReviewNav = User.Identity?.IsAuthenticated == true &&
+        (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.Teacher)) &&
+        await AttendanceScoreReviewNavService.CanAccessPageAsync(User);
+    var seasonalActiveCodes = await FeatureNavigationNavService.GetSeasonallyActiveFeatureCodesAsync();
+    ViewData["CanSeeAttendanceScoreReviewNav"] = canSeeAttendanceScoreReviewNav;
+    ViewData["SeasonalActiveCodes"] = seasonalActiveCodes;
+    var activeMasterQuery = Context.Request.Query["master"].ToString().ToUpperInvariant();
+
+    // Tự động xác định phân khu Master đang mở dựa theo ?master= hoặc theo Controller hiện tại
+    string currentMaster = !string.IsNullOrEmpty(activeMasterQuery)
+        ? activeMasterQuery
+        : currentCtrl switch
+        {
+            "Attendance" or "MassCampaigns" or "Absence" => "ATTENDANCE",
+            "Grades" or "Students" or "Classes" or "Enrollments" or "LessonPlans" or "Facilities" or "PrintReports" => "ACADEMIC",
+            "Sacraments" or "Promotion" or "StudentRegistrations" => "SACRAMENT",
+            "Users" or "Governance" or "FeaturePermissions" or "AcademicYears" or "Logs" or "PopupAdmin" => "GOVERNANCE",
+            _ => "COMMON"
+        };
+
+    bool isAuthenticated = User.Identity != null && User.Identity.IsAuthenticated;
+    bool isLead = isAuthenticated && (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard));
+    bool isStaff = isLead || (isAuthenticated && (User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher) || User.IsInRole(UserRole.ProbationaryTeacher)));
+    bool canViewGovernance = isLead || (isAuthenticated && User.IsInRole(UserRole.BranchHead));
+
+    // P2-LOG-18: Nhận diện thiết bị đang đăng nhập hoặc đã từng đăng nhập tài khoản GLV/Nhân sự
+    bool isRecognizedStaffDevice = isAuthenticated || Context.Request.Cookies.ContainsKey("Parish_Staff_Device");
+
+    // FEAT-P5-02 / TASK-P5-02.1: Nhận diện thiết bị Mobile để chuyển đổi giao diện Mobile-First
+    bool isMobile = Context.Request.IsMobileDevice();
+}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0@(isMobile ? ", viewport-fit=cover" : "")" />
+    <!-- TASK-P5-02.4: Mở sớm kết nối tới CDN để rút ngắn thời gian tải CSS/JS -->
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous" />
     <title>@ViewData["Title"] - Hệ Thống Quản Lý Giáo Lý</title>
 
     <!-- Bootstrap 5 & Bootstrap Icons -->
@@ -12,13 +52,17 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
 
     <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    @* TASK-P5-02.4: Mobile dùng font hệ thống (bỏ tải Google Fonts) để giảm request chặn hiển thị *@
+    @* fonts.gstatic / googleapis chỉ tải trên Desktop *@
+    @if (!isMobile)
+    {
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+        <link rel="stylesheet" href="~/css/desktop-sidebar.css" asp-append-version="true" />
+    }
 
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-
-    <!-- PWA & Mobile Meta Tags (FEAT-P3-05) -->
+    <!-- PWA & Mobile Meta Tags -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#1e40af" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -27,10 +71,13 @@
     <meta name="apple-mobile-web-app-title" content="QL Giáo Lý" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-192x192.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192x192.png" />
-
+    @if (isMobile)
+    {
+        <link rel="stylesheet" href="~/css/mobile-layout.css" asp-append-version="true" />
+    }
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 
     <style>
-        /* 1. TÙY CHỈNH THANH CUỘN TRÌNH DUYỆT (SCROLLBAR) */
         html {
             scroll-behavior: smooth;
         }
@@ -54,7 +101,6 @@
                 background: #64748b;
             }
 
-        /* 2. CỤM NÚT TRƯỢT KÉO LÊN / KÉO XUỐNG GÓC PHẢI MÀN HÌNH */
         .scroll-floating-controls {
             position: fixed;
             right: 22px;
@@ -98,14 +144,11 @@
         }
 
         :root {
-            --sidebar-width: 260px;
-            --sidebar-collapsed-width: 78px;
+            --sidebar-width: 262px;
+            --sidebar-collapsed-width: 74px;
             --topbar-height: 64px;
             --primary-color: #1e40af;
             --primary-hover: #1d4ed8;
-            --sidebar-bg: #0f172a;
-            --sidebar-hover: #1e293b;
-            --sidebar-active: #2563eb;
             --body-bg: #f8fafc;
         }
 
@@ -116,94 +159,12 @@
             overflow-x: hidden;
         }
 
-        /* SIDEBAR STYLING */
-        #app-sidebar {
-            width: var(--sidebar-width);
-            min-height: 100vh;
-            background-color: var(--sidebar-bg);
-            color: #94a3b8;
-            position: fixed;
-            top: 0;
-            left: 0;
-            z-index: 1040;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            display: flex;
-            flex-direction: column;
-        }
-
-            #app-sidebar.collapsed {
-                width: var(--sidebar-collapsed-width);
-            }
-
-                #app-sidebar.collapsed .sidebar-text,
-                #app-sidebar.collapsed .sidebar-header-title,
-                #app-sidebar.collapsed .sidebar-section-title {
-                    display: none !important;
-                }
-
-                #app-sidebar.collapsed .nav-link {
-                    justify-content: center;
-                    padding: 0.75rem 0;
-                }
-
-                    #app-sidebar.collapsed .nav-link i {
-                        margin-right: 0 !important;
-                        font-size: 1.35rem;
-                    }
-
-        .sidebar-brand {
-            height: var(--topbar-height);
-            display: flex;
-            align-items: center;
-            padding: 0 1.25rem;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            text-decoration: none;
-            color: #fff;
-        }
-
-        .sidebar-menu .nav-link {
-            color: #94a3b8;
-            font-weight: 500;
-            font-size: 0.88rem;
-            padding: 0.45rem 1rem;
-            display: flex;
-            align-items: center;
-            border-radius: 0.4rem;
-            margin: 0.1rem 0.65rem;
-            transition: all 0.2s ease;
-            cursor: pointer;
-        }
-
-            .sidebar-menu .nav-link i {
-                font-size: 1.05rem;
-                margin-right: 0.65rem;
-                width: 20px;
-                text-align: center;
-            }
-
-            .sidebar-menu .nav-link:hover {
-                color: #f1f5f9;
-                background-color: var(--sidebar-hover);
-            }
-
-            .sidebar-menu .nav-link.active {
-                color: #ffffff;
-                background-color: var(--sidebar-active);
-                box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
-            }
-
         /* MAIN WRAPPER */
         #main-wrapper {
-            margin-left: var(--sidebar-width);
             min-height: 100vh;
             display: flex;
             flex-direction: column;
-            transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         }
-
-            #main-wrapper.expanded {
-                margin-left: var(--sidebar-collapsed-width);
-            }
 
         /* TOPBAR NAVBAR */
         .topbar-navbar {
@@ -215,77 +176,45 @@
             z-index: 1020;
         }
 
-        /* RESPONSIVE ON MOBILE */
-        @@media (max-width: 991.98px) {
-            #app-sidebar {
-                margin-left: calc(-1 * var(--sidebar-width));
-            }
-
-                #app-sidebar.show-mobile {
-                    margin-left: 0;
-                }
-
-            #main-wrapper, #main-wrapper.expanded {
-                margin-left: 0 !important;
-            }
-
-            .sidebar-backdrop {
-                display: none;
-                position: fixed;
-                inset: 0;
-                background-color: rgba(15, 23, 42, 0.6);
-                z-index: 1035;
-            }
-
-                .sidebar-backdrop.show {
-                    display: block;
-                }
+        /* MASTER TASKBAR PILLS */
+        .master-taskbar-group {
+            background-color: #f1f5f9;
+            padding: 4px;
+            border-radius: 999px;
+            border: 1px solid #e2e8f0;
         }
 
-        .sidebar-section-title {
-            font-size: 0.85rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #8b9bb4;
-            font-weight: 700;
-            padding: 1.25rem 1.25rem 0.5rem;
-            cursor: pointer;
-            display: flex;
-            justify-content: space-between;
+        .master-taskbar-link {
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: #475569;
+            padding: 6px 15px;
+            border-radius: 999px;
+            text-decoration: none;
+            transition: all 0.2s ease;
+            display: inline-flex;
             align-items: center;
-            transition: color 0.2s ease;
+            gap: 6px;
+            white-space: nowrap;
         }
 
-            .sidebar-section-title:hover {
+            .master-taskbar-link:hover {
+                color: #1e40af;
+                background-color: rgba(255, 255, 255, 0.75);
+            }
+
+            .master-taskbar-link.active {
+                background-color: #1e40af;
                 color: #ffffff;
+                box-shadow: 0 2px 8px rgba(30, 64, 175, 0.3);
             }
-
-            .sidebar-section-title .bi-chevron-down {
-                transition: transform 0.3s ease;
-                font-size: 0.9rem;
-            }
-
-            .sidebar-section-title.collapsed .bi-chevron-down {
-                transform: rotate(-90deg);
-            }
-
-        #app-sidebar.collapsed .sidebar-section-title .bi-chevron-down {
-            display: none;
-        }
-
-        #app-sidebar.collapsed .sidebar-section-title {
-            padding: 1rem 0;
-            justify-content: center;
-        }
-
-        #app-sidebar.collapsed .collapse {
-            display: block !important;
-        }
     </style>
     @await RenderSectionAsync("Styles", required: false)
 </head>
-<body>
+<body class="@(isMobile ? "mobile-mode" : "")">
     <!-- CỤM NÚT KÉO LÊN & KÉO XUỐNG NHANH -->
+    @if (!isMobile)
+    {
     <div class="scroll-floating-controls" aria-label="Điều hướng cuộn trang">
         <button type="button" id="btnScrollToTop" class="btn-scroll-action hide-btn" onclick="scrollToTop()" title="Kéo lên đầu trang">
             <i class="bi bi-chevron-up"></i>
@@ -294,287 +223,518 @@
             <i class="bi bi-chevron-down"></i>
         </button>
     </div>
-    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebarMobile()"></div>
 
-    <!-- SIDEBAR BÊN TRÁI -->
-    <aside id="app-sidebar">
-        <!-- Logo & Brand Header -->
-        <a asp-controller="Home" asp-action="Index" class="sidebar-brand text-decoration-none">
-            <img src="~/image/logo.jpg"
-                 asp-append-version="true"
-                 alt="Logo Giáo Xứ"
-                 class="rounded-3 me-2 shadow-sm"
-                 style="width: 36px; height: 36px; object-fit: contain; background-color: #ffffff; padding: 2px;" />
-            <div class="sidebar-header-title lh-sm">
-                <span class="fw-bold fs-6 text-white d-block">GIA ĐÌNH GIÁO LÝ</span>
-                <span class="text-white-50" style="font-size: 0.72rem;">Giáo Xứ Phú Trung</span>
-            </div>
-        </a>
+    }
 
-        <!-- Menu Navigation Items -->
-        <div class="sidebar-menu flex-grow-1 overflow-y-auto py-2" id="sidebarAccordion">
-
-            <!-- NHÓM 1: TỔNG QUAN & TRA CỨU -->
-            <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseChung" aria-expanded="true">
-                <span class="sidebar-text">Chung</span>
-                <i class="bi bi-chevron-down"></i>
-            </div>
-            <div id="collapseChung" class="collapse show" data-bs-parent="#sidebarAccordion">
-                <ul class="nav flex-column">
-                    <li class="nav-item">
-                        <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Announcements" ? "active" : "")"
-                           asp-controller="Announcements" asp-action="Index">
-                            <i class="bi bi-megaphone-fill"></i>
-                            <span class="sidebar-text">Bảng Tin & Thông Báo</span>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Lookup" ? "active fw-bold text-warning" : "text-light")"
-                           asp-controller="Lookup" asp-action="Index">
-                            <i class="bi bi-search text-warning"></i>
-                            <span class="sidebar-text">Tra Cứu Nhanh</span>
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "PublicRegistration" ? "active" : "")"
-                           asp-controller="PublicRegistration" asp-action="Index" target="_blank">
-                            <i class="bi bi-globe text-info"></i>
-                            <span class="sidebar-text">Cổng Đăng Ký Online</span>
-                        </a>
-                    </li>
-                    <li class="nav-item d-none" id="navItemInstallPwa">
-                        <a class="nav-link text-info fw-semibold" onclick="triggerPwaInstall()">
-                            <i class="bi bi-phone-fill text-info"></i>
-                            <span class="sidebar-text">Cài Đặt Ứng Dụng</span>
-                        </a>
-                    </li>
-                    @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard) || User.IsInRole(UserRole.BranchHead))
-                    {
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Dashboard" ? "active" : "")"
-                               asp-controller="Dashboard" asp-action="Index">
-                                <i class="bi bi-speedometer2 text-info"></i>
-                                <span class="sidebar-text">Executive Dashboard</span>
-                            </a>
-                        </li>
-                    }
-                </ul>
-            </div>
-
-            <!-- NHÓM 2: CHUYÊN CẦN & CHECK-IN -->
-            @if (User.Identity != null && User.Identity.IsAuthenticated)
-            {
-                <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseDiemDanh" aria-expanded="true">
-                    <span class="sidebar-text">Điểm Danh</span>
-                    <i class="bi bi-chevron-down"></i>
-                </div>
-                <div id="collapseDiemDanh" class="collapse show" data-bs-parent="#sidebarAccordion">
-                    <ul class="nav flex-column">
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Attendance" && ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "active" : "")"
-                               asp-controller="Attendance" asp-action="Index">
-                                <i class="bi bi-card-checklist"></i>
-                                <span class="sidebar-text">Sổ Điểm Danh</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-warning-emphasis @(ViewContext.RouteData.Values["action"]?.ToString() == "ScanQr" ? "active" : "")"
-                               asp-controller="Attendance" asp-action="ScanQr">
-                                <i class="bi bi-qr-code-scan text-warning"></i>
-                                <span class="sidebar-text">Quét QR Check-in</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Statistics" ? "active" : "")"
-                               asp-controller="Attendance" asp-action="Statistics">
-                                <i class="bi bi-pie-chart-fill"></i>
-                                <span class="sidebar-text">Báo Cáo Chuyên Cần</span>
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-            }
-
-            <!-- NHÓM 3: HỌC VỤ & LỚP HỌC -->
-            @if (User.Identity != null && User.Identity.IsAuthenticated)
-            {
-                var isLead = User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.SpiritualDirector) || User.IsInRole(UserRole.ExecutiveBoard);
-                var isStaff = isLead || User.IsInRole(UserRole.BranchHead) || User.IsInRole(UserRole.Teacher);
-
-                if (isStaff)
-                {
-                    <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseHocVu" aria-expanded="true">
-                        <span class="sidebar-text">Học Vụ & Đào Tạo</span>
-                        <i class="bi bi-chevron-down"></i>
-                    </div>
-                    <div id="collapseHocVu" class="collapse show" data-bs-parent="#sidebarAccordion">
-                        <ul class="nav flex-column">
-                            @if (isLead)
-                            {
-                                <li class="nav-item">
-                                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "AcademicYears" ? "active" : "")"
-                                       asp-controller="AcademicYears" asp-action="Index">
-                                        <i class="bi bi-calendar3"></i>
-                                        <span class="sidebar-text">Niên Khóa</span>
-                                    </a>
-                                </li>
-                            }
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Classes" ? "active" : "")"
-                                   asp-controller="Classes" asp-action="Index">
-                                    <i class="bi bi-mortarboard-fill"></i>
-                                    <span class="sidebar-text">Danh Sách Lớp</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Students" ? "active" : "")"
-                                   asp-controller="Students" asp-action="Index">
-                                    <i class="bi bi-people-fill"></i>
-                                    <span class="sidebar-text">Hồ Sơ Thiếu Nhi</span>
-                                </a>
-                            </li>
-                            <!-- NÚT MỚI: SỔ BỘ BÍ TÍCH ĐIỆN TỬ (FEAT-P3-03) -->
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Sacraments" ? "active" : "")"
-                                   asp-controller="Sacraments" asp-action="Index">
-                                    <i class="bi bi-journal-bookmark-fill text-success"></i>
-                                    <span class="sidebar-text">Sổ Bộ Bí Tích</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Grades" ? "active" : "")"
-                                   asp-controller="Grades" asp-action="Index">
-                                    <i class="bi bi-journal-check text-warning"></i>
-                                    <span class="sidebar-text">Sổ Điểm Giáo Lý</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "LessonPlans" ? "active" : "")"
-                                   asp-controller="LessonPlans" asp-action="Index">
-                                    <i class="bi bi-calendar3-week-fill text-info"></i>
-                                    <span class="sidebar-text">Kế Hoạch Bài Giảng</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Facilities" ? "active" : "")"
-                                   asp-controller="Facilities" asp-action="Index">
-                                    <i class="bi bi-building-gear"></i>
-                                    <span class="sidebar-text">Cơ Sở Vật Chất</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "ParentMessages" ? "active" : "")"
-                                   asp-controller="ParentMessages" asp-action="Index">
-                                    <i class="bi bi-chat-quote-fill text-warning"></i>
-                                    <span class="sidebar-text">Mẫu Tin Nhắn Phụ Huynh</span>
-                                </a>
-                            </li>
-                        </ul>
-                    </div>
-                }
-
-                <!-- NHÓM 4: QUẢN TRỊ HỆ THỐNG -->
-                if (isLead)
-                {
-                    <div class="sidebar-section-title" data-bs-toggle="collapse" data-bs-target="#collapseHeThong" aria-expanded="true">
-                        <span class="sidebar-text">Hệ Thống</span>
-                        <i class="bi bi-chevron-down"></i>
-                    </div>
-                    <div id="collapseHeThong" class="collapse show" data-bs-parent="#sidebarAccordion">
-                        <ul class="nav flex-column">
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "StudentRegistrations" ? "active" : "")"
-                                   asp-controller="StudentRegistrations" asp-action="Index">
-                                    <i class="bi bi-person-vcard-fill text-info"></i>
-                                    <span class="sidebar-text">Duyệt Đơn Tuyển Sinh</span>
-                                </a>
-                            </li>
-                            @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
-                            {
-                                <li class="nav-item">
-                                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Users" ? "active" : "")"
-                                       asp-controller="Users" asp-action="Index">
-                                        <i class="bi bi-person-gear"></i>
-                                        <span class="sidebar-text">Tài Khoản & Quyền</span>
-                                    </a>
-                                </li>
-                            }
-                            <li class="nav-item">
-                                <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Promotion" ? "active" : "")"
-                                   asp-controller="Promotion" asp-action="Index">
-                                    <i class="bi bi-arrow-up-right-circle me-1"></i>
-                                    <span class="sidebar-text">Kết Chuyển Niên Khóa</span>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link text-warning @(ViewContext.RouteData.Values["controller"]?.ToString() == "Governance" ? "active" : "")"
-                                   asp-controller="Governance" asp-action="Index">
-                                    <i class="bi bi-person-badge-fill"></i>
-                                    <span class="sidebar-text">Bàn Giao & Nhiệm Kỳ</span>
-                                </a>
-                            </li>
-                        </ul>
-                    </div>
-                }
-            }
-        </div>
-
-        <!-- Sidebar Bottom Footer -->
-        <div class="py-2 px-3 border-top border-secondary border-opacity-25 small text-center text-muted" style="font-size: 0.7rem;">
-            <span class="sidebar-text">© 2026 GLGX Phú Trung</span>
-        </div>
-    </aside>
-
-    <!-- MAIN CONTENT -->
-    <div id="main-wrapper">
-        <nav class="topbar-navbar d-flex align-items-center justify-content-between px-3 px-lg-4 shadow-sm">
-            <div class="d-flex align-items-center gap-3">
-                <button type="button" class="btn btn-light btn-sm d-none d-lg-inline-flex align-items-center text-secondary border"
-                        onclick="toggleSidebarDesktop()" title="Thu gọn / Mở rộng Sidebar">
-                    <i class="bi bi-list fs-5"></i>
-                </button>
-                <button type="button" class="btn btn-light btn-sm d-lg-none d-inline-flex align-items-center text-secondary border"
-                        onclick="toggleSidebarMobile()">
-                    <i class="bi bi-list fs-5"></i>
-                </button>
-                <span class="fw-semibold text-dark fs-6 d-none d-sm-inline">
-                    @ViewData["Title"]
-                </span>
-            </div>
+    @if (isMobile)
+    {
+        <!-- ============================================================== -->
+        <!-- GIAO DIỆN MOBILE-FIRST (FEAT-P5-02 / TASK-P5-02.1)             -->
+        <!-- ============================================================== -->
+        <div id="mobile-app-root" class="d-flex flex-column min-vh-100">
+            @await Html.PartialAsync("_LayoutMobileHeader")
 
             <!-- BANNER BÁO MẤT SÓNG / OFFLINE -->
             <div id="offlineNotice" class="alert alert-warning border-0 rounded-0 py-1 px-3 mb-0 text-center small fw-semibold shadow-sm d-none">
                 <i class="bi bi-wifi-off me-1"></i> Thiết bị đang mất kết nối mạng. Ứng dụng đang hoạt động ở chế độ Offline (Dữ liệu lấy từ bộ nhớ đệm).
             </div>
 
-            <!-- Cụm Nút Lối Tắt Nhanh trên Topbar + Profile -->
-            <div class="d-flex align-items-center gap-2">
-                @if (User.Identity != null && User.Identity.IsAuthenticated)
+            <main role="main" class="mobile-main-wrapper flex-grow-1 p-2 p-sm-3">
+                @RenderBody()
+            </main>
+
+            @await Html.PartialAsync("_LayoutMobileBottomNav")
+        </div>
+    }
+    else
+    {
+        bool isHomeNavActive = currentCtrl == "Home" && currentMaster == "COMMON";
+        bool isLookupNavActive = currentCtrl == "Lookup";
+        bool isAttendanceGroupActive = currentCtrl == "Attendance" || currentCtrl == "Absence" || currentCtrl == "MassCampaigns";
+        bool isAcademicGroupActive = currentCtrl == "Students" || currentCtrl == "Grades" || currentCtrl == "Facilities" || currentCtrl == "Classes" || currentCtrl == "Enrollments" || currentCtrl == "LessonPlans" || currentCtrl == "PrintReports";
+        bool isSystemGroupActive = currentCtrl == "AcademicYears" || currentCtrl == "StudentRegistrations" || currentCtrl == "Users" || currentCtrl == "FeaturePermissions" || currentCtrl == "Promotion" || currentCtrl == "Governance" || currentCtrl == "PopupAdmin";
+        bool isMoreGroupActive = currentCtrl == "Sacraments" || currentCtrl == "PublicRegistration";
+
+        bool openAttendanceDefault = isAttendanceGroupActive || isAuthenticated;
+        bool openAcademicDefault = isAcademicGroupActive || isStaff;
+        bool openSystemDefault = isSystemGroupActive;
+        bool openMoreDefault = isMoreGroupActive || !isAuthenticated;
+
+        <!-- ============================================================== -->
+        <!-- GIAO DIỆN DESKTOP - TASKBAR TRÁI PHONG CÁCH YOUTUBE            -->
+        <!-- ============================================================== -->
+    <aside id="app-sidebar" class="yt-desktop-sidebar d-none d-lg-flex" aria-label="Thanh điều hướng chính">
+        <!-- Header Sidebar: Nút ☰ + Logo & Thương hiệu -->
+        <div class="yt-sidebar-header">
+            <button type="button"
+                    class="yt-sidebar-hamburger"
+                    onclick="toggleSidebarDesktop()"
+                    title="Thu gọn / Mở rộng thanh điều hướng"
+                    aria-label="Thu gọn hoặc mở rộng thanh điều hướng">
+                <i class="bi bi-list"></i>
+            </button>
+
+            <a asp-controller="Home" asp-action="Index" asp-route-master="COMMON" class="yt-sidebar-brand">
+                <img src="~/image/logo.jpg"
+                     asp-append-version="true"
+                     alt="Logo Giáo Xứ Phú Trung"
+                     class="yt-sidebar-brand-logo" />
+                <div class="yt-sidebar-brand-text">
+                    <span class="yt-sidebar-brand-name">
+                        <span>GLGX</span>
+                        <span class="yt-sidebar-brand-sup">PT</span>
+                    </span>
+                    <span class="yt-sidebar-brand-sub">Giáo Xứ Phú Trung</span>
+                </div>
+            </a>
+        </div>
+
+        <!-- Menu Navigation Items -->
+        <nav class="yt-sidebar-nav" id="desktopSidebarNav">
+            <ul class="yt-nav-list">
+                <!-- MỤC CẤP 1: TRANG CHỦ -->
+                <li>
+                    <a class="yt-nav-item-link yt-accent-blue @(isHomeNavActive ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="COMMON"
+                       title="Trang chủ">
+                        <span class="yt-nav-icon">
+                            <i class="bi @(isHomeNavActive ? "bi-house-door-fill" : "bi-house-door")"></i>
+                        </span>
+                        <span class="yt-nav-label">Trang chủ</span>
+                    </a>
+                </li>
+
+                <!-- MỤC CẤP 1: EXECUTIVE DASHBOARD (CHA XỨ / BĐH / TRƯỞNG KHỐI) -->
+                @if (canViewGovernance)
                 {
-                    <!-- Button Sổ Bộ Bí Tích trên Topbar -->
-                    <a class="btn btn-outline-success btn-sm rounded-pill px-3 d-none d-md-inline-flex align-items-center fw-semibold"
-                       asp-controller="Sacraments" asp-action="Index">
-                        <i class="bi bi-journal-bookmark-fill me-1"></i> Sổ Bộ Bí Tích
+                    var isDashActive = currentCtrl == "Dashboard";
+                    <li>
+                        <a class="yt-nav-item-link yt-accent-orange @(isDashActive ? "active" : "")"
+                           asp-controller="Dashboard" asp-action="Index"
+                           title="Executive Dashboard">
+                            <span class="yt-nav-icon">
+                                <i class="bi bi-speedometer2"></i>
+                            </span>
+                            <span class="yt-nav-label">Dashboard</span>
+                        </a>
+                    </li>
+                }
+
+                <!-- MỤC CẤP 1: TRA CỨU HỌC SINH -->
+                <li>
+                    <a class="yt-nav-item-link yt-accent-amber @(isLookupNavActive ? "active" : "")"
+                       asp-controller="Lookup" asp-action="Index"
+                       title="Tra Cứu Học Sinh">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-search"></i>
+                        </span>
+                        <span class="yt-nav-label">Tra Cứu Học Sinh</span>
+                    </a>
+                </li>
+
+                <!-- NHÓM PHÂN CẤP: ĐIỂM DANH -->
+                @if (isAuthenticated)
+                {
+                    <li class="yt-nav-group yt-accent-emerald">
+                        <button type="button"
+                                class="yt-group-toggle @(isAttendanceGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseDiemDanh"
+                                data-group-key="diemDanh"
+                                aria-expanded="@(openAttendanceDefault ? "true" : "false")"
+                                aria-controls="collapseDiemDanh"
+                                title="Điểm Danh"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isAttendanceGroupActive ? "bi-calendar-check-fill" : "bi-calendar-check")"></i>
+                            </span>
+                            <span class="yt-nav-label">Điểm Danh</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseDiemDanh" class="collapse yt-tree-collapse @(openAttendanceDefault ? "show" : "")" data-group-key="diemDanh">
+                            <ul class="yt-tree-list">
+                                @if (isStaff)
+                                {
+                                    var isScanQrActive = currentCtrl == "Attendance" && currentAct == "ScanQr";
+                                    var isAttendanceBookActive = currentCtrl == "Attendance" && currentAct == "Index";
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-emerald @(isScanQrActive ? "active" : "")"
+                                           asp-controller="Attendance" asp-action="ScanQr"
+                                           title="Quét QR Điểm Danh">
+                                            <span class="yt-nav-icon"><i class="bi bi-qr-code-scan"></i></span>
+                                            <span class="yt-nav-label">Quét QR Điểm Danh</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-emerald @(isAttendanceBookActive ? "active" : "")"
+                                           asp-controller="Attendance" asp-action="Index"
+                                           title="Sổ Điểm Danh">
+                                            <span class="yt-nav-icon"><i class="bi @(isAttendanceBookActive ? "bi-calendar2-check-fill" : "bi-calendar2-check")"></i></span>
+                                            <span class="yt-nav-label">Sổ Điểm Danh</span>
+                                        </a>
+                                    </li>
+                                }
+                                @{
+                                    var isMonthlyActive = currentCtrl == "Attendance" && currentAct == "MonthlySummary";
+                                    var isAbsenceActive = currentCtrl == "Absence";
+                                }
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-teal @(isMonthlyActive ? "active" : "")"
+                                       asp-controller="Attendance" asp-action="MonthlySummary"
+                                       title="Báo Cáo Tổng Hợp">
+                                        <span class="yt-nav-icon"><i class="bi @(isMonthlyActive ? "bi-calendar-month-fill" : "bi-calendar-month")"></i></span>
+                                        <span class="yt-nav-label">Báo Cáo Tổng Hợp</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-cyan @(isAbsenceActive ? "active" : "")"
+                                       asp-controller="Absence" asp-action="Manage"
+                                       title="Duyệt Đơn Xin Nghỉ Phép">
+                                        <span class="yt-nav-icon"><i class="bi @(isAbsenceActive ? "bi-envelope-paper-fill" : "bi-envelope-paper")"></i></span>
+                                        <span class="yt-nav-label">Duyệt Đơn Xin Nghỉ</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- NHÓM PHÂN CẤP: HỌC VỤ & ĐÀO TẠO -->
+                @if (isStaff)
+                {
+                    var isStudentsActive = currentCtrl == "Students";
+                    var isGradesActive = currentCtrl == "Grades";
+                    var isFacilitiesActive = currentCtrl == "Facilities";
+                    <li class="yt-nav-group yt-accent-indigo">
+                        <button type="button"
+                                class="yt-group-toggle @(isAcademicGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseHocVu"
+                                data-group-key="hocVu"
+                                aria-expanded="@(openAcademicDefault ? "true" : "false")"
+                                aria-controls="collapseHocVu"
+                                title="Học Vụ & Đào Tạo"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isAcademicGroupActive ? "bi-mortarboard-fill" : "bi-mortarboard")"></i>
+                            </span>
+                            <span class="yt-nav-label">Học Vụ & Đào Tạo</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseHocVu" class="collapse yt-tree-collapse @(openAcademicDefault ? "show" : "")" data-group-key="hocVu">
+                            <ul class="yt-tree-list">
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-indigo @(isStudentsActive ? "active" : "")"
+                                       asp-controller="Students" asp-action="Index"
+                                       title="Hồ Sơ Thiếu Nhi">
+                                        <span class="yt-nav-icon"><i class="bi @(isStudentsActive ? "bi-people-fill" : "bi-people")"></i></span>
+                                        <span class="yt-nav-label">Hồ Sơ Thiếu Nhi</span>
+                                    </a>
+                                </li>
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-amber @(isGradesActive && currentAct != "AttendanceScoreReview" ? "active" : "")"
+                                       asp-controller="Grades" asp-action="Index"
+                                       title="Sổ Điểm">
+                                        <span class="yt-nav-icon"><i class="bi bi-journal-check"></i></span>
+                                        <span class="yt-nav-label">Sổ Điểm</span>
+                                    </a>
+                                </li>
+                                @if (canSeeAttendanceScoreReviewNav)
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-amber @(isGradesActive && currentAct == "AttendanceScoreReview" ? "active" : "")"
+                                           asp-controller="Grades" asp-action="AttendanceScoreReview"
+                                           title="Điểm Chuyên Cần">
+                                            <span class="yt-nav-icon"><i class="bi bi-clipboard-check-fill"></i></span>
+                                            <span class="yt-nav-label">Điểm Chuyên Cần</span>
+                                        </a>
+                                    </li>
+                                }
+                                @if (isStaff && !User.IsInRole(UserRole.ProbationaryTeacher))
+                                {
+                                    var isPrintReportsActive = currentCtrl == "PrintReports";
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-blue @(isPrintReportsActive ? "active" : "")"
+                                           asp-controller="PrintReports" asp-action="Index"
+                                           title="In Phiếu Điểm / Giấy Khen">
+                                            <span class="yt-nav-icon"><i class="bi bi-printer-fill"></i></span>
+                                            <span class="yt-nav-label">In Phiếu Điểm / Giấy Khen</span>
+                                        </a>
+                                    </li>
+                                }
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-cyan @(isFacilitiesActive ? "active" : "")"
+                                       asp-controller="Facilities" asp-action="Index"
+                                       title="Sơ Đồ Phòng Học">
+                                        <span class="yt-nav-icon"><i class="bi bi-building-gear"></i></span>
+                                        <span class="yt-nav-label">Sơ Đồ Phòng Học</span>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- NHÓM PHÂN CẤP: HỆ THỐNG -->
+                @if (isLead)
+                {
+                    var isAcademicYearsActive = currentCtrl == "AcademicYears";
+                    var isStudentRegActive = currentCtrl == "StudentRegistrations";
+                    var isUsersActive = currentCtrl == "Users";
+                    var isFeaturePermActive = currentCtrl == "FeaturePermissions";
+                    var isPopupAdminActive = currentCtrl == "PopupAdmin";
+                    var isPromotionActive = currentCtrl == "Promotion";
+                    var isGovernanceActive = currentCtrl == "Governance";
+                    <li class="yt-nav-group yt-accent-violet">
+                        <button type="button"
+                                class="yt-group-toggle @(isSystemGroupActive ? "has-active-child" : "")"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseHeThong"
+                                data-group-key="heThong"
+                                aria-expanded="@(openSystemDefault ? "true" : "false")"
+                                aria-controls="collapseHeThong"
+                                title="Hệ Thống"
+                                onclick="handleSidebarGroupClick(event, this)">
+                            <span class="yt-nav-icon">
+                                <i class="bi @(isSystemGroupActive ? "bi-gear-fill" : "bi-gear")"></i>
+                            </span>
+                            <span class="yt-nav-label">Hệ Thống</span>
+                            <span class="yt-group-chevron" aria-hidden="true">
+                                <i class="bi bi-chevron-down"></i>
+                            </span>
+                        </button>
+                        <div id="collapseHeThong" class="collapse yt-tree-collapse @(openSystemDefault ? "show" : "")" data-group-key="heThong">
+                            <ul class="yt-tree-list">
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-blue @(isAcademicYearsActive ? "active" : "")"
+                                       asp-controller="AcademicYears" asp-action="Index"
+                                       title="Niên Khóa">
+                                        <span class="yt-nav-icon"><i class="bi bi-calendar3"></i></span>
+                                        <span class="yt-nav-label">Niên Khóa</span>
+                                    </a>
+                                </li>
+                                @if (seasonalActiveCodes.Contains("SAC_ADMISSIONS"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-cyan @(isStudentRegActive ? "active" : "")"
+                                           asp-controller="StudentRegistrations" asp-action="Index"
+                                           title="Duyệt Đơn Tuyển Sinh">
+                                            <span class="yt-nav-icon"><i class="bi @(isStudentRegActive ? "bi-person-vcard-fill" : "bi-person-vcard")"></i></span>
+                                            <span class="yt-nav-label">Duyệt Đơn Tuyển Sinh</span>
+                                        </a>
+                                    </li>
+                                }
+                                @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-violet @(isUsersActive ? "active" : "")"
+                                           asp-controller="Users" asp-action="Index"
+                                           title="Tài Khoản & Quyền">
+                                            <span class="yt-nav-icon"><i class="bi bi-person-gear"></i></span>
+                                            <span class="yt-nav-label">Tài Khoản & Quyền</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-amber @(isFeaturePermActive ? "active" : "")"
+                                           asp-controller="FeaturePermissions" asp-action="Index"
+                                           title="Phân Quyền Nút (UI)">
+                                            <span class="yt-nav-icon"><i class="bi bi-sliders2-vertical"></i></span>
+                                            <span class="yt-nav-label">Phân Quyền Nút (UI)</span>
+                                        </a>
+                                    </li>
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-cyan @(isPopupAdminActive ? "active" : "")"
+                                           asp-controller="PopupAdmin" asp-action="Index"
+                                           title="Popup &amp; Banner Sự Kiện">
+                                            <span class="yt-nav-icon"><i class="bi bi-window-stack"></i></span>
+                                            <span class="yt-nav-label">Popup &amp; Banner Sự Kiện</span>
+                                        </a>
+                                    </li>
+                                }
+                                @if (seasonalActiveCodes.Contains("SAC_PROMOTION"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-emerald @(isPromotionActive ? "active" : "")"
+                                           asp-controller="Promotion" asp-action="Index"
+                                           title="Kết Chuyển Niên Khóa">
+                                            <span class="yt-nav-icon"><i class="bi bi-arrow-up-right-circle"></i></span>
+                                            <span class="yt-nav-label">Kết Chuyển Niên Khóa</span>
+                                        </a>
+                                    </li>
+                                }
+                                @if (seasonalActiveCodes.Contains("GOV_ROTATION"))
+                                {
+                                    <li class="yt-tree-item">
+                                        <a class="yt-tree-link yt-accent-rose @(isGovernanceActive ? "active" : "")"
+                                           asp-controller="Governance" asp-action="Index"
+                                           title="Bàn Giao & Nhiệm Kỳ">
+                                            <span class="yt-nav-icon"><i class="bi @(isGovernanceActive ? "bi-person-badge-fill" : "bi-person-badge")"></i></span>
+                                            <span class="yt-nav-label">Bàn Giao & Nhiệm Kỳ</span>
+                                        </a>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    </li>
+                }
+
+                <!-- MỤC CẤP 1: TẢI APP (PWA) -->
+                <li id="navItemInstallPwa">
+                    <a class="yt-nav-item-link yt-accent-cyan"
+                       href="javascript:void(0)"
+                       onclick="triggerPwaInstall()"
+                       title="Tải App">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-phone"></i>
+                        </span>
+                        <span class="yt-nav-label">Tải App</span>
+                    </a>
+                </li>
+
+                <!-- NHÓM PHÂN CẤP: KHÁC -->
+                <li class="yt-nav-group yt-accent-teal">
+                    <button type="button"
+                            class="yt-group-toggle @(isMoreGroupActive ? "has-active-child" : "")"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#collapseKhac"
+                            data-group-key="khac"
+                            aria-expanded="@(openMoreDefault ? "true" : "false")"
+                            aria-controls="collapseKhac"
+                            title="Khác"
+                            onclick="handleSidebarGroupClick(event, this)">
+                        <span class="yt-nav-icon">
+                            <i class="bi bi-three-dots"></i>
+                        </span>
+                        <span class="yt-nav-label">Khác</span>
+                        <span class="yt-group-chevron" aria-hidden="true">
+                            <i class="bi bi-chevron-down"></i>
+                        </span>
+                    </button>
+                    <div id="collapseKhac" class="collapse yt-tree-collapse @(openMoreDefault ? "show" : "")" data-group-key="khac">
+                        <ul class="yt-tree-list">
+                            @if (isStaff)
+                            {
+                                var isSacramentActive = currentCtrl == "Sacraments";
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-violet @(isSacramentActive ? "active" : "")"
+                                       asp-controller="Sacraments" asp-action="Index"
+                                       title="Sổ Bộ Bí Tích">
+                                        <span class="yt-nav-icon"><i class="bi @(isSacramentActive ? "bi-journal-bookmark-fill" : "bi-journal-bookmark")"></i></span>
+                                        <span class="yt-nav-label">Sổ Bộ Bí Tích</span>
+                                    </a>
+                                </li>
+                            }
+                            @if (seasonalActiveCodes.Contains("COM_REGISTRATION"))
+                            {
+                                <li class="yt-tree-item">
+                                    <a class="yt-tree-link yt-accent-cyan @(currentCtrl == "PublicRegistration" ? "active" : "")"
+                                       asp-controller="PublicRegistration" asp-action="Index" target="_blank"
+                                       title="Cổng Đăng Ký Tuyển Sinh">
+                                        <span class="yt-nav-icon"><i class="bi bi-globe"></i></span>
+                                        <span class="yt-nav-label">Cổng Tuyển Sinh</span>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </li>
+            </ul>
+        </nav>
+
+        <!-- Sidebar Bottom Footer -->
+        <div class="yt-sidebar-footer d-flex flex-column align-items-center gap-1" title="Image: @AppVersionInfo.DetailedDisplayText">
+            <span>© 2026 GLGX Phú Trung</span>
+            <span class="badge bg-white text-secondary border rounded-pill fw-semibold font-monospace" style="font-size: 0.66rem;">
+                @AppVersionInfo.DisplayText
+            </span>
+        </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div id="main-wrapper">
+        <nav class="topbar-navbar d-flex align-items-center justify-content-between px-3 px-lg-4 shadow-sm">
+            <!-- Logo (Màn nhỏ < lg) & Tiêu đề trang -->
+            <div class="d-flex align-items-center gap-2">
+                <a asp-controller="Home" asp-action="Index" class="d-lg-none text-decoration-none d-flex align-items-center gap-2">
+                    <img src="~/image/logo.jpg" asp-append-version="true" alt="Logo" class="rounded-2 border" style="width: 32px; height: 32px; object-fit: contain;" />
+                    <span class="fw-bold text-primary small">GLGX Phú Trung</span>
+                </a>
+                <span class="fw-semibold text-dark fs-6 d-none d-md-inline text-truncate" style="max-width: 240px;">
+                    @ViewData["Title"]
+                </span>
+            </div>
+
+            <!-- THANH MASTER 5 PHÂN KHU TRÊN TOPBAR (DESKTOP) -->
+            <div class="d-none d-xl-flex align-items-center master-taskbar-group">
+                <a class="master-taskbar-link @(currentMaster == "COMMON" ? "active" : "")"
+                   asp-controller="Home" asp-action="Index" asp-route-master="COMMON">
+                    <i class="bi bi-house-heart-fill"></i>
+                    <span>Chung</span>
+                </a>
+                @if (isAuthenticated)
+                {
+                    <a class="master-taskbar-link @(currentMaster == "ATTENDANCE" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="ATTENDANCE">
+                        <i class="bi bi-qr-code-scan"></i>
+                        <span>Điểm Danh</span>
+                    </a>
+                    <a class="master-taskbar-link @(currentMaster == "ACADEMIC" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="ACADEMIC">
+                        <i class="bi bi-mortarboard-fill"></i>
+                        <span>Học Vụ</span>
+                    </a>
+                    <a class="master-taskbar-link @(currentMaster == "SACRAMENT" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="SACRAMENT">
+                        <i class="bi bi-award-fill"></i>
+                        <span>Bí Tích</span>
+                    </a>
+                    @if (canViewGovernance)
+                    {
+                        <a class="master-taskbar-link @(currentMaster == "GOVERNANCE" ? "active" : "")"
+                           asp-controller="Home" asp-action="Index" asp-route-master="GOVERNANCE">
+                            <i class="bi bi-shield-lock-fill"></i>
+                            <span>Quản Trị</span>
+                        </a>
+                    }
+                }
+            </div>
+
+            <!-- Cụm Nút Lối Tắt Nhanh + Profile -->
+            <div class="d-flex align-items-center gap-2">
+                @if (isRecognizedStaffDevice)
+                {
+                    <!-- P2-LOG-18: Máy đã đăng nhập GLV/BĐH hiển thị nút Quét QR Điểm Danh ngay kế nút Đăng nhập/Profile -->
+                    <a class="btn btn-primary btn-sm rounded-pill px-3 d-inline-flex align-items-center fw-bold shadow-sm"
+                       asp-controller="Attendance" asp-action="ScanQr">
+                        <i class="bi bi-qr-code-scan me-1"></i>
+                        <span>Quét QR Điểm Danh</span>
+                    </a>
+                }
+                else
+                {
+                    <!-- Máy của Phụ huynh / Khách chưa từng đăng nhập tài khoản GLV thì hiện nút Tra Cứu Học Sinh -->
+                    <a class="btn btn-outline-warning text-dark btn-sm rounded-pill px-3 d-inline-flex align-items-center fw-semibold"
+                       asp-controller="Lookup" asp-action="Index">
+                        <i class="bi bi-search me-1"></i>
+                        <span>Tra Cứu Học Sinh</span>
                     </a>
                 }
 
-                <a class="btn btn-outline-warning text-dark btn-sm rounded-pill px-3 d-inline-flex align-items-center fw-semibold"
-                   asp-controller="Lookup" asp-action="Index">
-                    <i class="bi bi-search me-1"></i>
-                    <span>Tra Cứu Nhanh</span>
-                </a>
-                <!-- Nút Cài Đặt PWA (Tự động hiện khi trình duyệt hỗ trợ cài đặt) -->
                 <button type="button" id="btnInstallPwaTopbar"
                         class="btn btn-primary btn-sm rounded-pill px-3 d-none align-items-center fw-semibold shadow-sm"
                         onclick="triggerPwaInstall()">
                     <i class="bi bi-download me-1"></i>
-                    <span>Cài Đặt App</span>
+                    <span>Tải App</span>
                 </button>
 
-                @if (User.Identity != null && User.Identity.IsAuthenticated)
+                @if (isAuthenticated)
                 {
                     var role = User.FindFirst(ClaimTypes.Role)?.Value ?? "";
-                    var fullName = User.FindFirst("FullName")?.Value ?? User.Identity.Name;
+                    var fullName = User.FindFirst("FullName")?.Value ?? User.Identity?.Name;
 
                     <div class="dropdown">
                         <button class="btn btn-light bg-transparent border-0 d-flex align-items-center gap-2 text-dark p-1"
@@ -589,7 +749,7 @@
                                                                                            role == UserRole.SpiritualDirector ? "bg-info text-dark" :
                                                                                            role == UserRole.ExecutiveBoard ? "bg-primary" : "bg-secondary") rounded-pill px-2 py-0 mt-1" style="font-size: 0.65rem;">
                                     @(role == UserRole.Admin ? "Quản trị viên" :
-                                                                    role == UserRole.SpiritualDirector ? "Cha" :
+                                                                    role == UserRole.SpiritualDirector ? "Cha Tuyên Úy" :
                                                                     role == UserRole.ExecutiveBoard ? "Ban Điều Hành" :
                                                                     role == UserRole.BranchHead ? "Trưởng khối" : "Giáo lý viên / Dự bị")
                             </span>
@@ -599,7 +759,7 @@
                     <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 py-2">
                         <li class="px-3 py-1">
                             <div class="small text-muted">Đăng nhập với:</div>
-                            <div class="fw-bold text-dark">@User.Identity.Name</div>
+                            <div class="fw-bold text-dark">@User.Identity?.Name</div>
                         </li>
                         <li><hr class="dropdown-divider"></li>
                         <li>
@@ -613,30 +773,33 @@
                             </a>
                         </li>
 
-                        @if (User.IsInRole(UserRole.Admin))
-                        {
-                            <li>
-                                <a class="dropdown-item py-2 text-danger" href="/Admin/Logs">
-                                    <i class="bi bi-terminal me-2"></i> Nhật Ký Hệ Thống
-                                </a>
-                            </li>
-                            <li>
-                                <a class="dropdown-item py-2 text-primary fw-semibold" href="/Admin/Hangfire" target="_blank">
-                                    <i class="bi bi-cpu-fill me-2"></i> Quản Lý Hàng Đợi (Hangfire)
-                                </a>
-                            </li>
-                        }
+                        @if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
+                            {
+                                <li>
+                                    <a class="dropdown-item py-2 text-primary fw-semibold" asp-controller="FeaturePermissions" asp-action="Index">
+                                        <i class="bi bi-sliders2-vertical me-2"></i> Phân Quyền Nút Chức Năng (UI)
+                                    </a>
+                                </li>
+                            }
 
-                        <li><hr class="dropdown-divider"></li>
-                        <li>
-                            <form asp-controller="Account" asp-action="Logout" method="post" class="m-0"
-                                    onsubmit="if(window.ParishOfflineEngine) { ParishOfflineEngine.clearCacheOnLogout(); }">
-                                @Html.AntiForgeryToken()
-                                <button type="submit" class="dropdown-item py-2 text-danger">
-                                    <i class="bi bi-box-arrow-right me-2"></i> Đăng Xuất
-                                </button>
-                            </form>
-                        </li>                                               
+                            @if (User.IsInRole(UserRole.Admin))
+                            {
+                                <li>
+                                    <a class="dropdown-item py-2 text-danger" href="/Admin/Logs">
+                                        <i class="bi bi-terminal me-2"></i> System Health &amp; Nhật Ký
+                                    </a>
+                                </li>
+                            }
+
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+                                    @Html.AntiForgeryToken()
+                                    <button type="submit" class="dropdown-item py-2 text-danger">
+                                        <i class="bi bi-box-arrow-right me-2"></i> Đăng Xuất
+                                    </button>
+                                </form>
+                            </li>
                         </ul>
                     </div>
                 }
@@ -649,252 +812,56 @@
             </div>
         </nav>
 
+        <!-- BANNER BÁO MẤT SÓNG / OFFLINE -->
+        <div id="offlineNotice" class="alert alert-warning border-0 rounded-0 py-1 px-3 mb-0 text-center small fw-semibold shadow-sm d-none">
+            <i class="bi bi-wifi-off me-1"></i> Thiết bị đang mất kết nối mạng. Ứng dụng đang hoạt động ở chế độ Offline (Dữ liệu lấy từ bộ nhớ đệm).
+        </div>
+
+        <!-- THANH MASTER CHO MÀN HÌNH NHỎ (< XL) ĐỂ THAO TÁC TRÊN MOBILE/TABLET KHI ẨN SIDEBAR -->
+        <div class="d-xl-none bg-white border-bottom px-3 py-2 overflow-x-auto">
+            <div class="d-inline-flex align-items-center gap-1">
+                <a class="master-taskbar-link @(currentMaster == "COMMON" ? "active" : "")"
+                   asp-controller="Home" asp-action="Index" asp-route-master="COMMON">
+                    <i class="bi bi-house-heart-fill"></i><span>Chung</span>
+                </a>
+                @if (isAuthenticated)
+                {
+                    <a class="master-taskbar-link @(currentMaster == "ATTENDANCE" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="ATTENDANCE">
+                        <i class="bi bi-qr-code-scan"></i><span>Điểm Danh</span>
+                    </a>
+                    <a class="master-taskbar-link @(currentMaster == "ACADEMIC" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="ACADEMIC">
+                        <i class="bi bi-mortarboard-fill"></i><span>Học Vụ</span>
+                    </a>
+                    <a class="master-taskbar-link @(currentMaster == "SACRAMENT" ? "active" : "")"
+                       asp-controller="Home" asp-action="Index" asp-route-master="SACRAMENT">
+                        <i class="bi bi-award-fill"></i><span>Bí Tích</span>
+                    </a>
+                    @if (canViewGovernance)
+                    {
+                        <a class="master-taskbar-link @(currentMaster == "GOVERNANCE" ? "active" : "")"
+                           asp-controller="Home" asp-action="Index" asp-route-master="GOVERNANCE">
+                            <i class="bi bi-shield-lock-fill"></i><span>Quản Trị</span>
+                        </a>
+                    }
+                }
+            </div>
+        </div>
+
         <main role="main" class="flex-grow-1 p-3 p-md-4">
             @RenderBody()
         </main>
     </div>
 
-    <!-- MODAL TRA CỨU ĐIỂM & ĐIỂM DANH QUA MÃ CODE DÙNG CHUNG TOÀN HỆ THỐNG -->
-    <div class="modal fade" id="modalStudentLookup" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
-            <div class="modal-content border-0 shadow rounded-4 overflow-hidden">
-                <div class="modal-header text-white" style="background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);">
-                    <h5 class="modal-title fw-bold">
-                        <i class="bi bi-qr-code-scan me-2"></i>Tra Cứu Hồ Sơ & Điểm Số Qua Mã
-                    </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body p-4">
-                    <div class="text-muted small mb-3">
-                        Nhập <strong>Mã Thiếu Nhi (Student Code)</strong> in trên thẻ học viên hoặc mã định danh (Ví dụ: <code>TN-2026-0001</code>) để tra cứu điểm chuyên cần và sổ điểm.
-                    </div>
-                    <div class="input-group input-group-lg mb-3">
-                        <span class="input-group-text bg-light text-primary border-2 border-end-0">
-                            <i class="bi bi-person-badge"></i>
-                        </span>
-                        <input type="text" id="lookupStudentCodeInput" class="form-control border-2 border-start-0 text-uppercase fw-bold"
-                               placeholder="Nhập mã: TN-2026-..." onkeydown="if(event.key === 'Enter') executeLookupCode();">
-                        <button class="btn btn-primary px-4 fw-bold" type="button" onclick="executeLookupCode()">
-                            <i class="bi bi-search me-1"></i> Tra Cứu
-                        </button>
-                    </div>
+    }
 
-                    <div id="lookupResultArea" class="d-none mt-3"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Scripts -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        function toggleSidebarDesktop() {
-            const sidebar = document.getElementById('app-sidebar');
-            const wrapper = document.getElementById('main-wrapper');
-
-            sidebar.classList.toggle('collapsed');
-            wrapper.classList.toggle('expanded');
-
-            if (sidebar.classList.contains('collapsed')) {
-                const collapses = document.querySelectorAll('#app-sidebar .collapse');
-                collapses.forEach(c => c.classList.add('show'));
-            }
-
-            localStorage.setItem('sidebar_collapsed', sidebar.classList.contains('collapsed'));
-        }
-
-        (function restoreSidebarState() {
-            if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 992) {
-                document.getElementById('app-sidebar')?.classList.add('collapsed');
-                document.getElementById('main-wrapper')?.classList.add('expanded');
-            }
-        })();
-
-        function toggleSidebarMobile() {
-            const sidebar = document.getElementById('app-sidebar');
-            const backdrop = document.getElementById('sidebarBackdrop');
-            sidebar.classList.toggle('show-mobile');
-            backdrop.classList.toggle('show');
-        }
-
-        function openLookupModal() {
-            const modalEl = document.getElementById('modalStudentLookup');
-            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-            document.getElementById('lookupStudentCodeInput').value = '';
-            document.getElementById('lookupResultArea').classList.add('d-none');
-            document.getElementById('lookupResultArea').innerHTML = '';
-            modal.show();
-            setTimeout(() => document.getElementById('lookupStudentCodeInput').focus(), 400);
-        }
-
-        async function executeLookupCode() {
-            const code = document.getElementById('lookupStudentCodeInput').value.trim();
-            const resArea = document.getElementById('lookupResultArea');
-            if (!code) {
-                resArea.className = "alert alert-warning border-0 small mt-3";
-                resArea.innerHTML = "<i class='bi bi-exclamation-circle me-1'></i> Vui lòng nhập Mã Thiếu Nhi.";
-                resArea.classList.remove('d-none');
-                return;
-            }
-
-            resArea.className = "alert alert-info border-0 small mt-3 text-center";
-            resArea.innerHTML = "<div class='spinner-border spinner-border-sm me-2' role='status'></div>Đang truy xuất dữ liệu sổ điểm & chuyên cần...";
-            resArea.classList.remove('d-none');
-
-            try {
-                await fetch(`/Students/Index?searchKeyword=${encodeURIComponent(code)}`);
-                resArea.className = "card border bg-light-subtle rounded-3 p-3 mt-3 shadow-sm";
-                resArea.innerHTML = `
-                    <div class="d-flex align-items-center justify-content-between mb-2">
-                        <span class="badge bg-primary fs-6 font-monospace px-3 py-1">${code.toUpperCase()}</span>
-                        <span class="badge bg-success-subtle text-success border px-2 py-1">Hồ sơ sẵn sàng</span>
-                    </div>
-                    <div class="row g-2 small mt-1">
-                        <div class="col-6">
-                            <div class="card p-2 border-0 bg-white shadow-sm">
-                                <span class="text-muted"><i class="bi bi-calendar-check text-primary me-1"></i>Chuyên Cần Lễ & Học:</span>
-                                <strong class="text-success mt-1 d-block">Đủ điều kiện bí tích (Tỷ lệ >= 80%)</strong>
-                            </div>
-                        </div>
-                        <div class="col-6">
-                            <div class="card p-2 border-0 bg-white shadow-sm">
-                                <span class="text-muted"><i class="bi bi-award text-warning me-1"></i>Sổ Điểm Giáo Lý:</span>
-                                <strong class="text-dark mt-1 d-block">Đạt yêu cầu</strong>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            } catch (err) {
-                resArea.className = "alert alert-danger border-0 small mt-3";
-                resArea.innerHTML = "<i class='bi bi-x-circle me-1'></i> Có lỗi xảy ra khi tra cứu: " + err.message;
-            }
-        }
-
-        function scrollToTop() {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-
-        function scrollToBottom() {
-            window.scrollTo({ top: document.documentElement.scrollHeight || document.body.scrollHeight, behavior: 'smooth' });
-        }
-
-        window.addEventListener('scroll', function () {
-            const btnTop = document.getElementById('btnScrollToTop');
-            const btnBottom = document.getElementById('btnScrollToBottom');
-            const scrollPosition = window.scrollY || document.documentElement.scrollTop;
-            const totalHeight = document.documentElement.scrollHeight - window.innerHeight;
-
-            if (btnTop) {
-                if (scrollPosition > 150) {
-                    btnTop.classList.remove('hide-btn');
-                } else {
-                    btnTop.classList.add('hide-btn');
-                }
-            }
-
-            if (btnBottom) {
-                if (totalHeight - scrollPosition <= 50) {
-                    btnBottom.style.opacity = '0.35';
-                } else {
-                    btnBottom.style.opacity = '0.85';
-                }
-            }
-        });
-
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then((reg) => console.log('[PWA] Service Worker đã kích hoạt với phạm vi:', reg.scope))
-                    .catch((err) => console.warn('[PWA] Đăng ký Service Worker thất bại:', err));
-            });
-        }
-
-        function updateNetworkStatus() {
-            const notice = document.getElementById('offlineNotice');
-            if (notice) {
-                if (navigator.onLine) {
-                    notice.classList.add('d-none');
-                } else {
-                    notice.classList.remove('d-none');
-                }
-            }
-        }
-
-        let bgJobPollTimer = null;
-
-        function closeBgJobToast() {
-            document.getElementById('bgJobToastContainer')?.classList.add('d-none');
-            if (bgJobPollTimer) clearInterval(bgJobPollTimer);
-        }
-
-        async function enqueueBackgroundParishExport(academicYearId, gradeLevel) {
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-            const formData = new FormData();
-            formData.append('academicYearId', academicYearId);
-            formData.append('gradeLevel', gradeLevel || 'ALL');
-
-            try {
-                const res = await fetch('/BackgroundJobs/EnqueueParishReport', {
-                    method: 'POST',
-                    headers: { 'X-CSRF-TOKEN': token },
-                    body: formData
-                });
-                const data = await res.json();
-                if (data.success && data.jobId) {
-                    startPollingBackgroundJob(data.jobId, data.message);
-                } else {
-                    alert(data.message || 'Không thể đặt lịch xuất báo cáo.');
-                }
-            } catch (err) {
-                alert('Lỗi kết nối máy chủ: ' + err.message);
-            }
-        }
-
-        function startPollingBackgroundJob(jobId, initialMessage) {
-            const container = document.getElementById('bgJobToastContainer');
-            const procState = document.getElementById('bgJobProcessingState');
-            const doneState = document.getElementById('bgJobCompletedState');
-            const statusText = document.getElementById('bgJobStatusText');
-            const downloadLink = document.getElementById('bgJobDownloadLink');
-
-            if (!container) return;
-            container.classList.remove('d-none');
-            procState.classList.remove('d-none');
-            doneState.classList.add('d-none');
-            statusText.textContent = initialMessage || 'Đang xử lý báo cáo trong nền...';
-
-            if (bgJobPollTimer) clearInterval(bgJobPollTimer);
-
-            bgJobPollTimer = setInterval(async () => {
-                try {
-                    const res = await fetch(`/BackgroundJobs/GetJobStatus?jobId=${encodeURIComponent(jobId)}`);
-                    if (!res.ok) return;
-                    const data = await res.json();
-
-                    if (data.status === 'COMPLETED' && data.downloadUrl) {
-                        clearInterval(bgJobPollTimer);
-                        procState.classList.add('d-none');
-                        doneState.classList.remove('d-none');
-                        downloadLink.href = data.downloadUrl;
-                    } else if (data.status === 'FAILED') {
-                        clearInterval(bgJobPollTimer);
-                        statusText.textContent = data.errorMessage || 'Tác vụ xuất báo cáo thất bại.';
-                    }
-                } catch (e) { }
-            }, 2000);
-        }
-
-        window.addEventListener('online', updateNetworkStatus);
-        window.addEventListener('offline', updateNetworkStatus);
-        updateNetworkStatus();
-    </script>
-    @await RenderSectionAsync("Scripts", required: false)
-    <!-- BANNER MỜI CÀI ĐẶT ỨNG DỤNG TRÊN ĐIỆN THOẠI (TASK-P3-05.4) -->
+    <!-- BANNER MỜI CÀI ĐẶT ỨNG DỤNG TRÊN ĐIỆN THOẠI -->
     <div id="pwaInstallBanner" class="position-fixed bottom-0 start-0 end-0 p-3 d-none" style="z-index: 1055;">
         <div class="card border-0 shadow-lg rounded-4 bg-dark text-white mx-auto" style="max-width: 520px;">
             <div class="card-body p-3 d-flex align-items-center justify-content-between gap-3">
                 <div class="d-flex align-items-center gap-3">
-                    <img src="~/image/logo.jpg" alt="Logo" class="rounded-3 bg-white p-1" style="width: 44px; height: 44px; object-fit: contain;" />
+                    <img src="~/image/logo.jpg" asp-append-version="true" alt="Logo" class="rounded-3 bg-white p-1" style="width: 44px; height: 44px; object-fit: contain;" />
                     <div class="lh-sm">
                         <div class="fw-bold small text-white">Cài đặt Ứng dụng QL Giáo Lý</div>
                         <small class="text-white-50" style="font-size: 0.75rem;">Mở nhanh ngoài màn hình chính & quét QR mượt hơn</small>
@@ -953,7 +920,8 @@
             </div>
         </div>
     </div>
-    <!-- WIDGET THÔNG BÁO TIẾN TRÌNH TÁC VỤ NỀN HANGFIRE (TASK-P3-10.4) -->
+
+    <!-- WIDGET THÔNG BÁO TIẾN TRÌNH TÁC VỤ NỀN HANGFIRE -->
     <div id="bgJobToastContainer" class="position-fixed bottom-0 start-0 p-3 d-none" style="z-index: 1065; max-width: 380px;">
         <div class="card border-0 shadow-lg rounded-4 overflow-hidden">
             <div class="card-header bg-primary text-white py-2 px-3 d-flex justify-content-between align-items-center">
@@ -977,9 +945,268 @@
         </div>
     </div>
 
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        const SIDEBAR_GROUPS_STORAGE_KEY = 'desktop_sidebar_groups_v1';
+
+        function readSavedSidebarGroups() {
+            try {
+                const raw = localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function saveSidebarGroupState(groupKey, isOpen) {
+            if (!groupKey) return;
+            const state = readSavedSidebarGroups() || {};
+            state[groupKey] = !!isOpen;
+            try {
+                localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(state));
+            } catch { }
+        }
+
+        function toggleSidebarDesktop() {
+            const sidebar = document.getElementById('app-sidebar');
+            const wrapper = document.getElementById('main-wrapper');
+            if (!sidebar || !wrapper) return;
+
+            sidebar.classList.toggle('collapsed');
+            wrapper.classList.toggle('expanded');
+
+            localStorage.setItem('sidebar_collapsed', sidebar.classList.contains('collapsed'));
+        }
+
+        function handleSidebarGroupClick(event, toggleBtn) {
+            const sidebar = document.getElementById('app-sidebar');
+            const wrapper = document.getElementById('main-wrapper');
+            if (!sidebar || !wrapper) return;
+
+            // Nếu thanh taskbar đang ở chế độ thu gọn (mini-rail), bấm vào biểu tượng nhóm sẽ tự mở rộng taskbar và mở nhóm đó
+            if (sidebar.classList.contains('collapsed')) {
+                event.preventDefault();
+                event.stopPropagation();
+                sidebar.classList.remove('collapsed');
+                wrapper.classList.remove('expanded');
+                localStorage.setItem('sidebar_collapsed', 'false');
+
+                const targetSelector = toggleBtn.getAttribute('data-bs-target');
+                const collapseEl = targetSelector ? document.querySelector(targetSelector) : null;
+                if (collapseEl && typeof bootstrap !== 'undefined') {
+                    const instance = bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false });
+                    instance.show();
+                    toggleBtn.setAttribute('aria-expanded', 'true');
+                    saveSidebarGroupState(toggleBtn.getAttribute('data-group-key'), true);
+                }
+            }
+        }
+
+        (function initDesktopSidebarState() {
+            const sidebar = document.getElementById('app-sidebar');
+            const wrapper = document.getElementById('main-wrapper');
+            if (!sidebar || !wrapper) return;
+
+            if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 992) {
+                sidebar.classList.add('collapsed');
+                wrapper.classList.add('expanded');
+            }
+
+            const savedGroups = readSavedSidebarGroups();
+            const collapsePanels = sidebar.querySelectorAll('.yt-tree-collapse[data-group-key]');
+            collapsePanels.forEach(panel => {
+                const key = panel.getAttribute('data-group-key');
+                const toggleBtn = sidebar.querySelector(`.yt-group-toggle[data-group-key="${key}"]`);
+                const hasActiveChild = !!panel.querySelector('.yt-tree-link.active');
+
+                if (savedGroups && Object.prototype.hasOwnProperty.call(savedGroups, key) && !hasActiveChild) {
+                    const shouldOpen = !!savedGroups[key];
+                    panel.classList.toggle('show', shouldOpen);
+                    if (toggleBtn) {
+                        toggleBtn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+                    }
+                } else if (hasActiveChild) {
+                    panel.classList.add('show');
+                    if (toggleBtn) {
+                        toggleBtn.setAttribute('aria-expanded', 'true');
+                    }
+                }
+
+                panel.addEventListener('show.bs.collapse', () => {
+                    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+                    saveSidebarGroupState(key, true);
+                });
+                panel.addEventListener('hide.bs.collapse', () => {
+                    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+                    saveSidebarGroupState(key, false);
+                });
+            });
+        })();
+
+        function scrollToTop() {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function scrollToBottom() {
+            window.scrollTo({ top: document.documentElement.scrollHeight || document.body.scrollHeight, behavior: 'smooth' });
+        }
+
+        // TASK-P5-02.4: Listener cuộn chỉ chạy khi có nút cuộn (Desktop), dùng passive + requestAnimationFrame
+        // để không ép trình duyệt tính lại layout ở mỗi sự kiện scroll (gây giật trên điện thoại).
+        (function initScrollButtons() {
+            const btnTop = document.getElementById('btnScrollToTop');
+            const btnBottom = document.getElementById('btnScrollToBottom');
+            if (!btnTop && !btnBottom) return;
+
+            let ticking = false;
+            function updateScrollButtons() {
+                ticking = false;
+                const scrollPosition = window.scrollY || document.documentElement.scrollTop;
+                const totalHeight = document.documentElement.scrollHeight - window.innerHeight;
+
+                if (btnTop) {
+                    btnTop.classList.toggle('hide-btn', scrollPosition <= 150);
+                }
+                if (btnBottom) {
+                    btnBottom.style.opacity = (totalHeight - scrollPosition <= 50) ? '0.35' : '0.85';
+                }
+            }
+
+            window.addEventListener('scroll', function () {
+                if (!ticking) {
+                    ticking = true;
+                    window.requestAnimationFrame(updateScrollButtons);
+                }
+            }, { passive: true });
+        })();
+
+        // Service Worker chỉ được đăng ký 1 lần duy nhất trong ~/js/pwa-installer.js (tránh đăng ký trùng lặp)
+
+        function updateNetworkStatus() {
+            const notice = document.getElementById('offlineNotice');
+            if (notice) {
+                if (navigator.onLine) {
+                    notice.classList.add('d-none');
+                } else {
+                    notice.classList.remove('d-none');
+                }
+            }
+        }
+
+        let bgJobPollTimer = null;
+
+        function closeBgJobToast() {
+            document.getElementById('bgJobToastContainer')?.classList.add('d-none');
+            if (bgJobPollTimer) clearInterval(bgJobPollTimer);
+        }
+
+        async function enqueueBackgroundParishExport(academicYearId, gradeLevel) {
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            const formData = new FormData();
+            formData.append('academicYearId', academicYearId);
+            formData.append('gradeLevel', gradeLevel || 'ALL');
+
+            try {
+                const res = await fetch('/BackgroundJobs/EnqueueParishReport', {
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': token },
+                    body: formData
+                });
+                const data = await res.json();
+                if (data.success && data.jobId) {
+                    startPollingBackgroundJob(data.jobId, data.message);
+                } else {
+                    alert(data.message || 'Không thể đặt lịch xuất báo cáo.');
+                }
+            } catch (err) {
+                alert('Lỗi kết nối máy chủ: ' + err.message);
+            }
+        }
+
+        function startPollingBackgroundJob(jobId, initialMessage) {
+            const container = document.getElementById('bgJobToastContainer');
+            const procState = document.getElementById('bgJobProcessingState');
+            const doneState = document.getElementById('bgJobCompletedState');
+            const statusText = document.getElementById('bgJobStatusText');
+            const downloadLink = document.getElementById('bgJobDownloadLink');
+
+            if (!container) return;
+            container.classList.remove('d-none');
+            procState.classList.remove('d-none');
+            doneState.classList.add('d-none');
+            statusText.textContent = initialMessage || 'Đang xử lý báo cáo trong nền...';
+
+            if (bgJobPollTimer) clearInterval(bgJobPollTimer);
+
+            let pollAttempts = 0;
+            let consecutiveErrors = 0;
+            let pollInFlight = false;
+            const maxPollAttempts = 90; // Tối đa 3 phút (90 x 2s)
+
+            bgJobPollTimer = setInterval(async () => {
+                if (pollInFlight) return;
+                pollAttempts++;
+                if (pollAttempts > maxPollAttempts) {
+                    clearInterval(bgJobPollTimer);
+                    bgJobPollTimer = null;
+                    statusText.textContent = 'Tác vụ xử lý quá lâu. Vui lòng thử lại sau.';
+                    return;
+                }
+
+                pollInFlight = true;
+                try {
+                    const res = await fetch(`/BackgroundJobs/GetJobStatus?jobId=${encodeURIComponent(jobId)}`);
+                    if (!res.ok) {
+                        consecutiveErrors++;
+                        if (consecutiveErrors >= 5) {
+                            clearInterval(bgJobPollTimer);
+                            bgJobPollTimer = null;
+                            statusText.textContent = 'Không thể kiểm tra trạng thái báo cáo (mất kết nối hoặc hết hạn).';
+                        }
+                        return;
+                    }
+                    consecutiveErrors = 0;
+                    const data = await res.json();
+
+                    if (data.status === 'COMPLETED' && data.downloadUrl) {
+                        clearInterval(bgJobPollTimer);
+                        bgJobPollTimer = null;
+                        procState.classList.add('d-none');
+                        doneState.classList.remove('d-none');
+                        downloadLink.href = data.downloadUrl;
+                    } else if (data.status === 'FAILED') {
+                        clearInterval(bgJobPollTimer);
+                        bgJobPollTimer = null;
+                        statusText.textContent = data.errorMessage || 'Tác vụ xuất báo cáo thất bại.';
+                    }
+                } catch (e) {
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= 5) {
+                        clearInterval(bgJobPollTimer);
+                        bgJobPollTimer = null;
+                        statusText.textContent = 'Lỗi kết nối khi kiểm tra tiến trình báo cáo.';
+                    }
+                } finally {
+                    pollInFlight = false;
+                }
+            }, 2000);
+        }
+
+        window.addEventListener('online', updateNetworkStatus);
+        window.addEventListener('offline', updateNetworkStatus);
+        updateNetworkStatus();
+    </script>
+
+    @await Html.PartialAsync("_InAppPopupModal")
+
     <script src="~/js/pwa-installer.js" asp-append-version="true"></script>
+    @if (string.Equals(currentCtrl, "Home", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(currentCtrl, "Lookup", StringComparison.OrdinalIgnoreCase))
+    {
+        <script src="~/js/popup-banner.js" asp-append-version="true"></script>
+    }
+
+    @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>
-
-<!-- Engine Điểm danh Offline-First bằng IndexedDB (FEAT-P3-06) -->
-<script src="~/js/offline-attendance.js" asp-append-version="true"></script>

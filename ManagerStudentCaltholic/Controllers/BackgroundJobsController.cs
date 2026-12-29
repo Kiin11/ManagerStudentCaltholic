@@ -156,6 +156,13 @@ namespace ManagerStudentCaltholic.Controllers
                 return NotFound(new { success = false, message = "Không tìm thấy thông tin công việc hoặc đã hết hạn." });
             }
 
+            // P2-SEC-03 FIX: Chỉ người tạo lệnh xuất báo cáo hoặc Ban Điều Hành / Admin mới được xem trạng thái
+            var currentUserName = User.Identity?.Name ?? string.Empty;
+            if (!IsLeadership && !string.Equals(meta.RequestedBy, currentUserName, StringComparison.OrdinalIgnoreCase))
+            {
+                return Forbid();
+            }
+
             return Json(new
             {
                 success = true,
@@ -170,7 +177,7 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         /// <summary>
-        /// 4. GET: /BackgroundJobs/DownloadExport?jobId=... (Tải xuống file báo cáo từ PrivateUploads/exports an toàn)
+        /// 4. GET: /BackgroundJobs/DownloadExport?jobId=...
         /// </summary>
         [HttpGet]
         public async Task<IActionResult> DownloadExport(string jobId)
@@ -183,18 +190,24 @@ namespace ManagerStudentCaltholic.Controllers
                 return NotFound("Báo cáo chưa hoàn tất hoặc đã hết hạn lưu trữ.");
             }
 
-            // Chặn Path Traversal tuyệt đối bằng Path.GetFileName
-            var safeFileName = Path.GetFileName(meta.FileName);
-            var exportsRoot = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "PrivateUploads", "exports"));
-            var fullFilePath = Path.GetFullPath(Path.Combine(exportsRoot, safeFileName));
+            // P2-SEC-03 FIX: Chặn tải chéo báo cáo của người dùng khác
+            var currentUserName = User.Identity?.Name ?? string.Empty;
+            if (!IsLeadership && !string.Equals(meta.RequestedBy, currentUserName, StringComparison.OrdinalIgnoreCase))
+            {
+                return Forbid();
+            }
 
-            if (!fullFilePath.StartsWith(exportsRoot, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(fullFilePath))
+            var safeFileName = Path.GetFileName(meta.FileName.Trim());
+            var exportsRoot = Path.Combine(_env.ContentRootPath, "PrivateUploads", "exports");
+
+            if (!FileUploadSecurityHelper.TryResolveContainedPath(exportsRoot, safeFileName, out var fullFilePath)
+                || !System.IO.File.Exists(fullFilePath))
             {
                 return NotFound("Không tìm thấy tệp báo cáo trên máy chủ.");
             }
 
-            var fileBytes = await System.IO.File.ReadAllBytesAsync(fullFilePath);
-            return File(fileBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", safeFileName);
+            var contentType = FileUploadSecurityHelper.GetSafeMimeType(Path.GetExtension(safeFileName));
+            return PhysicalFile(fullFilePath, contentType, safeFileName);
         }
     }
 }

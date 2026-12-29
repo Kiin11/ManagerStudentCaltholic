@@ -1,9 +1,48 @@
-﻿@model ManagerStudentCaltholic.Models.ViewModels.ClassAttendanceSheetViewModel
+@model ManagerStudentCaltholic.Models.ViewModels.ClassAttendanceSheetViewModel
+@using ManagerStudentCaltholic.Extensions
 @{
     ViewData["Title"] = $"Sổ Điểm Danh - {Model.ClassName}";
     var classes = ViewBag.Classes as List<ManagerStudentCaltholic.Models.Entities.ClassRoom> ?? new();
     var sessionCtx = ViewBag.SessionContext as ManagerStudentCaltholic.Models.DTOs.ClassSessionContextDto;
     bool canManageCache = User.IsInRole("Admin") || User.IsInRole("SpiritualDirector") || User.IsInRole("ExecutiveBoard") || User.IsInRole("BranchHead");
+    int pendingDisputes = ViewBag.PendingDisputesCount != null ? (int)ViewBag.PendingDisputesCount : 0;
+    bool isMobile = Context.Request.IsMobileDevice();
+    bool hasClassColumn = Model.DayOfWeek != DayOfWeek.Thursday;
+}
+
+@section Styles {
+    <style>
+        /* Cho phép position: sticky bám theo viewport trên cả Desktop & Mobile */
+        body,
+        .mobile-main-wrapper {
+            overflow-x: hidden !important;
+            overflow-x: clip !important;
+        }
+
+        /* Desktop: Ghim cố định tiêu đề bảng khi cuộn trang */
+        .attendance-table-wrap {
+            width: 100%;
+        }
+
+        #tableAttendance thead th {
+            position: sticky;
+            top: var(--topbar-height, 64px);
+            z-index: 1015;
+            background-clip: padding-box;
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+        }
+
+        #tableAttendance thead th:not(.bg-success-subtle):not(.bg-primary-subtle) {
+            background-color: #f8fafc !important;
+        }
+
+        @@media (max-width: 991.98px) {
+            .attendance-table-wrap {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+        }
+    </style>
 }
 
 @Html.AntiForgeryToken()
@@ -25,7 +64,7 @@
                         @if (sessionCtx.HasUnsyncedChanges)
                         {
                             <span class="badge bg-warning text-dark" id="badgeRedisDirtyState">
-                                <i class="bi bi-clock-history me-1"></i>Đang chờ Sync-back về DB (10p/lần)
+                                <i class="bi bi-clock-history me-1"></i>Đang chờ Sync-back về DB (2p/lần)
                             </span>
                         }
                         else
@@ -50,11 +89,19 @@
                     @if (canManageCache)
                     {
                         <div class="d-flex flex-wrap gap-2 mt-3">
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3" onclick="triggerPreWarmRedis()">
+                            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 d-none" onclick="triggerPreWarmRedis()">
                                 <i class="bi bi-fire me-1"></i> Nạp Đệm Redis (Pre-warm)
                             </button>
-                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3" onclick="triggerFlushRedisToDb()">
+                            <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 d-none" onclick="triggerFlushRedisToDb()">
                                 <i class="bi bi-database-fill-up me-1"></i> Đồng Bộ Redis Xuống DB Ngay
+                            </button>
+                            <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-bold shadow-sm"
+                                    onclick="openClassDisputesModal(@Model.ClassId)">
+                                <i class="bi bi-flag-fill me-1"></i> Duyệt Báo Sai Sót PH
+                                @if (pendingDisputes > 0)
+                                {
+                                    <span class="badge bg-danger text-white rounded-pill ms-1">@pendingDisputes</span>
+                                }
                             </button>
                         </div>
                     }
@@ -90,6 +137,7 @@
     </div>
 }
 
+
 <div class="container-fluid py-4">
     <!-- Header & Bộ Lọc Lớp / Ngày -->
     <div class="card border-0 shadow-sm rounded-3 mb-4">
@@ -107,30 +155,18 @@
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-6">
-                   <!-- <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 shadow-sm" onclick="openAttendanceRuleModal(@Model.ClassId)">
-                        <i class="bi bi-sliders me-1 text-primary"></i> Quy Ước Tính Điểm
-                    </button> -->
                     <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-calendar3 me-1"></i>Ngày Điểm Danh:</label>
                     <input type="date" id="inputDate" class="form-control" value="@ViewBag.SelectedDate" onchange="onFilterChange()" />
                 </div>
-                <div class="col-lg-6 col-md-12 d-flex justify-content-lg-end justify-content-start align-items-end gap-2 mt-3 mt-lg-0">
-                    <div>
-                        <a asp-controller="Students" asp-action="PrintBadges" asp-route-classId="@Model.ClassId" target="_blank" class="btn btn-outline-info">
-                            <i class="bi bi-printer me-1"></i> In Thẻ QR Lớp
-                        </a>
-                    </div>
-                    @if (Model.DayOfWeek == DayOfWeek.Sunday)
+                <div class="col-lg-6 col-md-12 d-flex flex-wrap justify-content-lg-end justify-content-start align-items-end gap-2 mt-3 mt-lg-0">
+                    @if (!isMobile)
                     {
-                        <button type="button" class="btn btn-outline-success" onclick="markAllClass(true)">
-                            <i class="bi bi-check-all me-1"></i>Tất cả có mặt học
-                        </button>
+                        <div>
+                            <a asp-controller="Students" asp-action="PrintBadges" asp-route-classId="@Model.ClassId" target="_blank" class="btn btn-outline-info">
+                                <i class="bi bi-printer me-1"></i> In Thẻ QR Lớp
+                            </a>
+                        </div>
                     }
-                    <button type="button" class="btn btn-outline-primary" onclick="markAllMass(true)">
-                        <i class="bi bi-check2-circle me-1"></i>Tất cả có mặt Lễ
-                    </button>
-                    <button type="button" class="btn btn-primary px-4 shadow-sm" onclick="saveBatchAttendance()">
-                        <i class="bi bi-floppy-fill me-1"></i>Lưu Điểm Danh
-                    </button>
                     <!-- Nút mở Popup Gửi Tin Nhắn Nhanh -->
                     <button type="button" class="btn btn-primary px-3 shadow-sm" onclick="openMessagePopup()">
                         <i class="bi bi-chat-text-fill me-1"></i> Mẫu Tin Nhắn Phụ Huynh
@@ -142,43 +178,16 @@
 
     <!-- Alert Box Thông Báo Toast/Inline -->
     <div id="attendanceAlert" class="alert d-none shadow-sm border-0" role="alert"></div>
-    <!-- THANH TRẠNG THÁI OFFLINE-FIRST & ĐỒNG BỘ INDEXEDDB (FEAT-P3-06) -->
-    <div id="offlineAttendanceStatusBar" class="alert alert-light border shadow-sm rounded-3 py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center">
-        <div class="d-flex align-items-center gap-2 small">
-            <i class="bi bi-cloud-check-fill text-primary fs-5"></i>
-            <div>
-                <span class="fw-bold text-dark">Bộ nhớ Điểm danh Offline (IndexedDB):</span>
-                <span class="badge bg-primary-subtle text-primary border ms-1" id="badgeOfflineCachedCount">0 thiếu nhi</span>
-                <span class="ms-2 text-muted">Chờ đồng bộ:</span>
-                <span class="badge bg-secondary rounded-pill" id="badgeOfflinePendingCount">0</span>
-            </div>
-        </div>
-        <div class="d-flex align-items-center gap-2 mt-2 mt-sm-0">
-            <button type="button" id="btnOfflineManualSync" class="btn btn-sm btn-warning fw-bold rounded-pill px-3 d-none"
-                    onclick="ParishOfflineEngine.syncPendingAttendances(true)">
-                <i class="bi bi-cloud-arrow-up-fill me-1"></i> Đồng Bộ Ngay
-            </button>
-            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3"
-                    onclick="downloadOfflineClassCache()">
-                <i class="bi bi-cloud-arrow-down me-1"></i> Tải Dữ Liệu Offline
-            </button>
-        </div>
-    </div>
-
-    <!-- Thanh tiến trình đồng bộ Background Sync -->
-    <div id="offlineSyncProgressWrap" class="card border-0 shadow-sm rounded-3 mb-3 p-3 bg-primary-subtle d-none">
-        <div class="d-flex justify-content-between align-items-center mb-1">
-            <span class="small fw-bold text-primary" id="offlineSyncProgressText">Đang đồng bộ dữ liệu điểm danh...</span>
-            <span class="spinner-border spinner-border-sm text-primary"></span>
-        </div>
-        <div class="progress" style="height: 8px;">
-            <div id="offlineSyncProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: 25%"></div>
-        </div>
+    <div class="d-flex justify-content-end mb-3">
+        <a asp-controller="MassCampaigns" asp-action="Index" asp-route-classId="@Model.ClassId"
+           id="btnMassCampaigns" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold shadow-sm">
+            <i class="bi bi-calendar2-heart-fill me-1"></i> Chiến Dịch Đi Lễ 1 Tháng (Lớp Bí Tích)
+        </a>
     </div>
 
     <!-- Bảng Điểm Danh Chuyên Cần -->
-    <div class="card border-0 shadow-sm rounded-3 overflow-hidden">
-        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-0">
+    <div class="card border-0 shadow-sm rounded-3">
+        <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2 border-0 rounded-top-3">
             <div>
                 <h5 class="fw-bold text-dark mb-0">
                     <i class="bi bi-card-checklist me-2 text-primary"></i>Sổ Chuyên Cần: @Model.ClassName
@@ -191,73 +200,141 @@
                 <i class="bi bi-qr-code-scan me-1"></i> Chế độ Quét QR Cổng
             </a>
         </div>
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0" id="tableAttendance">
-                <thead class="table-light">
-                    <tr>
-                        <th class="ps-3 text-center" style="width: 45px;">STT</th>
-                        <th>Mã QR</th>
-                        <th>Họ Và Tên</th>
-                        @if (Model.DayOfWeek == DayOfWeek.Sunday)
-                        {
-                            <th class="text-center bg-primary-subtle text-primary border-start border-end" style="width: 230px;">
-                                <i class="bi bi-book me-1"></i>GIỜ HỌC GIÁO LÝ
-                            </th>
-                        }
-                        <th class="text-center bg-success-subtle text-success border-end" style="width: 230px;">
-                            <i class="bi bi-bell-fill me-1"></i>THÁNH LỄ (@(Model.DayOfWeek == DayOfWeek.Thursday ? "T5 17h45" : "CN 6h30"))
-                        </th>
-                        <th>Ghi Chú</th>
-                        <th class="text-center" style="width: 100px;">Điểm Danh Bù</th>
-                        <th class="text-center" style="width: 100px;">Xem lịch sử</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @if (Model.Students.Any())
-                    {
-                        var stt = 1;
-                        foreach (var s in Model.Students)
-                        {
-                            <tr data-enrollment-id="@s.EnrollmentId">
-                                <td class="ps-3 text-center fw-bold text-muted">@(stt++)</td>
-                                <td>
-                                    <span class="badge bg-light text-dark border font-monospace">@s.StudentCode</span>
-                                </td>
-                                <td>
-                                    <div class="fw-bold text-dark">@s.ChristianName @s.FullName</div>
-                                    <small class="text-muted">Giới tính: @s.Gender</small>
-                                </td>
 
-                                <!-- CỘT CHUYÊN CẦN HỌC GIÁO LÝ -->
-                                @if (Model.DayOfWeek == DayOfWeek.Sunday)
-                                {
-                                    <td class="border-start border-end bg-light-subtle">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <div class="form-check form-switch mb-0">
+        @if (isMobile)
+        {
+            @if (Model.Students.Any())
+            {
+                <div class="mobile-att-sticky-header @(hasClassColumn ? "" : "mobile-att-sticky-header-single")">
+                    <div class="mobile-att-sticky-col mobile-att-sticky-col-mass">
+                        <i class="bi bi-bell-fill"></i>
+                        <span>@(Model.DayOfWeek == DayOfWeek.Thursday ? "Đi lễ Thứ 5 (17h45)" : "Đi lễ Chúa Nhật")</span>
+                    </div>
+                    @if (hasClassColumn)
+                    {
+                        <div class="mobile-att-sticky-col mobile-att-sticky-col-class">
+                            <i class="bi bi-book-fill"></i>
+                            <span>Đi học Giáo lý</span>
+                        </div>
+                    }
+                </div>
+            }
+            <!-- GIAO DIỆN MOBILE: DẠNG THẺ HỌC SINH (CỘT TRÁI: ĐI LỄ | CỘT PHẢI: ĐI HỌC) -->
+            <div id="tableAttendance" class="mobile-att-list">
+                @if (Model.Students.Any())
+                {
+                    var stt = 1;
+                    foreach (var s in Model.Students)
+                    {
+                        <div class="mobile-att-card"
+                             data-enrollment-id="@s.EnrollmentId"
+                             data-student-id="@s.StudentId"
+                             data-student-code="@s.StudentCode"
+                             data-student-name="@s.ChristianName @s.FullName">
+
+                            <!-- HÀNG TRÊN: THÔNG TIN HỌC SINH -->
+                            <div class="mobile-att-info">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                    <div>
+                                        <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                                            <span class="badge bg-secondary-subtle text-secondary rounded-pill">#@(stt++)</span>
+                                            <span class="badge bg-light text-dark border font-monospace student-code-badge">@s.StudentCode</span>
+                                            <small class="text-muted">(@s.Gender)</small>
+                                            <span class="badge rounded-pill d-none quick-save-badge"></span>
+                                        </div>
+                                        <div class="mobile-att-student-name student-fullname-text">@s.ChristianName @s.FullName</div>
+                                    </div>
+                                    <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                        <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-2 py-1"
+                                                title="Copy tin nhắn báo vắng gửi Phụ huynh"
+                                                data-enrollment-id="@s.EnrollmentId"
+                                                onclick="quickCopyAbsenceMessageFromRow(this)">
+                                            <i class="bi bi-chat-dots-fill"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-info btn-sm rounded-circle p-1 px-2"
+                                                title="Xem lịch sử điểm danh"
+                                                data-student-id="@s.StudentId"
+                                                data-student-name="@s.FullName"
+                                                onclick="openAuditTimelineFromBtn(this)">
+                                            <i class="bi bi-clock-history"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <input type="text" class="form-control form-control-sm input-note mt-1"
+                                       placeholder="Ghi chú lý do vắng/trễ..." value="@s.Note" onchange="onNoteChange(this)" />
+                            </div>
+
+                            <!-- HÀNG DƯỚI: 2 CỘT (ĐI LỄ CHÚA NHẬT | ĐI HỌC GIÁO LÝ) HOẶC THỨ 5 (1 CỘT: ĐI LỄ THỨ 5) -->
+                            @if (hasClassColumn)
+                            {
+                                <div class="mobile-att-split-row">
+                                    <!-- CỘT TRÁI: ĐI LỄ CHÚA NHẬT -->
+                                    <div class="mobile-att-col mobile-att-col-left">
+                                        <div class="mobile-att-slot-label text-success">
+                                            <span><i class="bi bi-bell-fill me-1"></i>Đi lễ CN</span>
+                                            @if (s.MassCheckInTime.HasValue)
+                                            {
+                                                <small class="text-muted fw-normal">@s.MassCheckInTime.Value.ToString(@"hh\:mm")</small>
+                                            }
+                                        </div>
+                                        <div class="mobile-att-controls">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input chk-mass" type="checkbox" role="switch"
+                                                       @(s.AttendedMass ? "checked" : "") onchange="onMassToggle(this)" />
+                                            </div>
+                                            <select class="form-select form-select-sm select-mass-status" onchange="onMassStatusChange(this)">
+                                                <!option value="LINED_UP" @(s.MassStatus == "LINED_UP" ? "selected" : "")>Xếp hàng</!option>
+                                                <!option value="PRESENT" @(s.MassStatus == "PRESENT" ? "selected" : "")>Có mặt</!option>
+                                                <!option value="LATE" @(s.MassStatus == "LATE" ? "selected" : "")>Đi trễ</!option>
+                                                <!option value="ABSENT_PERMITTED" @(s.MassStatus == "ABSENT_PERMITTED" ? "selected" : "")>Vắng có phép</!option>
+                                                <!option value="ABSENT_UNPERMITTED" @(s.MassStatus == "ABSENT_UNPERMITTED" ? "selected" : "")>Vắng k.phép</!option>
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <!-- CỘT PHẢI: ĐI HỌC CN -->
+                                    <div class="mobile-att-col mobile-att-col-right">
+                                        <div class="mobile-att-slot-label text-primary">
+                                            <span><i class="bi bi-book me-1"></i>Đi học CN</span>
+                                            @if (s.ClassCheckInTime.HasValue)
+                                            {
+                                                <small class="text-muted fw-normal">@s.ClassCheckInTime.Value.ToString(@"hh\:mm")</small>
+                                            }
+                                        </div>
+                                        <div class="mobile-att-controls">
+                                            <div class="form-check form-switch">
                                                 <input class="form-check-input chk-class" type="checkbox" role="switch"
                                                        @(s.ClassAttended ? "checked" : "") onchange="onClassToggle(this)" />
                                             </div>
-                                            <select class="form-select form-select-sm select-class-status">
+                                            <select class="form-select form-select-sm select-class-status" onchange="onClassStatusChange(this)">
                                                 <!option value="PRESENT" @(s.ClassStatus == "PRESENT" ? "selected" : "")>Có mặt</!option>
                                                 <!option value="LATE" @(s.ClassStatus == "LATE" ? "selected" : "")>Đi trễ</!option>
                                                 <!option value="ABSENT_PERMITTED" @(s.ClassStatus == "ABSENT_PERMITTED" ? "selected" : "")>Vắng có phép</!option>
                                                 <!option value="ABSENT_UNPERMITTED" @(s.ClassStatus == "ABSENT_UNPERMITTED" ? "selected" : "")>Vắng k.phép</!option>
                                             </select>
                                         </div>
-                                        @if (s.ClassCheckInTime.HasValue)
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <!-- TRƯỜNG HỢP 2: NGÀY THỨ 5 (CHỈ ĐI LỄ THỨ 5 - 1 CỘT TOÀN CHIỀU NGANG) -->
+                                <div class="mobile-att-single-row">
+                                    <div class="mobile-att-slot-label text-success">
+                                        <span>
+                                            <i class="bi bi-bell-fill me-1"></i>Đi lễ Thứ 5 (17h45)
+                                        </span>
+                                        @if (s.MassCheckInTime.HasValue)
                                         {
-                                            <small class="text-muted d-block mt-1">Giờ vào: @s.ClassCheckInTime.Value.ToString(@"hh\:mm")</small>
+                                            <small class="text-muted fw-normal">Giờ quét: @s.MassCheckInTime.Value.ToString(@"hh\:mm")</small>
                                         }
-                                    </td>
-                                }
-                                <!-- CỘT CHUYÊN CẦN THÁNH LỄ -->
-                                <td class="border-end bg-light-subtle">
-                                    <div class="d-flex align-items-center gap-2">
-                                        <div class="form-check form-switch mb-0">
+                                    </div>
+                                    <div class="mobile-att-controls">
+                                        <div class="form-check form-switch">
                                             <input class="form-check-input chk-mass" type="checkbox" role="switch"
                                                    @(s.AttendedMass ? "checked" : "") onchange="onMassToggle(this)" />
                                         </div>
-                                        <select class="form-select form-select-sm select-mass-status">
+                                        <select class="form-select form-select-sm select-mass-status" onchange="onMassStatusChange(this)">
                                             <!option value="LINED_UP" @(s.MassStatus == "LINED_UP" ? "selected" : "")>Xếp hàng</!option>
                                             <!option value="PRESENT" @(s.MassStatus == "PRESENT" ? "selected" : "")>Có mặt</!option>
                                             <!option value="LATE" @(s.MassStatus == "LATE" ? "selected" : "")>Đi trễ</!option>
@@ -265,56 +342,149 @@
                                             <!option value="ABSENT_UNPERMITTED" @(s.MassStatus == "ABSENT_UNPERMITTED" ? "selected" : "")>Vắng k.phép</!option>
                                         </select>
                                     </div>
-                                    @if (s.MassCheckInTime.HasValue)
-                                    {
-                                        <small class="text-muted d-block mt-1">Giờ quét: @s.MassCheckInTime.Value.ToString(@"hh\:mm")</small>
-                                    }
-                                </td>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="text-center py-5 text-muted bg-white rounded-3 border">
+                        <i class="bi bi-inbox fs-2 d-block mb-2"></i>
+                        Lớp chưa có thiếu nhi nào hoặc chưa được kích hoạt.
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- GIAO DIỆN DESKTOP (CỘT TRÁI: THÁNH LỄ | CỘT PHẢI: GIỜ HỌC GIÁO LÝ + STICKY HEADER) -->
+            <div class="attendance-table-wrap">
+                <table class="table table-hover align-middle mb-0" id="tableAttendance">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3 text-center" style="width: 45px;">STT</th>
+                            <th>Mã QR</th>
+                            <th>Họ Và Tên</th>
+                            <th class="text-center bg-success-subtle text-success border-start border-end" style="width: 245px;">
+                                <i class="bi bi-bell-fill me-1"></i>THÁNH LỄ (@(Model.DayOfWeek == DayOfWeek.Thursday ? "T5 17h45" : "CN 6h30"))
+                            </th>
+                            @if (hasClassColumn)
+                            {
+                                <th class="text-center bg-primary-subtle text-primary border-end" style="width: 245px;">
+                                    <i class="bi bi-book me-1"></i>GIỜ HỌC GIÁO LÝ
+                                </th>
+                            }
+                            <th>Ghi Chú</th>
+                            <th class="text-center" style="width: 110px;">Tin Nhắn PH</th>
+                            <th class="text-center" style="width: 100px;">Xem lịch sử</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.Students.Any())
+                        {
+                            var stt = 1;
+                            foreach (var s in Model.Students)
+                            {
+                                <tr data-enrollment-id="@s.EnrollmentId"
+                                    data-student-id="@s.StudentId"
+                                    data-student-code="@s.StudentCode"
+                                    data-student-name="@s.ChristianName @s.FullName">
+                                    <td class="ps-3 text-center fw-bold text-muted">@(stt++)</td>
+                                    <td>
+                                        <span class="badge bg-light text-dark border font-monospace student-code-badge">@s.StudentCode</span>
+                                    </td>
+                                    <td>
+                                        <div class="fw-bold text-dark student-fullname-text">@s.ChristianName @s.FullName</div>
+                                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                                            <small class="text-muted">Giới tính: @s.Gender</small>
+                                            <span class="badge rounded-pill d-none quick-save-badge"></span>
+                                        </div>
+                                    </td>
 
-                                <td>
-                                    <input type="text" class="form-control form-control-sm input-note" placeholder="Lý do/ghi chú..." value="@s.Note" />
-                                </td>
-                                <td>
-                                    <!-- <button type="button" class="btn btn-outline-warning btn-sm rounded-pill ms-1"
-                                            title="Điểm danh bù"
-                                            data-enrollment-id="@s.EnrollmentId"
-                                            data-student-name="@($"{s.ChristianName} {s.FullName}".Trim())"
-                                            onclick="openMakeUpModalFromBtn(this)">
-                                        <i class="bi bi-arrow-repeat"></i> Bù
-                                    </button> -->
-                                    <!-- NÚT 1-CLICK COPY TIN BÁO VẮNG GỬI ZALO/VIBER (TASK-P3-07.4) -->
-                                    <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-2"
-                                            title="1-Click Copy tin nhắn báo vắng / đi trễ gửi Phụ huynh"
-                                            data-enrollment-id="@s.EnrollmentId"
-                                            onclick="quickCopyAbsenceMessageFromRow(this)">
-                                        <i class="bi bi-chat-dots-fill"></i> Copy Tin
-                                    </button>
-                                </td>
-                                <td>
-                                    <button type="button" class="btn btn-sm btn-outline-info rounded-circle ms-1 p-1"
-                                            title="Xem lịch sử điểm danh"
-                                            data-student-id="@s.StudentId"
-                                            data-student-name="@s.FullName"
-                                            onclick="openAuditTimelineFromBtn(this)">
-                                        <i class="bi bi-clock-history"></i>
-                                    </button>
+                                    <!-- CỘT 1: CHUYÊN CẦN THÁNH LỄ -->
+                                    <td class="border-start border-end bg-light-subtle">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="badge bg-success-subtle text-success border border-success-subtle flex-shrink-0">Lễ</span>
+                                            <div class="form-check form-switch mb-0">
+                                                <input class="form-check-input chk-mass" type="checkbox" role="switch"
+                                                       @(s.AttendedMass ? "checked" : "") onchange="onMassToggle(this)" />
+                                            </div>
+                                            <select class="form-select form-select-sm select-mass-status" onchange="onMassStatusChange(this)">
+                                                <!option value="LINED_UP" @(s.MassStatus == "LINED_UP" ? "selected" : "")>Xếp hàng</!option>
+                                                <!option value="PRESENT" @(s.MassStatus == "PRESENT" ? "selected" : "")>Có mặt</!option>
+                                                <!option value="LATE" @(s.MassStatus == "LATE" ? "selected" : "")>Đi trễ</!option>
+                                                <!option value="ABSENT_PERMITTED" @(s.MassStatus == "ABSENT_PERMITTED" ? "selected" : "")>Vắng có phép</!option>
+                                                <!option value="ABSENT_UNPERMITTED" @(s.MassStatus == "ABSENT_UNPERMITTED" ? "selected" : "")>Vắng k.phép</!option>
+                                            </select>
+                                        </div>
+                                        @if (s.MassCheckInTime.HasValue)
+                                        {
+                                            <small class="text-muted d-block mt-1">Giờ quét: @s.MassCheckInTime.Value.ToString(@"hh\:mm")</small>
+                                        }
+                                    </td>
+
+                                    <!-- CỘT 2: CHUYÊN CẦN HỌC GIÁO LÝ -->
+                                    @if (hasClassColumn)
+                                    {
+                                        <td class="border-end bg-light-subtle">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle flex-shrink-0">Học</span>
+                                                <div class="form-check form-switch mb-0">
+                                                    <input class="form-check-input chk-class" type="checkbox" role="switch"
+                                                           @(s.ClassAttended ? "checked" : "") onchange="onClassToggle(this)" />
+                                                </div>
+                                                <select class="form-select form-select-sm select-class-status" onchange="onClassStatusChange(this)">
+                                                    <!option value="PRESENT" @(s.ClassStatus == "PRESENT" ? "selected" : "")>Có mặt</!option>
+                                                    <!option value="LATE" @(s.ClassStatus == "LATE" ? "selected" : "")>Đi trễ</!option>
+                                                    <!option value="ABSENT_PERMITTED" @(s.ClassStatus == "ABSENT_PERMITTED" ? "selected" : "")>Vắng có phép</!option>
+                                                    <!option value="ABSENT_UNPERMITTED" @(s.ClassStatus == "ABSENT_UNPERMITTED" ? "selected" : "")>Vắng k.phép</!option>
+                                                </select>
+                                            </div>
+                                            @if (s.ClassCheckInTime.HasValue)
+                                            {
+                                                <small class="text-muted d-block mt-1">Giờ vào: @s.ClassCheckInTime.Value.ToString(@"hh\:mm")</small>
+                                            }
+                                        </td>
+                                    }
+
+                                    <td>
+                                        <input type="text" class="form-control form-control-sm input-note" placeholder="Lý do/ghi chú..." value="@s.Note" onchange="onNoteChange(this)" />
+                                    </td>
+                                    <td>
+                                        <!-- NÚT 1-CLICK COPY TIN BÁO VẮNG GỬI ZALO/VIBER (TASK-P3-07.4) -->
+                                        <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-2"
+                                                title="1-Click Copy tin nhắn báo vắng / đi trễ gửi Phụ huynh"
+                                                data-enrollment-id="@s.EnrollmentId"
+                                                onclick="quickCopyAbsenceMessageFromRow(this)">
+                                            <i class="bi bi-chat-dots-fill"></i> Copy Tin
+                                        </button>
+                                    </td>
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-outline-info rounded-circle ms-1 p-1"
+                                                title="Xem lịch sử điểm danh"
+                                                data-student-id="@s.StudentId"
+                                                data-student-name="@s.FullName"
+                                                onclick="openAuditTimelineFromBtn(this)">
+                                            <i class="bi bi-clock-history"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr>
+                                <td colspan="@(hasClassColumn ? 8 : 7)" class="text-center py-5 text-muted">
+                                    <i class="bi bi-inbox fs-2 d-block mb-2"></i>
+                                    Lớp chưa có thiếu nhi nào hoặc chưa được kích hoạt.
                                 </td>
                             </tr>
                         }
-                    }
-                    else
-                    {
-                        <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
-                                <i class="bi bi-inbox fs-2 d-block mb-2"></i>
-                                Lớp chưa có thiếu nhi nào hoặc chưa được kích hoạt.
-                            </td>
-                        </tr>
-                    }
-                
-                </tbody>
-            </table>
-        </div>
+                    </tbody>
+                </table>
+            </div>
+        }
     </div>
 </div>
 
@@ -364,58 +534,6 @@
     </div>
 </div>
 
-<!-- Modal Điểm Danh Bù (TASK-409) -->
-<div class="modal fade" id="makeUpModal" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content border-0 shadow">
-            <div class="modal-header bg-warning bg-opacity-25">
-                <h5 class="modal-title fw-bold text-dark">
-                    <i class="bi bi-arrow-repeat me-2"></i>Điểm Danh Bù: <span id="modalStudentName"></span>
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body p-4">
-                <input type="hidden" id="makeUpEnrollmentId" />
-
-                <div class="mb-3">
-                    <label class="form-label small fw-bold text-muted">Chọn Ngày Đã Vắng Cần Bù:</label>
-                    <select id="selectMissedDate" class="form-select"></select>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label small fw-bold text-muted">Nội dung xác nhận bù:</label>
-                    <div class="d-flex gap-3 mt-1">
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="chkMakeUpMass" checked>
-                            <label class="form-check-label fw-semibold" for="chkMakeUpMass">Bù Thánh Lễ</label>
-                        </div>
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="chkMakeUpClass" checked>
-                            <label class="form-check-label fw-semibold" for="chkMakeUpClass">Bù Bài Giáo Lý</label>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label small fw-bold text-muted">Ngày Thực Hiện Bù:</label>
-                    <input type="date" id="inputMakeUpDate" class="form-control" value="@DateTime.Today.ToString("yyyy-MM-dd")" />
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label small fw-bold text-muted">Hình Thức / Lý Do Bù:</label>
-                    <textarea id="textMakeUpReason" class="form-control" rows="2" placeholder="Ví dụ: Đã dự lễ bù tối Thứ 7 hoặc đã trả bài kinh cho GLV..."></textarea>
-                </div>
-            </div>
-            <div class="modal-footer bg-light">
-                <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Hủy</button>
-                <button type="button" class="btn btn-warning px-4 fw-bold shadow-sm" onclick="submitMakeUpAttendance()">
-                    <i class="bi bi-check2-circle me-1"></i> Xác Nhận Bù
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- Modal Audit Trail Timeline (TASK-713) -->
 <div class="modal fade" id="auditTimelineModal" tabindex="-1" aria-labelledby="auditTimelineLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -452,22 +570,20 @@
             <div class="modal-body p-4">
                 <input type="hidden" id="ruleClassId" />
 
-                <!-- Tỷ trọng Lễ / Học -->
+                <!-- Tỷ trọng Lễ CN / Lễ T5 / Học GL -->
                 <label class="form-label fw-bold small text-dark">1. Tỷ Trọng Tính Điểm (Tổng = 100%)</label>
                 <div class="row g-2 mb-3">
-                    <div class="col-6">
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text bg-light">Thánh Lễ</span>
-                            <input type="number" id="ruleMassWeight" class="form-control text-center fw-bold" min="0" max="100" onchange="autoBalanceClassWeight(this)" />
-                            <span class="input-group-text">%</span>
-                        </div>
+                    <div class="col-4">
+                        <label class="form-label small text-muted mb-1">Lễ Chúa Nhật (%)</label>
+                        <input type="number" id="ruleSundayMassWeight" class="form-control form-control-sm text-center fw-bold" min="0" max="100" value="40" onchange="autoBalanceClassWeight()" />
                     </div>
-                    <div class="col-6">
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text bg-light">Giờ Học</span>
-                            <input type="number" id="ruleClassWeight" class="form-control text-center fw-bold" min="0" max="100" readonly />
-                            <span class="input-group-text">%</span>
-                        </div>
+                    <div class="col-4">
+                        <label class="form-label small text-muted mb-1">Lễ Thứ Năm (%)</label>
+                        <input type="number" id="ruleThursdayMassWeight" class="form-control form-control-sm text-center fw-bold" min="0" max="100" value="20" onchange="autoBalanceClassWeight()" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small text-muted mb-1">Giờ Học GL (%)</label>
+                        <input type="number" id="ruleClassWeight" class="form-control form-control-sm text-center fw-bold bg-light" min="0" max="100" value="40" readonly />
                     </div>
                 </div>
 
@@ -514,58 +630,268 @@
     </div>
 </div>
 
+<!-- Modal Duyệt Báo Sai Sót  -->
+<div class="modal fade" id="modalClassDisputes" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content rounded-4 border-0 shadow">
+            <div class="modal-header bg-danger text-white">
+                <h6 class="modal-title fw-bold mb-0">
+                    <i class="bi bi-inbox-fill me-2"></i>Duyệt Yêu Cầu Đính Chính Điểm Danh Từ Phụ Huynh (@Model.ClassName)
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-3">
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Thiếu Nhi</th>
+                                <th>Ngày &amp; Buổi</th>
+                                <th>Đề Nghị Đính Chính</th>
+                                <th>Lý Do Phụ Huynh Gửi</th>
+                                <th style="min-width: 195px;">Xử Lý Của GLV</th>
+                            </tr>
+                        </thead>
+                        <tbody id="classDisputesTableBody">
+                            <tr><td colspan="5" class="text-center py-3">Đang tải...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @section Scripts {
     <script>
+        function getLocalTodayIsoDate() {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
         function onFilterChange() {
             const classId = document.getElementById('selectClass').value;
             const date = document.getElementById('inputDate').value;
             window.location.href = `/Attendance/Index?classId=${classId}&date=${date}`;
         }
 
-        function onClassToggle(chk) {
-            const row = chk.closest('tr');
-            const selectStatus = row.querySelector('.select-class-status');
-            if (chk.checked) {
-                if (selectStatus.value === 'ABSENT_UNPERMITTED' || selectStatus.value === 'ABSENT_PERMITTED') {
-                    selectStatus.value = 'PRESENT';
-                }
-            } else {
-                selectStatus.value = 'ABSENT_UNPERMITTED';
+        const rowSaveSequenceMap = new Map();
+        const rowBadgeHideTimers = new Map();
+
+        function buildRowAttendanceItem(row) {
+            const enrollmentId = parseInt(row.getAttribute('data-enrollment-id'));
+            const code = row.getAttribute('data-student-code') || row.querySelector('.student-code-badge')?.textContent?.trim() || '';
+
+            const chkClass = row.querySelector('.chk-class');
+            const selClass = row.querySelector('.select-class-status');
+            const classAttended = chkClass ? chkClass.checked : false;
+            const classStatus = selClass ? selClass.value : 'ABSENT_UNPERMITTED';
+
+            const chkMass = row.querySelector('.chk-mass');
+            const selMass = row.querySelector('.select-mass-status');
+            const attendedMass = chkMass ? chkMass.checked : false;
+            const massStatus = selMass ? selMass.value : 'ABSENT_UNPERMITTED';
+
+            const inputNote = row.querySelector('.input-note');
+            const note = inputNote ? inputNote.value : '';
+
+            return {
+                enrollmentId: enrollmentId,
+                studentCode: code,
+                classAttended: classAttended,
+                classStatus: classStatus,
+                attendedMass: attendedMass,
+                massStatus: massStatus,
+                note: note
+            };
+        }
+
+        function setRowSaveBadge(row, enrollmentId, state, text) {
+            const existingTimer = rowBadgeHideTimers.get(enrollmentId);
+            if (existingTimer) {
+                clearTimeout(existingTimer);
+                rowBadgeHideTimers.delete(enrollmentId);
             }
+
+            const badge = row.querySelector('.quick-save-badge');
+            if (!badge) return;
+
+            if (state === 'saving') {
+                badge.className = 'badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle quick-save-badge';
+                badge.textContent = text || 'Đang lưu...';
+            } else if (state === 'saved') {
+                badge.className = 'badge rounded-pill bg-success-subtle text-success border border-success-subtle quick-save-badge';
+                badge.textContent = text || '✔ Đã lưu';
+                const timer = setTimeout(() => {
+                    badge.classList.add('d-none');
+                    rowBadgeHideTimers.delete(enrollmentId);
+                }, 1800);
+                rowBadgeHideTimers.set(enrollmentId, timer);
+            } else {
+                badge.className = 'badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle quick-save-badge';
+                badge.textContent = text || 'Lỗi lưu!';
+            }
+        }
+
+        async function quickSaveRowAttendance(row, updateTarget = 'ALL') {
+            if (!row) return;
+            const classId = parseInt(document.getElementById('selectClass').value);
+            const date = document.getElementById('inputDate').value;
+            const item = buildRowAttendanceItem(row);
+            const enrollmentId = item.enrollmentId;
+            const targetNorm = (updateTarget || 'ALL').toUpperCase();
+            const seqKey = `${enrollmentId}_${targetNorm}`;
+
+            const seq = (rowSaveSequenceMap.get(seqKey) || 0) + 1;
+            rowSaveSequenceMap.set(seqKey, seq);
+
+            setRowSaveBadge(row, enrollmentId, 'saving', 'Đang lưu...');
+
+            if (!navigator.onLine) {
+                setRowSaveBadge(row, enrollmentId, 'error', 'Mất mạng!');
+                showAlert('Thiết bị đang mất kết nối mạng. Vui lòng kiểm tra Wi-Fi/4G và thử lại.', false);
+                return;
+            }
+
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+
+            try {
+                const res = await fetch('/Attendance/QuickUpdateSingle', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': token
+                    },
+                    body: JSON.stringify({
+                        classId: classId,
+                        attendanceDate: date,
+                        enrollmentId: item.enrollmentId,
+                        studentCode: item.studentCode,
+                        attendedMass: item.attendedMass,
+                        massStatus: item.massStatus,
+                        classAttended: item.classAttended,
+                        classStatus: item.classStatus,
+                        updateTarget: targetNorm,
+                        note: item.note
+                    })
+                });
+
+                if (res.status === 403 || res.status === 400) {
+                    let errMsg = res.status === 403
+                        ? 'Bạn không có quyền thực hiện thao tác điểm danh này.'
+                        : 'Dữ liệu điểm danh không hợp lệ.';
+                    try {
+                        const errJson = await res.json();
+                        if (errJson && errJson.message) errMsg = errJson.message;
+                    } catch {}
+                    setRowSaveBadge(row, enrollmentId, 'error', 'Không được phép!');
+                    showAlert(errMsg, false);
+                    return;
+                }
+
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const data = await res.json();
+                if (rowSaveSequenceMap.get(seqKey) !== seq) {
+                    return;
+                }
+
+                if (data.success) {
+                    if (data.data) {
+                        if (targetNorm === 'CLASS' || targetNorm === 'ALL') {
+                            const chkClass = row.querySelector('.chk-class');
+                            const selClass = row.querySelector('.select-class-status');
+                            if (chkClass) chkClass.checked = !!data.data.classAttended;
+                            if (selClass && data.data.classStatus) selClass.value = data.data.classStatus;
+                        }
+
+                        if (targetNorm === 'MASS' || targetNorm === 'ALL') {
+                            const chkMass = row.querySelector('.chk-mass');
+                            const selMass = row.querySelector('.select-mass-status');
+                            if (chkMass) chkMass.checked = !!data.data.attendedMass;
+                            if (selMass && data.data.massStatus) selMass.value = data.data.massStatus;
+                        }
+                    }
+
+                    setRowSaveBadge(row, enrollmentId, 'saved', '✔ Đã lưu');
+
+                    const dirtyBadge = document.getElementById('badgeRedisDirtyState');
+                    if (dirtyBadge) {
+                        dirtyBadge.className = 'badge bg-success-subtle text-success border';
+                        dirtyBadge.innerHTML = '<i class="bi bi-check2-all me-1"></i>Đã đồng bộ PostgreSQL';
+                    }
+                } else {
+                    setRowSaveBadge(row, enrollmentId, 'error', 'Lỗi lưu!');
+                    showAlert(data.message || 'Không thể lưu trạng thái điểm danh.', false);
+                }
+            } catch (err) {
+                if (rowSaveSequenceMap.get(seqKey) !== seq) {
+                    return;
+                }
+
+                setRowSaveBadge(row, enrollmentId, 'error', 'Lỗi kết nối!');
+            }
+        }
+
+        function onClassToggle(chk) {
+            const row = chk.closest('[data-enrollment-id]');
+            if (!row) return;
+            const selectStatus = row.querySelector('.select-class-status');
+            if (selectStatus) {
+                if (chk.checked) {
+                    if (selectStatus.value === 'ABSENT_UNPERMITTED' || selectStatus.value === 'ABSENT_PERMITTED') {
+                        selectStatus.value = 'PRESENT';
+                    }
+                } else {
+                    selectStatus.value = 'ABSENT_UNPERMITTED';
+                }
+            }
+            quickSaveRowAttendance(row, 'CLASS');
+        }
+
+        function onClassStatusChange(selectEl) {
+            const row = selectEl.closest('[data-enrollment-id]');
+            if (!row) return;
+            const chk = row.querySelector('.chk-class');
+            if (chk) {
+                chk.checked = selectEl.value === 'PRESENT' || selectEl.value === 'LATE';
+            }
+            quickSaveRowAttendance(row, 'CLASS');
         }
 
         function onMassToggle(chk) {
-            const row = chk.closest('tr');
+            const row = chk.closest('[data-enrollment-id]');
+            if (!row) return;
             const selectStatus = row.querySelector('.select-mass-status');
-            if (chk.checked) {
-                if (selectStatus.value === 'ABSENT_UNPERMITTED' || selectStatus.value === 'ABSENT_PERMITTED') {
-                    selectStatus.value = 'PRESENT';
+            if (selectStatus) {
+                if (chk.checked) {
+                    if (selectStatus.value === 'ABSENT_UNPERMITTED' || selectStatus.value === 'ABSENT_PERMITTED') {
+                        selectStatus.value = 'PRESENT';
+                    }
+                } else {
+                    selectStatus.value = 'ABSENT_UNPERMITTED';
                 }
-            } else {
-                selectStatus.value = 'ABSENT_UNPERMITTED';
             }
+            quickSaveRowAttendance(row, 'MASS');
         }
 
-        function markAllClass(isPresent) {
-            document.querySelectorAll('#tableAttendance tbody tr').forEach(row => {
-                const chk = row.querySelector('.chk-class');
-                const sel = row.querySelector('.select-class-status');
-                if (chk && sel) {
-                    chk.checked = isPresent;
-                    sel.value = isPresent ? 'PRESENT' : 'ABSENT_UNPERMITTED';
-                }
-            });
+        function onMassStatusChange(selectEl) {
+            const row = selectEl.closest('[data-enrollment-id]');
+            if (!row) return;
+            const chk = row.querySelector('.chk-mass');
+            if (chk) {
+                chk.checked = selectEl.value === 'LINED_UP' || selectEl.value === 'PRESENT' || selectEl.value === 'LATE';
+            }
+            quickSaveRowAttendance(row, 'MASS');
         }
 
-        function markAllMass(isAttended) {
-            document.querySelectorAll('#tableAttendance tbody tr').forEach(row => {
-                const chk = row.querySelector('.chk-mass');
-                const sel = row.querySelector('.select-mass-status');
-                if (chk && sel) {
-                    chk.checked = isAttended;
-                    sel.value = isAttended ? 'PRESENT' : 'ABSENT_UNPERMITTED';
-                }
-            });
+        function onNoteChange(inputEl) {
+            const row = inputEl.closest('[data-enrollment-id]');
+            if (!row) return;
+            quickSaveRowAttendance(row, 'NOTE');
         }
 
         // SEC-NEW-09 FIX 1: Hiển thị thông báo an toàn bằng textContent thay vì cộng chuỗi innerHTML
@@ -592,261 +918,19 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
-        // Tự động lưu danh sách học sinh của lớp đang hiển thị vào IndexedDB ngay khi mở trang
-        document.addEventListener('DOMContentLoaded', function () {
-            const domStudents = [];
-            document.querySelectorAll('#tableAttendance tbody tr[data-enrollment-id]').forEach(r => {
-                const enrollmentId = parseInt(r.getAttribute('data-enrollment-id'));
-                const code = r.querySelector('td:nth-child(2) .badge')?.textContent?.trim() || '';
-                const fullName = r.querySelector('td:nth-child(3) .fw-bold')?.textContent?.trim() || '';
-                const studentId = parseInt(r.querySelector('button[data-student-id]')?.getAttribute('data-student-id') || '0');
-                domStudents.push({
-                    enrollmentId: enrollmentId,
-                    studentId: studentId,
-                    studentCode: code,
-                    christianName: '',
-                    fullName: fullName,
-                    gender: 'Nam'
-                });
-            });
-
-            if (typeof ParishOfflineEngine !== 'undefined' && domStudents.length > 0) {
-                ParishOfflineEngine.cacheStudentsFromDomTable(@Model.ClassId, '@Html.Raw(Model.ClassName)', '@Html.Raw(Model.GradeLevel)', domStudents);
+        function autoBalanceClassWeight() {
+            let sun = parseInt(document.getElementById('ruleSundayMassWeight').value) || 0;
+            let thu = parseInt(document.getElementById('ruleThursdayMassWeight').value) || 0;
+            if (sun < 0) sun = 0;
+            if (thu < 0) thu = 0;
+            if (sun + thu > 100) {
+                thu = Math.max(0, 100 - sun);
+                document.getElementById('ruleThursdayMassWeight').value = thu;
             }
-        });
-
-        async function downloadOfflineClassCache() {
-            const res = await ParishOfflineEngine.prefetchStudentsCache(@Model.ClassId);
-            if (res.success) {
-                showAlert(`Đã tải thành công ${res.count} hồ sơ thiếu nhi vào bộ nhớ Offline của thiết bị!`, true);
-            } else {
-                showAlert('Không thể tải dữ liệu Offline. Vui lòng kiểm tra kết nối mạng.', false);
-            }
+            document.getElementById('ruleSundayMassWeight').value = sun;
+            document.getElementById('ruleClassWeight').value = 100 - (sun + thu);
         }
 
-        // FEAT-P3-06: Lưu Điểm Danh Lớp (Hỗ trợ cả Online & Offline-First qua IndexedDB)
-        async function saveBatchAttendance() {
-            const classId = parseInt(document.getElementById('selectClass').value);
-            const date = document.getElementById('inputDate').value;
-            const rows = document.querySelectorAll('#tableAttendance tbody tr[data-enrollment-id]');
-
-            if (rows.length === 0) {
-                alert('Không có học sinh để lưu điểm danh!');
-                return;
-            }
-
-            const items = [];
-            rows.forEach(r => {
-                const enrollmentId = parseInt(r.getAttribute('data-enrollment-id'));
-                const code = r.querySelector('td:nth-child(2) .badge')?.textContent?.trim() || '';
-
-                const chkClass = r.querySelector('.chk-class');
-                const selClass = r.querySelector('.select-class-status');
-                const classAttended = chkClass ? chkClass.checked : false;
-                const classStatus = selClass ? selClass.value : 'ABSENT_UNPERMITTED';
-
-                const attendedMass = r.querySelector('.chk-mass').checked;
-                const massStatus = r.querySelector('.select-mass-status').value;
-                const note = r.querySelector('.input-note').value;
-
-                items.push({
-                    enrollmentId: enrollmentId,
-                    studentCode: code,
-                    classAttended: classAttended,
-                    classStatus: classStatus,
-                    attendedMass: attendedMass,
-                    massStatus: massStatus,
-                    note: note
-                });
-            });
-
-            // 1. Nếu thiết bị đang mất mạng -> Lưu thẳng vào IndexedDB
-            if (!navigator.onLine && typeof ParishOfflineEngine !== 'undefined') {
-                const offlineRes = await ParishOfflineEngine.saveBatchAttendanceOffline(classId, date, items);
-                showAlert(offlineRes.message, true);
-                return;
-            }
-
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-
-            try {
-                const res = await fetch('/Attendance/SaveBatch', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': token
-                    },
-                    body: JSON.stringify({
-                        classId: classId,
-                        attendanceDate: date,
-                        items: items
-                    })
-                });
-
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-                const data = await res.json();
-                showAlert(data.message, data.success);
-            } catch (err) {
-                // 2. Nếu đang bấm Lưu mà rớt mạng đột ngột -> Chuyển sang lưu vào IndexedDB không làm mất dữ liệu
-                if (typeof ParishOfflineEngine !== 'undefined') {
-                    const fallbackRes = await ParishOfflineEngine.saveBatchAttendanceOffline(classId, date, items);
-                    showAlert(fallbackRes.message, true);
-                } else {
-                    showAlert('Lỗi kết nối máy chủ: ' + err.message, false);
-                }
-            }
-        }
-
-        let makeUpModalInstance = null;
-
-        async function openMakeUpModal(enrollmentId, studentName) {
-            document.getElementById('makeUpEnrollmentId').value = enrollmentId;
-            document.getElementById('modalStudentName').innerText = studentName;
-            document.getElementById('textMakeUpReason').value = '';
-
-            const select = document.getElementById('selectMissedDate');
-            select.innerHTML = '<option value="">Đang tải danh sách buổi vắng...</option>';
-
-            if (!makeUpModalInstance) {
-                makeUpModalInstance = new bootstrap.Modal(document.getElementById('makeUpModal'));
-            }
-            makeUpModalInstance.show();
-
-            try {
-                const res = await fetch(`/Attendance/GetMissedDates?enrollmentId=${enrollmentId}`);
-                const result = await res.json();
-
-                select.innerHTML = '';
-                if (result.success && result.data.length > 0) {
-                    result.data.forEach(item => {
-                        const opt = document.createElement('option');
-                        opt.value = item.missedDate;
-                        opt.text = `${item.dayOfWeekName} (Vắng: ${item.missedMass ? 'Lễ ' : ''}${item.missedClass ? 'Học' : ''})`;
-                        select.appendChild(opt);
-                    });
-                } else {
-                    select.innerHTML = '<option value="">(Không có buổi vắng nào cần bù)</option>';
-                }
-            } catch (e) {
-                select.innerHTML = '<option value="">Lỗi tải dữ liệu</option>';
-            }
-        }
-
-        async function submitMakeUpAttendance() {
-            const enrollmentId = parseInt(document.getElementById('makeUpEnrollmentId').value);
-            const missedDate = document.getElementById('selectMissedDate').value;
-            const makeUpDate = document.getElementById('inputMakeUpDate').value;
-            const makeUpMass = document.getElementById('chkMakeUpMass').checked;
-            const makeUpClass = document.getElementById('chkMakeUpClass').checked;
-            const reason = document.getElementById('textMakeUpReason').value.trim();
-
-            if (!missedDate) {
-                alert('Vui lòng chọn ngày vắng cần bù!');
-                return;
-            }
-            if (!reason) {
-                alert('Vui lòng nhập hình thức hoặc lý do bù!');
-                return;
-            }
-
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-
-            try {
-                const res = await fetch('/Attendance/SubmitMakeUp', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': token // SEC-NEW-03 FIX: Khớp với options.HeaderName = "X-CSRF-TOKEN"
-                    },
-                    body: JSON.stringify({
-                        enrollmentId: enrollmentId,
-                        originalMissedDate: missedDate,
-                        makeUpDate: makeUpDate,
-                        makeUpMass: makeUpMass,
-                        makeUpClass: makeUpClass,
-                        reason: reason
-                    })
-                });
-
-                const data = await res.json();
-                if (data.success) {
-                    makeUpModalInstance.hide();
-                    showAlert(data.message, true);
-                    setTimeout(() => { location.reload(); }, 1200);
-                } else {
-                    alert('Lỗi: ' + data.message);
-                }
-            } catch (err) {
-                alert('Lỗi kết nối máy chủ: ' + err);
-            }
-        }
-        function openAuditTimeline(studentId, studentName) {
-            document.getElementById('auditStudentName').innerText = studentName;
-            const modal = new bootstrap.Modal(document.getElementById('auditTimelineModal'));
-            modal.show();
-
-            const loading = document.getElementById('timelineLoading');
-            const list = document.getElementById('timelineList');
-            loading.style.display = 'block';
-            list.style.display = 'none';
-            list.innerHTML = '';
-
-            const selectedDate = document.getElementById('attendanceDatePicker')?.value || new Date().toISOString().split('T')[0];
-
-            fetch(`/Attendance/GetAuditHistory?studentId=${studentId}&date=${selectedDate}`)
-                .then(res => res.json())
-                .then(response => {
-                    loading.style.display = 'none';
-                    list.style.display = 'block';
-
-                    if (!response.success || response.data.length === 0) {
-                        list.innerHTML = '<li class="text-muted small">Không tìm thấy thông tin kiểm toán.</li>';
-                        return;
-                    }
-
-                    response.data.forEach(item => {
-                        const li = document.createElement('li');
-                        li.className = 'timeline-item';
-                        li.innerHTML = `
-                            <span class="timeline-badge"></span>
-                            <div class="fw-semibold text-primary small">${item.timeDisplay}</div>
-                            <div class="text-dark small">${item.description}</div>
-                            <div class="text-muted fst-italic" style="font-size: 0.75rem;">Thực hiện bởi: ${item.performedBy}</div>
-                        `;
-                        list.appendChild(li);
-                    });
-                })
-                .catch(err => {
-                    loading.style.display = 'none';
-                    list.style.display = 'block';
-                    list.innerHTML = '<li class="text-danger small">Lỗi kết nối khi tải lịch sử.</li>';
-                });
-        }
-
-        // Tự động lưu cache danh sách học sinh của lớp đang mở vào LocalStorage
-        function cacheCurrentClassAttendance(classId, className, studentsData) {
-            try {
-                const cachePayload = {
-                    classId: classId,
-                    className: className,
-                    cachedAt: new Date().toISOString(),
-                    students: studentsData
-                };
-                localStorage.setItem(`offline_class_${classId}`, JSON.stringify(cachePayload));
-            } catch (e) {
-                console.warn("Không thể lưu LocalStorage:", e);
-            }
-        }
-                function autoBalanceClassWeight(massInput) {
-            let mass = parseInt(massInput.value) || 0;
-            if (mass < 0) mass = 0;
-            if (mass > 100) mass = 100;
-            massInput.value = mass;
-            document.getElementById('ruleClassWeight').value = 100 - mass;
-        }
-
-        // SEC-NEW-09 FIX 4: Dùng textContent khi gán tên lớp trong openAttendanceRuleModal
         async function openAttendanceRuleModal(classId) {
             document.getElementById('ruleClassId').value = classId;
             document.getElementById('ruleAlert').classList.add('d-none');
@@ -860,11 +944,12 @@
                     titleEl.innerHTML = '<i class="bi bi-sliders me-2"></i>';
                     titleEl.appendChild(document.createTextNode(`Quy Ước Lớp: ${r.className}`));
 
-                    document.getElementById('ruleMassWeight').value = r.massWeightPercent;
-                    document.getElementById('ruleClassWeight').value = r.classWeightPercent;
-                    document.getElementById('ruleLateMultiplier').value = r.lateMultiplier.toFixed(2);
-                    document.getElementById('rulePermittedAbsentMultiplier').value = r.permittedAbsentMultiplier.toFixed(2);
-                    document.getElementById('ruleMinSacrament').value = r.minAttendanceRateForSacrament;
+                    document.getElementById('ruleSundayMassWeight').value = r.sundayMassWeightPercent ?? 40;
+                    document.getElementById('ruleThursdayMassWeight').value = r.thursdayMassWeightPercent ?? 20;
+                    document.getElementById('ruleClassWeight').value = r.classWeightPercent ?? 40;
+                    document.getElementById('ruleLateMultiplier').value = Number(r.lateMultiplier ?? 0.8).toFixed(2);
+                    document.getElementById('rulePermittedAbsentMultiplier').value = Number(r.permittedAbsentMultiplier ?? 0.5).toFixed(2);
+                    document.getElementById('ruleMinSacrament').value = r.minAttendanceRateForSacrament ?? 80;
 
                     const btnSave = document.getElementById('btnSaveRule');
                     btnSave.disabled = !r.canEdit;
@@ -879,8 +964,9 @@
 
         async function saveClassRule() {
             const classId = parseInt(document.getElementById('ruleClassId').value);
-            const massWeight = parseInt(document.getElementById('ruleMassWeight').value);
-            const classWeight = parseInt(document.getElementById('ruleClassWeight').value);
+            const sundayMassWeight = parseInt(document.getElementById('ruleSundayMassWeight').value) || 0;
+            const thursdayMassWeight = parseInt(document.getElementById('ruleThursdayMassWeight').value) || 0;
+            const classWeight = parseInt(document.getElementById('ruleClassWeight').value) || 0;
             const lateMult = parseFloat(document.getElementById('ruleLateMultiplier').value);
             const permMult = parseFloat(document.getElementById('rulePermittedAbsentMultiplier').value);
             const minSacrament = parseFloat(document.getElementById('ruleMinSacrament').value);
@@ -888,7 +974,8 @@
 
             const payload = {
                 classId: classId,
-                massWeightPercent: massWeight,
+                sundayMassWeightPercent: sundayMassWeight,
+                thursdayMassWeightPercent: thursdayMassWeight,
                 classWeightPercent: classWeight,
                 lateMultiplier: lateMult,
                 permittedAbsentMultiplier: permMult,
@@ -900,7 +987,7 @@
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': token // SEC-NEW-03 FIX: Khớp với options.HeaderName = "X-CSRF-TOKEN"
+                        'X-CSRF-TOKEN': token
                     },
                     body: JSON.stringify(payload)
                 });
@@ -954,10 +1041,10 @@
             const studentSelect = document.getElementById('modalStudentSelect');
             studentSelect.innerHTML = '<option value="">-- Chọn thiếu nhi trong lớp --</option>';
 
-            document.querySelectorAll('#tableAttendance tbody tr[data-enrollment-id]').forEach(row => {
+            document.querySelectorAll('#tableAttendance [data-enrollment-id]').forEach(row => {
                 const enrollmentId = row.getAttribute('data-enrollment-id');
-                const nameText = row.querySelector('td:nth-child(3) .fw-bold')?.innerText || 'Thiếu nhi';
-                const codeText = row.querySelector('td:nth-child(2) .badge')?.innerText || '';
+                const nameText = row.getAttribute('data-student-name') || row.querySelector('.student-fullname-text')?.innerText || 'Thiếu nhi';
+                const codeText = row.getAttribute('data-student-code') || row.querySelector('.student-code-badge')?.innerText || '';
 
                 const opt = document.createElement('option');
                 opt.value = enrollmentId;
@@ -1007,11 +1094,9 @@
             });
         }
 
-        // SEC-NEW-09 FIX 2: Đọc dữ liệu từ data-* attribute
-        function openMakeUpModalFromBtn(btn) {
-            const enrollmentId = parseInt(btn.getAttribute('data-enrollment-id'));
-            const studentName = btn.getAttribute('data-student-name') || '';
-            openMakeUpModal(enrollmentId, studentName);
+        function openMassCampaigns() {
+            const classId = document.getElementById('selectClass')?.value || '@Model.ClassId';
+            window.location.href = `/MassCampaigns/Index?classId=${encodeURIComponent(classId)}`;
         }
 
         function openAuditTimelineFromBtn(btn) {
@@ -1023,7 +1108,7 @@
         // SEC-NEW-09 FIX 3: Dùng createElement + textContent trong openAuditTimeline
         function openAuditTimeline(studentId, studentName) {
             document.getElementById('auditStudentName').textContent = studentName;
-            const modal = new bootstrap.Modal(document.getElementById('auditTimelineModal'));
+            const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('auditTimelineModal'));
             modal.show();
 
             const loading = document.getElementById('timelineLoading');
@@ -1032,9 +1117,10 @@
             list.style.display = 'none';
             list.innerHTML = '';
 
-            const selectedDate = document.getElementById('attendanceDatePicker')?.value || new Date().toISOString().split('T')[0];
+            // P2-LOG-12 FIX: Đọc đúng ID '#inputDate' trên thanh chọn ngày điểm danh
+            const selectedDate = document.getElementById('inputDate')?.value || getLocalTodayIsoDate();
 
-            fetch(`/Attendance/GetAuditHistory?studentId=${studentId}&date=${selectedDate}`)
+            fetch(`/Attendance/GetAuditHistory?studentId=${studentId}&date=${encodeURIComponent(selectedDate)}`)
                 .then(res => res.json())
                 .then(response => {
                     loading.style.display = 'none';
@@ -1052,22 +1138,62 @@
                         const badge = document.createElement('span');
                         badge.className = 'timeline-badge';
 
-                        const timeDiv = document.createElement('div');
-                        timeDiv.className = 'fw-semibold text-primary small';
-                        timeDiv.textContent = item.timeDisplay;
+                        const headerDiv = document.createElement('div');
+                        headerDiv.className = 'd-flex flex-wrap align-items-center gap-2 mb-1';
+
+                        const timeSpan = document.createElement('span');
+                        timeSpan.className = 'fw-semibold text-primary small';
+                        timeSpan.textContent = item.timeDisplay;
+
+                        const actionBadge = document.createElement('span');
+                        actionBadge.className = 'badge bg-light text-dark border';
+                        actionBadge.style.fontSize = '0.7rem';
+                        actionBadge.textContent = item.actionLabel || item.actionType || 'Thao tác';
+
+                        headerDiv.appendChild(timeSpan);
+                        headerDiv.appendChild(actionBadge);
 
                         const descDiv = document.createElement('div');
-                        descDiv.className = 'text-dark small';
+                        descDiv.className = 'text-dark small fw-medium';
                         descDiv.textContent = item.description;
 
-                        const actorDiv = document.createElement('div');
-                        actorDiv.className = 'text-muted fst-italic';
-                        actorDiv.style.fontSize = '0.75rem';
-                        actorDiv.textContent = `Thực hiện bởi: ${item.performedBy}`;
-
                         li.appendChild(badge);
-                        li.appendChild(timeDiv);
+                        li.appendChild(headerDiv);
                         li.appendChild(descDiv);
+
+                        if (item.oldValues || item.newValues) {
+                            const diffBox = document.createElement('div');
+                            diffBox.className = 'bg-light border rounded-2 px-2 py-1 mt-1 text-secondary';
+                            diffBox.style.fontSize = '0.74rem';
+
+                            if (item.oldValues) {
+                                const oldLine = document.createElement('div');
+                                const oldLabel = document.createElement('strong');
+                                oldLabel.textContent = 'Trước: ';
+                                oldLine.appendChild(oldLabel);
+                                oldLine.appendChild(document.createTextNode(item.oldValues));
+                                diffBox.appendChild(oldLine);
+                            }
+
+                            if (item.newValues) {
+                                const newLine = document.createElement('div');
+                                const newLabel = document.createElement('strong');
+                                newLabel.textContent = 'Sau: ';
+                                newLine.appendChild(newLabel);
+                                newLine.appendChild(document.createTextNode(item.newValues));
+                                diffBox.appendChild(newLine);
+                            }
+
+                            li.appendChild(diffBox);
+                        }
+
+                        const actorDiv = document.createElement('div');
+                        actorDiv.className = 'text-muted fst-italic mt-1';
+                        actorDiv.style.fontSize = '0.74rem';
+                        actorDiv.textContent = item.ipAddress
+                            ? `Thực hiện bởi: ${item.performedBy} (IP: ${item.ipAddress})`
+                            : `Thực hiện bởi: ${item.performedBy}`;
+
                         li.appendChild(actorDiv);
                         list.appendChild(li);
                     });
@@ -1078,11 +1204,12 @@
                     list.innerHTML = '<li class="text-danger small">Lỗi kết nối khi tải lịch sử.</li>';
                 });
         }
+
         // TASK-P3-07.4: 1-Click Copy tin nhắn báo vắng / đi trễ ngay trên dòng Sổ Điểm Danh
         async function quickCopyAbsenceMessageFromRow(btn) {
-            const row = btn.closest('tr');
+            const row = btn.closest('[data-enrollment-id]');
             const enrollmentId = parseInt(btn.getAttribute('data-enrollment-id'));
-            const date = document.getElementById('inputDate')?.value || new Date().toISOString().split('T')[0];
+            const date = document.getElementById('inputDate')?.value || getLocalTodayIsoDate();
 
             const chkMass = row.querySelector('.chk-mass');
             const selMass = row.querySelector('.select-mass-status');
@@ -1094,8 +1221,8 @@
             const classAttended = chkClass ? chkClass.checked : false;
             const classStatus = selClass ? selClass.value : 'ABSENT_UNPERMITTED';
 
-            const studentName = row.querySelector('td:nth-child(3) .fw-bold')?.textContent?.trim() || 'Thiếu nhi';
-            const studentCode = row.querySelector('td:nth-child(2) .badge')?.textContent?.trim() || '';
+            const studentName = row.getAttribute('data-student-name') || row.querySelector('.student-fullname-text')?.textContent?.trim() || 'Thiếu nhi';
+            const studentCode = row.getAttribute('data-student-code') || row.querySelector('.student-code-badge')?.textContent?.trim() || '';
 
             try {
                 let compiledText = '';
@@ -1111,7 +1238,8 @@
 
                 // Fallback tự sinh nội dung ngay tại Client nếu thiết bị đang ở chế độ Offline
                 if (!compiledText) {
-                    compiledText = `Kính chào Quý Phụ huynh em ${studentName} (Mã TN: ${studentCode} - Lớp @Html.Raw(Model.ClassName)). Ngày ${date}, Ban Giáo Lý ghi nhận em vắng mặt trong buổi sinh hoạt Giáo lý. Kính mong Quý Phụ huynh phản hồi lý do cho GLV phụ trách. Xin cảm ơn Quý Phụ huynh!`;
+                    const currentClassName = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ClassName ?? string.Empty));
+                    compiledText = `Kính chào Quý Phụ huynh em ${studentName} (Mã TN: ${studentCode} - Lớp ${currentClassName}). Ngày ${date}, Ban Giáo Lý ghi nhận em vắng mặt trong buổi sinh hoạt Giáo lý. Kính mong Quý Phụ huynh phản hồi lý do cho GLV phụ trách. Xin cảm ơn Quý Phụ huynh!`;
                 }
 
                 await navigator.clipboard.writeText(compiledText);
@@ -1171,6 +1299,127 @@
                 }
             } catch (err) {
                 showAlert('Lỗi khi đồng bộ xuống CSDL: ' + err.message, false);
+            }
+        }
+
+        async function openClassDisputesModal(classId) {
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('modalClassDisputes')).show();
+            const tbody = document.getElementById('classDisputesTableBody');
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3">Đang tải danh sách báo sai sót...</td></tr>';
+
+            try {
+                const res = await fetch(`/Attendance/GetClassDisputes?classId=${classId}&status=PENDING`);
+                const result = await res.json();
+                if (!result.success || !result.data || result.data.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">Không có yêu cầu báo sai sót nào đang chờ duyệt.</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = '';
+                result.data.forEach(item => {
+                    const tr = document.createElement('tr');
+                    const disputeId = Number(item.id) || 0;
+
+                    const tdStudent = document.createElement('td');
+                    const codeDiv = document.createElement('div');
+                    codeDiv.className = 'fw-bold text-primary font-monospace';
+                    codeDiv.textContent = item.studentCode || '';
+                    const nameDiv = document.createElement('div');
+                    nameDiv.className = 'fw-semibold text-dark';
+                    nameDiv.textContent = item.studentName || '';
+                    tdStudent.appendChild(codeDiv);
+                    tdStudent.appendChild(nameDiv);
+
+                    const tdDateScope = document.createElement('td');
+                    const dateDiv = document.createElement('div');
+                    dateDiv.className = 'fw-bold';
+                    dateDiv.textContent = item.attendanceDateDisplay || item.attendanceDate || '';
+                    const scopeBadge = document.createElement('span');
+                    scopeBadge.className = 'badge bg-info-subtle text-primary border';
+                    scopeBadge.textContent = item.sessionScopeLabel || '';
+                    tdDateScope.appendChild(dateDiv);
+                    tdDateScope.appendChild(scopeBadge);
+
+                    const tdStatus = document.createElement('td');
+                    tdStatus.className = 'text-center';
+                    const currBadge = document.createElement('span');
+                    currBadge.className = 'badge bg-secondary';
+                    currBadge.textContent = item.currentStatusLabel || '';
+                    const arrowIcon = document.createElement('i');
+                    arrowIcon.className = 'bi bi-arrow-right mx-1';
+                    const reqBadge = document.createElement('span');
+                    reqBadge.className = 'badge bg-success';
+                    reqBadge.textContent = item.requestedStatusLabel || '';
+                    tdStatus.appendChild(currBadge);
+                    tdStatus.appendChild(arrowIcon);
+                    tdStatus.appendChild(reqBadge);
+
+                    const tdReason = document.createElement('td');
+                    tdReason.className = 'text-break';
+                    tdReason.textContent = item.reason || '';
+
+                    const tdAction = document.createElement('td');
+                    const noteInput = document.createElement('input');
+                    noteInput.type = 'text';
+                    noteInput.className = 'form-control form-control-sm mb-1';
+                    noteInput.id = `disp-note-${disputeId}`;
+                    noteInput.placeholder = 'Ghi chú phản hồi PH...';
+
+                    const btnWrap = document.createElement('div');
+                    btnWrap.className = 'd-flex gap-1';
+
+                    const btnApprove = document.createElement('button');
+                    btnApprove.type = 'button';
+                    btnApprove.className = 'btn btn-success btn-sm w-50 fw-bold';
+                    btnApprove.textContent = '✔ Duyệt';
+                    btnApprove.addEventListener('click', () => reviewParentDispute(disputeId, 'APPROVED'));
+
+                    const btnReject = document.createElement('button');
+                    btnReject.type = 'button';
+                    btnReject.className = 'btn btn-outline-danger btn-sm w-50 fw-bold';
+                    btnReject.textContent = '✘ Từ chối';
+                    btnReject.addEventListener('click', () => reviewParentDispute(disputeId, 'REJECTED'));
+
+                    btnWrap.appendChild(btnApprove);
+                    btnWrap.appendChild(btnReject);
+                    tdAction.appendChild(noteInput);
+                    tdAction.appendChild(btnWrap);
+
+                    tr.appendChild(tdStudent);
+                    tr.appendChild(tdDateScope);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdReason);
+                    tr.appendChild(tdAction);
+                    tbody.appendChild(tr);
+                });
+            } catch (err) {
+                tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-3">Lỗi tải dữ liệu.</td></tr>';
+            }
+        }
+
+        async function reviewParentDispute(disputeId, decision) {
+            const note = document.getElementById(`disp-note-${disputeId}`)?.value || '';
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+
+            const res = await fetch('/Attendance/ReviewDispute', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': token
+                },
+                body: JSON.stringify({
+                    disputeId: disputeId,
+                    decision: decision,
+                    teacherResponseNote: note
+                })
+            });
+
+            const data = await res.json();
+            if (res.ok && data.success) {
+                showAlert(data.message, true);
+                setTimeout(() => location.reload(), 900);
+            } else {
+                alert(data.message || 'Không thể xử lý yêu cầu.');
             }
         }
     </script>

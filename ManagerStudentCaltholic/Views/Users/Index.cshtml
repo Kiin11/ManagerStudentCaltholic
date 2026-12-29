@@ -1,137 +1,361 @@
-﻿@model IEnumerable<ManagerStudentCaltholic.Models.Entities.User>
+@model IEnumerable<ManagerStudentCaltholic.Models.Entities.User>
 @using ManagerStudentCaltholic.Models.Entities
+@using ManagerStudentCaltholic.Extensions
 @{
     ViewData["Title"] = "Quản Trị Người Dùng";
+    bool isMobile = Context.Request.IsMobileDevice();
 }
 
 @Html.AntiForgeryToken()
 
-<div class="container-fluid py-4 px-lg-4">
-    <!-- Header & Bộ Lọc -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-body p-4">
-            <div class="row g-3 align-items-center">
-                <div class="col-md-4">
-                    <h4 class="fw-bold text-dark mb-0">
-                        <i class="bi bi-people-gear me-2 text-primary"></i>Danh Sách Tài Khoản Hệ Thống
-                    </h4>
-                    <small class="text-muted">Quản trị danh tính và vai trò thành viên gia đình giáo lý</small>
+@if (isMobile)
+{
+    <style>
+        .mobile-users-wrap {
+            padding-bottom: 2rem;
+        }
+        .mobile-users-wrap .form-control,
+        .mobile-users-wrap .form-select {
+            font-size: 16px !important;
+            min-height: 44px;
+            border-radius: 12px;
+        }
+        .mobile-user-card {
+            border-radius: 16px;
+            border: 1px solid #e9ecef;
+            background: #ffffff;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+            padding: 1rem;
+            margin-bottom: 0.75rem;
+        }
+        .mobile-user-actions .btn {
+            min-height: 42px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+        .mobile-modal-sheet .modal-content {
+            border-radius: 20px;
+        }
+        .mobile-modal-sheet .form-control,
+        .mobile-modal-sheet .form-select {
+            font-size: 16px !important;
+        }
+    </style>
+
+    <div class="mobile-users-wrap">
+        <!-- Header & Bộ Lọc Mobile -->
+        <div class="card border-0 shadow-sm rounded-4 mb-3">
+            <div class="card-body p-3">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <h5 class="fw-bold text-dark mb-0">
+                        <i class="bi bi-people-gear me-2 text-primary"></i>Tài Khoản Hệ Thống
+                    </h5>
+                    <span class="badge bg-primary-subtle text-primary border rounded-pill px-2 py-1">
+                        @Model.Count() tài khoản
+                    </span>
                 </div>
-                <div class="col-md-5">
-                    <form method="get" class="d-flex gap-2">
-                        <select name="role" class="form-select" onchange="this.form.submit()">
-                            <!option value="ALL" @(ViewBag.SelectedRole == "ALL" ? "selected" : "")>-- Tất cả vai trò --</!option>
-                            <!option value="@UserRole.Admin" @(ViewBag.SelectedRole == UserRole.Admin ? "selected" : "")>Admin Kỹ Thuật</!option>
-                            <!option value="@UserRole.SpiritualDirector" @(ViewBag.SelectedRole == UserRole.SpiritualDirector ? "selected" : "")>Cha Tuyên Úy</!option>
-                            <!option value="@UserRole.ExecutiveBoard" @(ViewBag.SelectedRole == UserRole.ExecutiveBoard ? "selected" : "")>Ban Điều Hành</!option>
-                            <!option value="@UserRole.BranchHead" @(ViewBag.SelectedRole == UserRole.BranchHead ? "selected" : "")>Trưởng Khối</!option>
-                            <!option value="@UserRole.Teacher" @(ViewBag.SelectedRole == UserRole.Teacher ? "selected" : "")>Giáo Lý Viên</!option>
-                        </select>
-                        <input type="text" name="search" class="form-control" placeholder="Tìm tên/username..." value="@ViewBag.SearchKeyword" />
-                        <button type="submit" class="btn btn-outline-primary"><i class="bi bi-search"></i></button>
-                    </form>
-                </div>
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-danger rounded-pill px-3 shadow-sm" onclick="openBatchDeactivateModal()">
-                        <i class="bi bi-person-x-fill me-1"></i> Rà Soát GLV Nghỉ Năm Mới
+                <p class="text-muted small mb-3">Quản trị danh tính & vai trò các thành viên trong Xứ Đoàn</p>
+
+                <!-- Bộ lọc tìm kiếm -->
+                <form method="get" class="d-flex flex-column gap-2 mb-3">
+                    <select name="role" class="form-select shadow-sm" onchange="this.form.submit()">
+                        <!option value="ALL" @(ViewBag.SelectedRole == "ALL" ? "selected" : "")>-- Tất cả vai trò --</!option>
+                        <!option value="@UserRole.Admin" @(ViewBag.SelectedRole == UserRole.Admin ? "selected" : "")>Admin Kỹ Thuật</!option>
+                        <!option value="@UserRole.SpiritualDirector" @(ViewBag.SelectedRole == UserRole.SpiritualDirector ? "selected" : "")>Cha Tuyên Úy</!option>
+                        <!option value="@UserRole.ExecutiveBoard" @(ViewBag.SelectedRole == UserRole.ExecutiveBoard ? "selected" : "")>Ban Điều Hành</!option>
+                        <!option value="@UserRole.BranchHead" @(ViewBag.SelectedRole == UserRole.BranchHead ? "selected" : "")>Trưởng Khối</!option>
+                        <!option value="@UserRole.Teacher" @(ViewBag.SelectedRole == UserRole.Teacher ? "selected" : "")>Giáo Lý Viên</!option>
+                        <!option value="@UserRole.ProbationaryTeacher" @(ViewBag.SelectedRole == UserRole.ProbationaryTeacher ? "selected" : "")>Dự Bị</!option>
+                    </select>
+                    <div class="input-group">
+                        <input type="text" name="search" class="form-control" placeholder="Tìm tên hoặc username..." value="@ViewBag.SearchKeyword" />
+                        <button type="submit" class="btn btn-primary px-3 touch-target-44"><i class="bi bi-search"></i></button>
+                    </div>
+                </form>
+
+                <!-- 3 Nút tác vụ Mobile -->
+                <div class="d-grid gap-2">
+                    <button type="button" class="btn btn-primary rounded-pill py-2 fw-bold shadow-sm touch-target-44 d-inline-flex align-items-center justify-content-center"
+                            data-bs-toggle="modal" data-bs-target="#createUserModal">
+                        <i class="bi bi-person-plus-fill me-2"></i> Tạo Tài Khoản Mới
                     </button>
-                    <button type="button" class="btn btn-outline-success rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#batchCreateModal">
-                        <i class="bi bi-file-earmark-spreadsheet me-1"></i> Tạo Hàng Loạt GLV Mới
-                    </button>
-                    <button type="button" class="btn btn-primary rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#createUserModal">
-                        <i class="bi bi-person-plus-fill me-1"></i> Tạo Tài Khoản Mới
-                    </button>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <button type="button" class="btn btn-outline-success rounded-pill w-100 py-2 small fw-semibold touch-target-44 d-inline-flex align-items-center justify-content-center"
+                                    data-bs-toggle="modal" data-bs-target="#batchCreateModal">
+                                <i class="bi bi-file-earmark-spreadsheet me-1"></i> Tạo Hàng Loạt
+                            </button>
+                        </div>
+                        <div class="col-6">
+                            <button type="button" class="btn btn-outline-danger rounded-pill w-100 py-2 small fw-semibold touch-target-44 d-inline-flex align-items-center justify-content-center"
+                                    onclick="openBatchDeactivateModal()">
+                                <i class="bi bi-person-x-fill me-1"></i> Rà Soát Nghỉ
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
 
-    <!-- Bảng danh sách tài khoản -->
-    <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th class="ps-4">Tên Đăng Nhập</th>
-                        <th>Họ Và Tên</th>
-                        <th>Vai Trò</th>
-                        <th>Số Điện Thoại</th>
-                        <th>Trạng Thái</th>
-                        <th>Đăng Nhập Gần Nhất</th>
-                        <th class="text-center" style="width: 150px;">Thao Tác</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @if (Model.Any())
-                    {
-                        foreach (var u in Model)
-                        {
-                            <tr>
-                                <td class="ps-4">
-                                    <span class="fw-bold font-monospace text-dark">@u.Username</span>
-                                    @if (!string.IsNullOrEmpty(u.Email))
-                                    {
-                                        <small class="d-block text-muted">@u.Email</small>
-                                    }
-                                </td>
-                                <td class="fw-semibold">@u.FirstName @u.LastName</td>
-                                <td>
-                                    <span class="badge @(u.Role == UserRole.Admin ? "bg-danger" :
-                                                                                                   u.Role == UserRole.SpiritualDirector ? "bg-info text-dark" :
-                                                                                                   u.Role == UserRole.ExecutiveBoard ? "bg-primary" :
-                                                                                                   u.Role == UserRole.BranchHead ? "bg-warning text-dark" : "bg-secondary") rounded-pill px-3 py-1">
-                                        @(u.Role == UserRole.Admin ? "Quản trị viên" : u.Role == UserRole.SpiritualDirector ? "Cha" :
-                                                                        u.Role == UserRole.ExecutiveBoard ? "Ban Điều Hành" :
-                                                                        u.Role == UserRole.BranchHead ? "Trưởng khối" : "Giáo lý viên / Dự bị")
+        <!-- Danh Sách Tài Khoản Dạng Thẻ Mobile -->
+        @if (Model.Any())
+        {
+            foreach (var u in Model)
+            {
+                <div class="mobile-user-card">
+                    <!-- Header thẻ: Username + Badge vai trò & trạng thái -->
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <a href="/Account/Profile?id=@u.Id" class="fw-bold font-monospace text-primary text-decoration-none fs-6 d-inline-flex align-items-center gap-1" title="Xem hồ sơ cá nhân">
+                                @u.Username <i class="bi bi-box-arrow-up-right" style="font-size: 0.75rem;"></i>
+                            </a>
+                            @if (!string.IsNullOrEmpty(u.Email))
+                            {
+                                <small class="text-muted d-block text-truncate" style="max-width: 200px;">@u.Email</small>
+                            }
+                        </div>
+                        <div>
+                            @if (u.IsActive)
+                            {
+                                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Hoạt động</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">Đã khóa</span>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Họ và tên & Vai trò -->
+                    <div class="mb-2">
+                        <div>
+                            <a href="/Account/Profile?id=@u.Id" class="fw-bold text-dark text-decoration-none fs-6" title="Xem hồ sơ cá nhân">
+                                @(!string.IsNullOrEmpty(u.ChristianName) ? $"{u.ChristianName} " : "")@u.FirstName @u.LastName
+                            </a>
+                        </div>
+                        <div class="d-flex flex-wrap gap-1 mt-1">
+                            <span class="badge @(u.Role == UserRole.Admin ? "bg-danger" :
+                                                 u.Role == UserRole.SpiritualDirector ? "bg-info text-dark" :
+                                                 u.Role == UserRole.ExecutiveBoard ? "bg-primary" :
+                                                 u.Role == UserRole.BranchHead ? "bg-warning text-dark" :
+                                                 u.Role == UserRole.ProbationaryTeacher ? "bg-purple text-white" : "bg-secondary") rounded-pill px-2 py-1"
+                                  style="@(u.Role == UserRole.ProbationaryTeacher ? "background-color: #6f42c1;" : "")">
+                                @(u.Role == UserRole.Admin ? "Quản trị viên" : u.Role == UserRole.SpiritualDirector ? "Cha" :
+                                  u.Role == UserRole.ExecutiveBoard ? "Ban Điều Hành" :
+                                  u.Role == UserRole.BranchHead ? "Trưởng khối" :
+                                  u.Role == UserRole.ProbationaryTeacher ? "Dự Bị" : "Giáo lý viên")
                             </span>
                             @if (!string.IsNullOrEmpty(u.ManagedGradeLevel))
                             {
-                                <span class="badge bg-primary-subtle text-primary border ms-1">
+                                <span class="badge bg-primary-subtle text-primary border rounded-pill px-2 py-1">
                                     Khối: @u.ManagedGradeLevel
                                 </span>
                             }
-                        </td>
-                        <td>@(string.IsNullOrEmpty(u.PhoneNumber) ? "-" : u.PhoneNumber)</td>
-                        <td>
-                            @if (u.IsActive)
-                                    {
-                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Hoạt động</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">Đã khóa</span>
-                                    }
-                                </td>
-                                <td class="small text-muted">
-                                    @(u.LastLoginAt.HasValue? u.LastLoginAt.Value.ToString("dd/MM/yyyy HH:mm") : "Chưa đăng nhập")
-                                </td>
-                                <td class="text-center">
-                                    <button class="btn btn-sm btn-outline-warning rounded-circle me-1"
-                                            title="Đặt lại mật khẩu" onclick="openResetPasswordModal(@u.Id, '@u.Username')">
-                                        <i class="bi bi-key-fill"></i>
-                                    </button>
-                                    <button class="btn btn-sm @(u.IsActive ? "btn-outline-danger" : "btn-outline-success") rounded-circle"
-                                            title="@(u.IsActive ? "Khóa tài khoản" : "Mở khóa")" onclick="toggleUserStatus(@u.Id)">
-                                        <i class="bi @(u.IsActive ? "bi-lock-fill" : "bi-unlock-fill")"></i>
-                                    </button>
-                                </td>
+                        </div>
+                    </div>
+
+                    <!-- SĐT & Lần đăng nhập gần nhất -->
+                    <div class="small text-muted mb-3 pt-2 border-top">
+                        <div class="d-flex justify-content-between mb-1">
+                            <span><i class="bi bi-telephone-fill me-1 text-secondary"></i>Số điện thoại:</span>
+                            @if (!string.IsNullOrEmpty(u.PhoneNumber))
+                            {
+                                <a href="tel:@u.PhoneNumber" class="text-decoration-none fw-semibold text-primary">@u.PhoneNumber</a>
+                            }
+                            else
+                            {
+                                <span class="text-secondary">Chưa cập nhật</span>
+                            }
+                        </div>
+                        <div class="d-flex justify-content-between">
+                            <span><i class="bi bi-clock-history me-1 text-secondary"></i>Đăng nhập:</span>
+                            <span>@(u.LastLoginAt.HasValue ? u.LastLoginAt.Value.ToString("dd/MM/yyyy HH:mm") : "Chưa đăng nhập")</span>
+                        </div>
+                    </div>
+
+                    <!-- Nút thao tác (Hồ Sơ, Đổi MK, Khóa/Mở) -->
+                    <div class="row g-2 mobile-user-actions pt-2 border-top">
+                        <div class="col-4">
+                            <a href="/Account/Profile?id=@u.Id" class="btn btn-outline-primary w-100 rounded-pill touch-target-44" title="Xem hồ sơ / Lớp dạy">
+                                <i class="bi bi-person-vcard me-1"></i> Hồ Sơ
+                            </a>
+                        </div>
+                        <div class="col-4">
+                            <button type="button" class="btn btn-outline-warning text-dark w-100 rounded-pill touch-target-44"
+                                    data-user-id="@u.Id" data-username="@u.Username"
+                                    onclick="openResetPasswordModal(Number(this.dataset.userId), this.dataset.username || '')">
+                                <i class="bi bi-key-fill me-1"></i> Đổi MK
+                            </button>
+                        </div>
+                        <div class="col-4">
+                            <button type="button" class="btn @(u.IsActive ? "btn-outline-danger" : "btn-outline-success") w-100 rounded-pill touch-target-44"
+                                    onclick="toggleUserStatus(@u.Id)">
+                                <i class="bi @(u.IsActive ? "bi-lock-fill" : "bi-unlock-fill") me-1"></i>
+                                @(u.IsActive ? "Khóa" : "Mở")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+        }
+        else
+        {
+            <div class="card border-0 shadow-sm rounded-4 p-4 text-center text-muted">
+                <i class="bi bi-person-x display-5 text-secondary mb-2"></i>
+                <div class="fw-bold">Không tìm thấy tài khoản nào phù hợp</div>
+                <small class="text-muted">Vui lòng thay đổi từ khóa hoặc bộ lọc vai trò</small>
+            </div>
+        }
+    </div>
+}
+else
+{
+    <div class="container-fluid py-4 px-lg-4">
+        <!-- Header & Bộ Lọc -->
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-body p-4">
+                <div class="row g-3 align-items-center">
+                    <div class="col-md-4">
+                        <h4 class="fw-bold text-dark mb-0">
+                            <i class="bi bi-people-gear me-2 text-primary"></i>Danh Sách Tài Khoản Hệ Thống
+                        </h4>
+                        <small class="text-muted">Quản trị danh tính và vai trò thành viên gia đình giáo lý</small>
+                    </div>
+                    <div class="col-md-5">
+                        <form method="get" class="d-flex gap-2">
+                            <select name="role" class="form-select" onchange="this.form.submit()">
+                                <!option value="ALL" @(ViewBag.SelectedRole == "ALL" ? "selected" : "")>-- Tất cả vai trò --</!option>
+                                <!option value="@UserRole.Admin" @(ViewBag.SelectedRole == UserRole.Admin ? "selected" : "")>Admin Kỹ Thuật</!option>
+                                <!option value="@UserRole.SpiritualDirector" @(ViewBag.SelectedRole == UserRole.SpiritualDirector ? "selected" : "")>Cha Tuyên Úy</!option>
+                                <!option value="@UserRole.ExecutiveBoard" @(ViewBag.SelectedRole == UserRole.ExecutiveBoard ? "selected" : "")>Ban Điều Hành</!option>
+                                <!option value="@UserRole.BranchHead" @(ViewBag.SelectedRole == UserRole.BranchHead ? "selected" : "")>Trưởng Khối</!option>
+                                <!option value="@UserRole.Teacher" @(ViewBag.SelectedRole == UserRole.Teacher ? "selected" : "")>Giáo Lý Viên</!option>
+                                <!option value="@UserRole.ProbationaryTeacher" @(ViewBag.SelectedRole == UserRole.ProbationaryTeacher ? "selected" : "")>Dự Bị</!option>
+                            </select>
+                            <input type="text" name="search" class="form-control" placeholder="Tìm tên/username..." value="@ViewBag.SearchKeyword" />
+                            <button type="submit" class="btn btn-outline-primary"><i class="bi bi-search"></i></button>
+                        </form>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-danger rounded-pill px-3 shadow-sm" onclick="openBatchDeactivateModal()">
+                            <i class="bi bi-person-x-fill me-1"></i> Rà Soát GLV Nghỉ Năm Mới
+                        </button>
+                        <button type="button" class="btn btn-outline-success rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#batchCreateModal">
+                            <i class="bi bi-file-earmark-spreadsheet me-1"></i> Tạo Hàng Loạt Dự Bị / GLV
+                        </button>
+                        <button type="button" class="btn btn-primary rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#createUserModal">
+                            <i class="bi bi-person-plus-fill me-1"></i> Tạo Tài Khoản Mới
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bảng danh sách tài khoản -->
+        <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-4">Tên Đăng Nhập</th>
+                            <th>Họ Và Tên</th>
+                            <th>Vai Trò</th>
+                            <th>Số Điện Thoại</th>
+                            <th>Trạng Thái</th>
+                            <th>Đăng Nhập Gần Nhất</th>
+                            <th class="text-center" style="width: 150px;">Thao Tác</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.Any())
+                        {
+                            foreach (var u in Model)
+                            {
+                                <tr>
+                                    <td class="ps-4">
+                                        <a href="/Account/Profile?id=@u.Id" class="fw-bold font-monospace text-primary text-decoration-none" title="Xem hồ sơ cá nhân">
+                                            @u.Username
+                                        </a>
+                                        @if (!string.IsNullOrEmpty(u.Email))
+                                        {
+                                            <small class="d-block text-muted">@u.Email</small>
+                                        }
+                                    </td>
+                                    <td>
+                                        <a href="/Account/Profile?id=@u.Id" class="fw-semibold text-dark text-decoration-none" title="Xem hồ sơ cá nhân">
+                                            @(!string.IsNullOrEmpty(u.ChristianName) ? $"{u.ChristianName} " : "")@u.FirstName @u.LastName
+                                        </a>
+                                    </td>
+                                    <td>
+                                        <span class="badge @(u.Role == UserRole.Admin ? "bg-danger" :
+                                                                                                       u.Role == UserRole.SpiritualDirector ? "bg-info text-dark" :
+                                                                                                       u.Role == UserRole.ExecutiveBoard ? "bg-primary" :
+                                                                                                       u.Role == UserRole.BranchHead ? "bg-warning text-dark" :
+                                                                                                       u.Role == UserRole.ProbationaryTeacher ? "text-white" : "bg-secondary") rounded-pill px-3 py-1"
+                                              style="@(u.Role == UserRole.ProbationaryTeacher ? "background-color: #6f42c1;" : "")">
+                                            @(u.Role == UserRole.Admin ? "Quản trị viên" : u.Role == UserRole.SpiritualDirector ? "Cha" :
+                                                                            u.Role == UserRole.ExecutiveBoard ? "Ban Điều Hành" :
+                                                                            u.Role == UserRole.BranchHead ? "Trưởng khối" :
+                                                                            u.Role == UserRole.ProbationaryTeacher ? "Dự Bị" : "Giáo lý viên")
+                                        </span>
+                                        @if (!string.IsNullOrEmpty(u.ManagedGradeLevel))
+                                        {
+                                            <span class="badge bg-primary-subtle text-primary border ms-1">
+                                                Khối: @u.ManagedGradeLevel
+                                            </span>
+                                        }
+                                    </td>
+                                    <td>@(string.IsNullOrEmpty(u.PhoneNumber) ? "-" : u.PhoneNumber)</td>
+                                    <td>
+                                        @if (u.IsActive)
+                                        {
+                                            <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Hoạt động</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill">Đã khóa</span>
+                                        }
+                                    </td>
+                                    <td class="small text-muted">
+                                        @(u.LastLoginAt.HasValue? u.LastLoginAt.Value.ToString("dd/MM/yyyy HH:mm") : "Chưa đăng nhập")
+                                    </td>
+                                    <td class="text-center">
+                                        <a href="/Account/Profile?id=@u.Id" class="btn btn-sm btn-outline-primary rounded-circle me-1"
+                                           title="Xem hồ sơ / Lớp dạy">
+                                            <i class="bi bi-person-vcard"></i>
+                                        </a>
+                                        <button class="btn btn-sm btn-outline-warning rounded-circle me-1"
+                                                title="Đặt lại mật khẩu"
+                                                data-user-id="@u.Id" data-username="@u.Username"
+                                                onclick="openResetPasswordModal(Number(this.dataset.userId), this.dataset.username || '')">
+                                            <i class="bi bi-key-fill"></i>
+                                        </button>
+                                        <button class="btn btn-sm @(u.IsActive ? "btn-outline-danger" : "btn-outline-success") rounded-circle"
+                                                title="@(u.IsActive ? "Khóa tài khoản" : "Mở khóa")" onclick="toggleUserStatus(@u.Id)">
+                                            <i class="bi @(u.IsActive ? "bi-lock-fill" : "bi-unlock-fill")"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr>
+                                <td colspan="7" class="text-center py-5 text-muted">Không tìm thấy tài khoản nào.</td>
                             </tr>
                         }
-                    }
-                    else
-                    {
-                        <tr>
-                            <td colspan="7" class="text-center py-5 text-muted">Không tìm thấy tài khoản nào.</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
-</div>
+}
 
 <!-- Modal Tạo Tài Khoản -->
-<div class="modal fade" id="createUserModal" tabindex="-1">
+<div class="modal fade mobile-modal-sheet" id="createUserModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-light">
@@ -149,22 +373,23 @@
                         <input type="password" id="newPassword" class="form-control" placeholder="Tối thiểu 6 ký tự" required />
                     </div>
                     <div class="mb-3">
-                        <label class="form-label small fw-bold">Tên Thánh<span class="text-danger">*</span></label>
+                        <label class="form-label small fw-bold">Tên Thánh <span class="text-danger">*</span></label>
                         <input type="text" id="newChristianName" class="form-control" placeholder="Ví dụ: Phaolo" required />
                     </div>
                     <div class="mb-3">
-                        <label class="form-label small fw-bold">Họ <span class="text-danger">*</span></label>
-                        <input type="text" id="newFirstName" class="form-control" placeholder="Ví dụ: Ninh" required />
+                        <label class="form-label small fw-bold">Họ và tên đệm <span class="text-danger">*</span></label>
+                        <input type="text" id="newFirstName" class="form-control" placeholder="Ví dụ: Trần" required />
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Tên <span class="text-danger">*</span></label>
-                        <input type="text" id="newLastName" class="form-control" placeholder="Ví dụ: Huân" required />
+                        <input type="text" id="newLastName" class="form-control" placeholder="Ví dụ: Van" required />
                     </div>
                     <div class="row g-2 mb-3">
-                        <div class="col-6">
+                        <div class="col-6" id="divUserRoleCol">
                             <label class="form-label small fw-bold">Vai trò</label>
                             <select id="newRole" class="form-select" onchange="toggleManagedGradeField()">
                                 <option value="@UserRole.Teacher">Giáo Lý Viên</option>
+                                <option value="@UserRole.ProbationaryTeacher">Dự Bị</option>
                                 <option value="@UserRole.BranchHead">Trưởng Khối</option>
                                 <option value="@UserRole.ExecutiveBoard">Ban Điều Hành</option>
                                 @if (User.IsInRole(UserRole.Admin))
@@ -174,36 +399,44 @@
                                 }
                             </select>
                         </div>
-                        <div class="col-md-6 d-none" id="divManagedGrade">
+                        <div class="col-6" id="divManagedGrade">
                             <label class="form-label small fw-bold text-primary">Khối phụ trách <span class="text-danger">*</span></label>
                             <select id="newManagedGradeLevel" class="form-select border-primary">
                                 <option value="Khai Tâm">Khối Khai Tâm</option>
                                 <option value="Rước Lễ">Khối Rước Lễ</option>
                                 <option value="Thêm Sức">Khối Thêm Sức</option>
                                 <option value="Bao Đồng">Khối Bao Đồng</option>
+                                <option value="Dự Bị">Khối Dự Bị</option>
                             </select>
                         </div>
-                        <div class="col-6">
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-12 col-sm-6">
                             <label class="form-label small fw-bold">Số điện thoại</label>
-                            <input type="text" id="newPhone" class="form-control" placeholder="090..." />
+                            <input type="tel" inputmode="tel" id="newPhone" class="form-control" placeholder="090..." />
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label class="form-label small fw-bold">Email (tùy chọn)</label>
+                            <input type="email" id="newEmail" class="form-control" placeholder="email@domain.com" />
                         </div>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-bold">Email (tùy chọn)</label>
-                        <input type="email" id="newEmail" class="form-control" placeholder="email@domain.com" />
+                    <div class="mb-1">
+                        <label class="form-label small fw-bold">Mã Học Sinh Cũ (Tùy chọn - gắn lịch sử giáo lý)</label>
+                        <input type="text" id="newOldStudentCode" class="form-control font-monospace" placeholder="VD: BD3A001, TN-2026-0001..." maxlength="50" />
+                        <div class="form-text small text-muted">Nhập mã học sinh cũ để liên kết quá trình học tập &amp; 5 cột mốc lên Profile.</div>
                     </div>
                 </form>
             </div>
             <div class="modal-footer bg-light">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Đóng</button>
-                <button type="button" class="btn btn-primary px-4" onclick="submitCreateUser()">Lưu Tài Khoản</button>
+                <button type="button" class="btn btn-secondary rounded-pill px-3 touch-target-44" data-bs-dismiss="modal">Đóng</button>
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-bold touch-target-44" onclick="submitCreateUser()">Lưu Tài Khoản</button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- Modal Đặt lại Mật Khẩu -->
-<div class="modal fade" id="resetPasswordModal" tabindex="-1">
+<div class="modal fade mobile-modal-sheet" id="resetPasswordModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-sm">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-warning-subtle">
@@ -213,79 +446,144 @@
             <div class="modal-body p-3">
                 <input type="hidden" id="resetUserId" />
                 <p class="small text-muted mb-2">Đổi mật khẩu cho: <strong id="resetUsernameDisplay" class="text-dark"></strong></p>
-                <input type="password" id="resetNewPassword" class="form-control form-control-sm" placeholder="Mật khẩu mới (>= 6 ký tự)" />
+                <input type="password" id="resetNewPassword" class="form-control" placeholder="Mật khẩu mới (>= 6 ký tự)" />
             </div>
             <div class="modal-footer bg-light p-2">
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Hủy</button>
-                <button type="button" class="btn btn-warning btn-sm px-3 fw-bold" onclick="submitResetPassword()">Cập Nhật</button>
+                <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3 touch-target-44" data-bs-dismiss="modal">Hủy</button>
+                <button type="button" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold text-dark touch-target-44" onclick="submitResetPassword()">Cập Nhật</button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- MODAL TẠO HÀNG LOẠT GLV (TASK-814) -->
-<div class="modal fade" id="batchCreateModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg">
+<!-- MODAL TẠO HÀNG LOẠT TÀI KHOẢN DỰ BỊ / GLV (SAU BAO ĐỒNG & TUYÊN HỨA) -->
+<div class="modal fade mobile-modal-sheet" id="batchCreateModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
         <div class="modal-content border-0 shadow rounded-4 overflow-hidden">
             <div class="modal-header bg-success text-white">
                 <h5 class="modal-title fw-bold fs-6">
-                    <i class="bi bi-person-plus-fill me-2"></i>Tạo Hàng Loạt GLV Mới (Sau Lễ Tuyên Hứa)
+                    <i class="bi bi-person-plus-fill me-2"></i>Tạo Hàng Loạt Tài Khoản Dự Bị / GLV (Sau Bao Đồng &amp; Tuyên Hứa)
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body p-4">
-                <ul class="nav nav-pills mb-3 nav-fill" id="pills-tab" role="tablist">
+            <div class="modal-body p-3 p-md-4">
+                <ul class="nav nav-pills mb-3 nav-fill gap-1" id="pills-tab" role="tablist">
                     <li class="nav-item">
-                        <button class="nav-link active fw-bold small" id="pills-excel-tab" data-bs-toggle="pill" data-bs-target="#tabExcel">
+                        <button class="nav-link active fw-bold small touch-target-44" id="pills-grad-tab" data-bs-toggle="pill" data-bs-target="#tabBaoDongGraduates" type="button">
+                            <i class="bi bi-mortarboard-fill me-1"></i> Chọn Từ DS Bao Đồng / Tuyên Hứa
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link fw-bold small touch-target-44" id="pills-excel-tab" data-bs-toggle="pill" data-bs-target="#tabExcel" type="button">
                             <i class="bi bi-file-earmark-excel me-1"></i> Nạp Từ File Excel
                         </button>
                     </li>
                     <li class="nav-item">
-                        <button class="nav-link fw-bold small" id="pills-text-tab" data-bs-toggle="pill" data-bs-target="#tabManual">
-                            <i class="bi bi-card-text me-1"></i> Nhập Nhanh Danh Sách (Text)
+                        <button class="nav-link fw-bold small touch-target-44" id="pills-text-tab" data-bs-toggle="pill" data-bs-target="#tabManual" type="button">
+                            <i class="bi bi-card-text me-1"></i> Nhập Nhanh (Text)
                         </button>
                     </li>
                 </ul>
 
-                <div class="mb-3">
-                    <label class="form-label small fw-bold">Mật khẩu khởi tạo chung cho đợt này</label>
-                    <input type="text" id="batchDefaultPassword" class="form-control" value="GLV@2026!" />
-                    <div class="form-text small text-muted">GLV sẽ dùng mật khẩu này để đăng nhập lần đầu và tự đổi trong Hồ sơ cá nhân.</div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-bold">Vai trò tài khoản khởi tạo</label>
+                        <select id="batchTargetRole" class="form-select" onchange="loadBaoDongGraduatesForBatch()">
+                            <option value="@UserRole.ProbationaryTeacher" selected>Dự Bị (Sau hoàn thành Bao Đồng / Tuyên hứa)</option>
+                            <option value="@UserRole.Teacher">Giáo Lý Viên Chính Thức (Sau Tuyên hứa GLV)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-bold">Mật khẩu khởi tạo chung cho đợt này</label>
+                        <input type="text" id="batchDefaultPassword" class="form-control" value="GLV@2026!" />
+                        <div class="form-text small text-muted">Ít nhất 8 ký tự (gồm chữ hoa, chữ thường, số &amp; ký tự đặc biệt).</div>
+                    </div>
                 </div>
 
                 <div class="tab-content border rounded-3 p-3 bg-light-subtle">
-                    <!-- TAB 1: NẠP TỪ FILE EXCEL -->
-                    <div class="tab-pane fade show active" id="tabExcel">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <span class="small text-muted">Tải file mẫu để điền danh sách GLV tuyên hứa:</span>
-                            <a href="/Users/DownloadTeacherTemplate" class="btn btn-outline-primary btn-sm rounded-pill">
+                    <!-- TAB 1: CHỌN TỪ DS HOÀN THÀNH BAO ĐỒNG / TUYÊN HỨA -->
+                    <div class="tab-pane fade show active" id="tabBaoDongGraduates">
+                        <div class="row g-2 align-items-center mb-3">
+                            <div class="col-md-4">
+                                <select id="gradScopeSelect" class="form-select form-select-sm" onchange="loadBaoDongGraduatesForBatch()">
+                                    <option value="BAO_DONG" selected>Đã học Bao Đồng / Đã Tuyên hứa</option>
+                                    <option value="ALL">Tất cả thiếu nhi chưa có tài khoản</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+                                    <input type="text" id="gradSearchInput" class="form-control" placeholder="Tìm mã HS cũ, họ tên..."
+                                           onkeyup="filterBaoDongGradRows(this.value)" />
+                                </div>
+                            </div>
+                            <div class="col-md-4 d-flex flex-wrap align-items-center justify-content-md-end gap-1">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleAllBaoDongGrads(true)">Chọn tất cả</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleAllBaoDongGrads(false)">Bỏ chọn</button>
+                                <span class="badge bg-primary px-2 py-2">Đã chọn: <span id="selectedGradCount">0</span></span>
+                            </div>
+                        </div>
+
+                        <div class="table-responsive border rounded-3 bg-white" style="max-height: 300px; overflow-y: auto;">
+                            <table class="table table-hover align-middle mb-0 small" id="baoDongGradTable">
+                                <thead class="table-light sticky-top">
+                                    <tr>
+                                        <th style="width: 38px;" class="text-center">
+                                            <input type="checkbox" class="form-check-input" id="masterGradChk" onchange="toggleAllBaoDongGrads(this.checked)" />
+                                        </th>
+                                        <th>Mã HS Cũ</th>
+                                        <th>Họ Và Tên</th>
+                                        <th>Lớp / Ngày Tuyên Hứa</th>
+                                        <th>Username Cấp Mới</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="baoDongGradTbody">
+                                    <tr>
+                                        <td colspan="5" class="text-center py-4 text-muted">Đang nạp danh sách...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="form-text small text-muted mt-2">
+                            <i class="bi bi-link-45deg text-primary me-1"></i>Hệ thống tự động gắn kết 1-1 với hồ sơ cũ, lưu vết Mã HS cũ vào lịch sử và giữ nguyên toàn bộ quá trình học tập lên Profile cá nhân.
+                        </div>
+                    </div>
+
+                    <!-- TAB 2: NẠP TỪ FILE EXCEL -->
+                    <div class="tab-pane fade" id="tabExcel">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <span class="small text-muted">Tải file mẫu mới (có thêm cột <strong>Mã Học Sinh Cũ</strong> để gắn lịch sử):</span>
+                            <a href="/Users/DownloadTeacherTemplate" class="btn btn-outline-primary btn-sm rounded-pill touch-target-44 d-inline-flex align-items-center">
                                 <i class="bi bi-download me-1"></i> Tải File Mẫu (.xlsx)
                             </a>
                         </div>
                         <div class="mb-3">
-                            <input type="file" id="batchTeacherExcelFile" class="form-control" accept=".xlsx, .xls" />
+                            <input type="file" id="batchTeacherExcelFile" class="form-control" accept=".xlsx" />
                         </div>
                     </div>
 
-                    <!-- TAB 2: NHẬP NHANH BẰNG TEXT -->
+                    <!-- TAB 3: NHẬP NHANH BẰNG TEXT -->
                     <div class="tab-pane fade" id="tabManual">
                         <div class="small text-muted mb-2">
-                            Nhập mỗi GLV một dòng theo định dạng: <code>Tên Thánh | Họ và Tên đệm | Tên | SĐT | Khối</code>
+                            Nhập mỗi người một dòng theo định dạng: <code>Tên Thánh | Họ và Tên đệm | Tên | SĐT | Khối | Mã HS Cũ (tùy chọn)</code>
                         </div>
-                        <textarea id="batchTeacherRawText" class="form-control font-monospace small" rows="6"
-                                  placeholder="Phaolô | Nguyễn Văn | An | 0901234567 | Khai Tâm&#10;Maria | Trần Thị | Bình | 0987654321 | Rước Lễ"></textarea>
+                        <textarea id="batchTeacherRawText" class="form-control font-monospace small" rows="5"
+                                  placeholder="Phaolô | Nguyễn Văn | An | 0901234567 | Dự Bị | BD3A001&#10;Maria | Trần Thị | Bình | 0987654321 | Khai Tâm | TN-2026-0002"></textarea>
                     </div>
                 </div>
 
                 <!-- Bảng kết quả hiển thị danh sách Username tự sinh -->
                 <div id="batchResultArea" class="d-none mt-3">
                     <div class="alert alert-success border-0 small mb-2 fw-semibold" id="batchResultMsg"></div>
-                    <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
+                    <div class="alert alert-warning border-0 small mb-2 d-none" id="batchErrorListMsg"></div>
+                    <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
                         <table class="table table-sm table-bordered table-striped small mb-0 font-monospace">
                             <thead class="table-dark">
                                 <tr>
                                     <th>Username</th>
                                     <th>Họ và Tên</th>
+                                    <th>Vai Trò</th>
+                                    <th>Mã HS Cũ</th>
                                     <th>SĐT</th>
                                     <th>Mật Khẩu</th>
                                     <th>Khối</th>
@@ -297,8 +595,8 @@
                 </div>
             </div>
             <div class="modal-footer bg-light">
-                <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Đóng</button>
-                <button type="button" class="btn btn-success px-4 fw-bold" onclick="submitBatchCreateTeachers()">
+                <button type="button" class="btn btn-secondary rounded-pill px-3 touch-target-44" data-bs-dismiss="modal">Đóng</button>
+                <button type="button" class="btn btn-success rounded-pill px-4 fw-bold touch-target-44" onclick="submitBatchCreateTeachers()">
                     <i class="bi bi-check2-circle me-1"></i> Bắt Đầu Khởi Tạo
                 </button>
             </div>
@@ -307,7 +605,7 @@
 </div>
 
 <!-- MODAL DEACTIVATE HÀNG LOẠT GLV NGHỈ NIÊN KHÓA MỚI (TASK-815) -->
-<div class="modal fade" id="batchDeactivateModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade mobile-modal-sheet" id="batchDeactivateModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">
         <div class="modal-content border-0 shadow rounded-4 overflow-hidden">
             <div class="modal-header bg-danger text-white">
@@ -316,7 +614,7 @@
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body p-4">
+            <div class="modal-body p-3 p-md-4">
                 <div class="alert alert-warning border-0 rounded-3 small mb-3">
                     <i class="bi bi-exclamation-triangle-fill me-2"></i>
                     Danh sách dưới đây là những Giáo lý viên <strong>đang hoạt động nhưng CHƯA ĐƯỢC PHÂN CÔNG</strong> vào lớp nào trong niên khóa hiện tại (<span id="spanDeactivateYear" class="fw-bold"></span>).
@@ -328,10 +626,12 @@
                         <label class="form-label small fw-bold">Lý do vô hiệu hóa</label>
                         <input type="text" id="deactivateReason" class="form-control" value="Nghỉ dạy / Tạm ngưng sinh hoạt niên khóa mới" />
                     </div>
-                    <div class="col-md-5 text-md-end mt-4">
-                        <span class="small text-muted me-2">Đã chọn: <strong id="selectedDeactivateCount" class="text-danger fs-6">0</strong> GLV</span>
-                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" onclick="toggleSelectAllDeactivate(true)">Chọn Tất Cả</button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" onclick="toggleSelectAllDeactivate(false)">Bỏ Chọn</button>
+                    <div class="col-md-5 text-md-end mt-2 mt-md-4">
+                        <span class="small text-muted me-2 d-inline-block mb-1">Đã chọn: <strong id="selectedDeactivateCount" class="text-danger fs-6">0</strong> GLV</span>
+                        <div class="d-inline-flex gap-1">
+                            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 touch-target-44" onclick="toggleSelectAllDeactivate(true)">Chọn Tất Cả</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 touch-target-44" onclick="toggleSelectAllDeactivate(false)">Bỏ Chọn</button>
+                        </div>
                     </div>
                 </div>
 
@@ -361,8 +661,8 @@
                 </div>
             </div>
             <div class="modal-footer bg-light">
-                <button type="button" class="btn btn-secondary px-3" data-bs-dismiss="modal">Hủy Bỏ</button>
-                <button type="button" class="btn btn-danger px-4 fw-bold" onclick="submitBatchDeactivate()">
+                <button type="button" class="btn btn-secondary rounded-pill px-3 touch-target-44" data-bs-dismiss="modal">Hủy Bỏ</button>
+                <button type="button" class="btn btn-danger rounded-pill px-4 fw-bold touch-target-44" onclick="submitBatchDeactivate()">
                     <i class="bi bi-person-x-fill me-1"></i> Xác Nhận Vô Hiệu Hóa
                 </button>
             </div>
@@ -376,25 +676,36 @@
             const username = document.getElementById("newUsername").value.trim();
             const password = document.getElementById("newPassword").value;
             const christianName = document.getElementById("newChristianName").value.trim();
-            const firstName = document.getElementById("newFirstName").value.trim();
-            const lastName = document.getElementById("newLastName").value.trim();
+            let firstName = document.getElementById("newFirstName").value.trim();
+            let lastName = document.getElementById("newLastName").value.trim();
             const role = document.getElementById("newRole").value;
             const phone = document.getElementById("newPhone").value.trim();
             const email = document.getElementById("newEmail").value.trim();
 
-            // Lấy giá trị khối nếu chọn BranchHead
-            let managedGradeLevel = null;
-            if (role === "@UserRole.BranchHead" || role === "BranchHead") {
-                const gradeSelect = document.getElementById("newManagedGradeLevel");
-                managedGradeLevel = gradeSelect ? gradeSelect.value : null;
-            }
-
-            if (!username || !password || !firstName || !lastName) {
+            if (!username || !password || !christianName || !firstName || !lastName) {
                 alert("Vui lòng điền đầy đủ các thông tin bắt buộc!");
                 return;
             }
 
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            if (password.length < 6) {
+                alert("Mật khẩu khởi tạo phải có tối thiểu 6 ký tự!");
+                return;
+            }
+
+            // Tự động tách phần tên đệm sang Họ và tên đệm nếu người dùng nhập nhiều từ vào ô Tên
+            const lastNameParts = lastName.split(/\s+/).filter(Boolean);
+            if (lastNameParts.length > 1) {
+                firstName = `${firstName} ${lastNameParts.slice(0, -1).join(" ")}`.trim();
+                lastName = lastNameParts[lastNameParts.length - 1];
+            }
+
+            // Lấy giá trị khối khi chọn Giáo Lý Viên hoặc Trưởng Khối
+            let managedGradeLevel = null;
+            if (role === "@UserRole.Teacher" || role === "Teacher" || role === "@UserRole.BranchHead" || role === "BranchHead") {
+                const gradeSelect = document.getElementById("newManagedGradeLevel");
+                managedGradeLevel = gradeSelect && gradeSelect.value ? gradeSelect.value : null;
+            }
+
             const payload = {
                 username: username,
                 password: password,
@@ -402,11 +713,12 @@
                 firstName: firstName,
                 lastName: lastName,
                 role: role,
-                phoneNumber: phone,
-                email: email,
-                managedGradeLevel: managedGradeLevel
+                phoneNumber: phone || null,
+                email: email || null,
+                managedGradeLevel: managedGradeLevel,
+                oldStudentCode: document.getElementById("newOldStudentCode")?.value.trim() || null
             };
-            try{
+            try {
                 const res = await fetch('/Users/Create', {
                     method: 'POST',
                     headers: {
@@ -427,7 +739,6 @@
                 console.error(err);
                 alert("Có lỗi kết nối: " + err.message);
             }
-
         }
 
         function openResetPasswordModal(userId, username) {
@@ -450,64 +761,239 @@
                 return;
             }
 
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            try {
+                const res = await fetch('/Users/ResetPassword', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    },
+                    body: JSON.stringify({ userId: parseInt(userId), newPassword })
+                });
 
-            const res = await fetch('/Users/ResetPassword', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': getCsrfToken()
-                },
-                body: JSON.stringify({ userId: parseInt(userId), newPassword })
-            });
-
-            const data = await res.json();
-            alert(data.message);
-            if (data.success) {
-                bootstrap.Modal.getInstance(document.getElementById("resetPasswordModal")).hide();
+                const data = await res.json();
+                alert(data.message);
+                if (data.success) {
+                    bootstrap.Modal.getInstance(document.getElementById("resetPasswordModal")).hide();
+                }
+            } catch (err) {
+                alert("Lỗi kết nối khi đặt lại mật khẩu: " + err.message);
             }
         }
 
         async function toggleUserStatus(userId) {
             if (!confirm("Bạn có chắc chắn muốn thay đổi trạng thái hoạt động của tài khoản này?")) return;
 
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+            try {
+                const res = await fetch(`/Users/ToggleStatus/${userId}`, {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    }
+                });
 
-            const res = await fetch(`/Users/ToggleStatus/${userId}`, {
-                method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': getCsrfToken()
+                const data = await res.json();
+                alert(data.message);
+                if (data.success) {
+                    location.reload();
                 }
-            });
-
-            const data = await res.json();
-            alert(data.message);
-            if (data.success) {
-                location.reload();
+            } catch (err) {
+                alert("Lỗi kết nối: " + err.message);
             }
         }
 
         function toggleManagedGradeField() {
             const role = document.getElementById("newRole").value;
             const divGrade = document.getElementById("divManagedGrade");
-            if (role === "BranchHead") {
+            const divRoleCol = document.getElementById("divUserRoleCol");
+            const showGrade = role === "@UserRole.Teacher" || role === "Teacher" || role === "@UserRole.BranchHead" || role === "BranchHead";
+
+            if (showGrade) {
                 divGrade.classList.remove("d-none");
+                if (divRoleCol) {
+                    divRoleCol.classList.remove("col-12");
+                    divRoleCol.classList.add("col-6");
+                }
             } else {
                 divGrade.classList.add("d-none");
+                if (divRoleCol) {
+                    divRoleCol.classList.remove("col-6");
+                    divRoleCol.classList.add("col-12");
+                }
             }
         }
 
-                async function submitBatchCreateTeachers() {
-            const isExcelTab = document.getElementById('pills-excel-tab').classList.contains('active');
+        let baoDongGraduatesCache = [];
+        let batchCreatedAny = false;
+
+        function escapeBatchHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        async function loadBaoDongGraduatesForBatch() {
+            const tbody = document.getElementById('baoDongGradTbody');
+            if (!tbody) return;
+
+            const scope = document.getElementById('gradScopeSelect')?.value || 'BAO_DONG';
+            const targetRole = document.getElementById('batchTargetRole')?.value || 'ProbationaryTeacher';
+
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Đang tải danh sách học viên...</td></tr>';
+            const masterChk = document.getElementById('masterGradChk');
+            if (masterChk) masterChk.checked = false;
+            document.getElementById('selectedGradCount').innerText = '0';
+
+            try {
+                const res = await fetch(`/Users/GetBaoDongGraduatesForBatchAccount?scope=${encodeURIComponent(scope)}&targetRole=${encodeURIComponent(targetRole)}`);
+                const json = await res.json();
+
+                if (!json.success) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="text-center py-3 text-danger">${escapeBatchHtml(json.message)}</td></tr>`;
+                    return;
+                }
+
+                baoDongGraduatesCache = json.data || [];
+                if (baoDongGraduatesCache.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted fst-italic">Chưa có học viên nào thuộc phạm vi này (hoặc tất cả đã được cấp tài khoản).</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = baoDongGraduatesCache.map(item => `
+                    <tr class="grad-candidate-row">
+                        <td class="text-center">
+                            <input type="checkbox" class="form-check-input chk-grad-candidate" value="${Number(item.studentId) || 0}" onchange="updateSelectedGradCount()" />
+                        </td>
+                        <td>
+                            <span class="badge bg-light text-dark border font-monospace">${escapeBatchHtml(item.oldStudentCode)}</span>
+                        </td>
+                        <td>
+                            <div class="fw-bold text-dark">${escapeBatchHtml(item.fullName)}</div>
+                            <div class="text-muted" style="font-size: 0.75rem;">${escapeBatchHtml(item.gender)} • Sinh: ${escapeBatchHtml(item.dateOfBirth)}${item.parentPhone ? ' • ' + escapeBatchHtml(item.parentPhone) : ''}</div>
+                        </td>
+                        <td>
+                            <span class="badge bg-primary-subtle text-primary border">${escapeBatchHtml(item.className)}</span>
+                            ${item.baoDongPromiseDate ? `<div class="text-success mt-1" style="font-size: 0.72rem;"><i class="bi bi-award-fill me-1"></i>Tuyên hứa: ${escapeBatchHtml(item.baoDongPromiseDate)}</div>` : ''}
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm font-monospace grad-username-input"
+                                   data-student-id="${Number(item.studentId) || 0}"
+                                   value="${escapeBatchHtml(item.suggestedUsername)}" maxlength="45" />
+                        </td>
+                    </tr>
+                `).join('');
+            } catch (e) {
+                tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3 text-danger">Lỗi kết nối khi tải danh sách học viên.</td></tr>';
+            }
+        }
+
+        function filterBaoDongGradRows(kw) {
+            const term = (kw || '').trim().toLowerCase();
+            document.querySelectorAll('#baoDongGradTbody .grad-candidate-row').forEach(tr => {
+                tr.style.display = (!term || tr.innerText.toLowerCase().includes(term)) ? '' : 'none';
+            });
+        }
+
+        function toggleAllBaoDongGrads(checked) {
+            document.querySelectorAll('.chk-grad-candidate').forEach(cb => {
+                if (cb.closest('tr').style.display !== 'none') {
+                    cb.checked = checked;
+                }
+            });
+            const masterChk = document.getElementById('masterGradChk');
+            if (masterChk) masterChk.checked = checked;
+            updateSelectedGradCount();
+        }
+
+        function updateSelectedGradCount() {
+            const count = document.querySelectorAll('.chk-grad-candidate:checked').length;
+            const span = document.getElementById('selectedGradCount');
+            if (span) span.innerText = count;
+        }
+
+        document.addEventListener("DOMContentLoaded", function () {
+            toggleManagedGradeField();
+            const batchModal = document.getElementById('batchCreateModal');
+            if (batchModal) {
+                batchModal.addEventListener('show.bs.modal', function () {
+                    batchCreatedAny = false;
+                    loadBaoDongGraduatesForBatch();
+                });
+                batchModal.addEventListener('hidden.bs.modal', function () {
+                    if (batchCreatedAny) {
+                        location.reload();
+                    }
+                });
+            }
+        });
+
+        async function submitBatchCreateTeachers() {
+            const isGradTab = document.getElementById('pills-grad-tab')?.classList.contains('active');
+            const isExcelTab = document.getElementById('pills-excel-tab')?.classList.contains('active');
+            const targetRole = document.getElementById('batchTargetRole')?.value || 'ProbationaryTeacher';
             const defaultPassword = document.getElementById('batchDefaultPassword').value.trim() || 'GLV@2026!';
             const resultArea = document.getElementById('batchResultArea');
             const resultMsg = document.getElementById('batchResultMsg');
+            const errorListMsg = document.getElementById('batchErrorListMsg');
             const tbody = document.getElementById('batchResultTableBody');
 
             resultArea.classList.add('d-none');
+            if (errorListMsg) errorListMsg.classList.add('d-none');
             tbody.innerHTML = '';
 
-            if (isExcelTab) {
+            if (isGradTab) {
+                const selectedCheckboxes = Array.from(document.querySelectorAll('.chk-grad-candidate:checked'));
+                if (selectedCheckboxes.length === 0) {
+                    alert("Vui lòng tích chọn ít nhất 1 học viên để tạo tài khoản!");
+                    return;
+                }
+
+                const candidateMap = new Map(baoDongGraduatesCache.map(x => [x.studentId, x]));
+                const teachers = [];
+
+                selectedCheckboxes.forEach(cb => {
+                    const sid = parseInt(cb.value);
+                    const c = candidateMap.get(sid);
+                    const usernameInput = document.querySelector(`.grad-username-input[data-student-id="${sid}"]`);
+                    const customUsername = usernameInput ? usernameInput.value.trim() : (c?.suggestedUsername || '');
+
+                    if (c) {
+                        teachers.push({
+                            studentId: c.studentId,
+                            oldStudentCode: c.oldStudentCode,
+                            customUsername: customUsername,
+                            role: targetRole,
+                            christianName: c.christianName,
+                            firstName: c.firstName,
+                            lastName: c.lastName,
+                            phoneNumber: c.parentPhone || null
+                        });
+                    }
+                });
+
+                try {
+                    const res = await fetch('/Users/BatchCreateTeachers', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': getCsrfToken()
+                        },
+                        body: JSON.stringify({
+                            defaultPassword: defaultPassword,
+                            targetRole: targetRole,
+                            teachers: teachers
+                        })
+                    });
+                    const data = await res.json();
+                    handleBatchResponse(data);
+                } catch (err) {
+                    alert("Lỗi kết nối khi tạo tài khoản hàng loạt: " + err.message);
+                }
+            } else if (isExcelTab) {
                 // Nạp qua File Excel
                 const fileInput = document.getElementById('batchTeacherExcelFile');
                 if (!fileInput.files || fileInput.files.length === 0) {
@@ -518,6 +1004,7 @@
                 const formData = new FormData();
                 formData.append("file", fileInput.files[0]);
                 formData.append("defaultPassword", defaultPassword);
+                formData.append("targetRole", targetRole);
 
                 try {
                     const res = await fetch('/Users/ImportTeachersFromExcel', {
@@ -536,7 +1023,7 @@
                 // Nạp qua Textarea
                 const rawText = document.getElementById('batchTeacherRawText').value.trim();
                 if (!rawText) {
-                    alert("Vui lòng nhập ít nhất một dòng thông tin GLV!");
+                    alert("Vui lòng nhập ít nhất một dòng thông tin!");
                     return;
                 }
 
@@ -551,7 +1038,9 @@
                             firstName: parts[1] || '',
                             lastName: parts[2] || '',
                             phoneNumber: parts[3] || '',
-                            managedGradeLevel: parts[4] || null
+                            managedGradeLevel: parts[4] || null,
+                            oldStudentCode: parts[5] || null,
+                            role: targetRole
                         });
                     }
                 });
@@ -570,6 +1059,7 @@
                         },
                         body: JSON.stringify({
                             defaultPassword: defaultPassword,
+                            targetRole: targetRole,
                             teachers: teachers
                         })
                     });
@@ -586,30 +1076,35 @@
                     resultMsg.innerText = data.message;
                     tbody.innerHTML = '';
 
+                    if (errorListMsg && data.errors && data.errors.length > 0) {
+                        errorListMsg.innerText = data.errors.join(' | ');
+                        errorListMsg.classList.remove('d-none');
+                    }
+
                     data.createdTeachers.forEach(t => {
                         const tr = document.createElement('tr');
                         tr.innerHTML = `
-                            <td class="fw-bold text-primary">${t.username}</td>
-                            <td>${t.christianName} ${t.fullName}</td>
-                            <td>${t.phoneNumber || '--'}</td>
-                            <td><code>${t.initialPassword}</code></td>
-                            <td><span class="badge bg-light text-dark border">${t.managedGradeLevel || 'Chưa gán'}</span></td>
+                            <td class="fw-bold text-primary">${escapeBatchHtml(t.username)}</td>
+                            <td>${escapeBatchHtml(t.christianName)} ${escapeBatchHtml(t.fullName)}</td>
+                            <td><span class="badge bg-info-subtle text-dark border">${escapeBatchHtml(t.role || '')}</span></td>
+                            <td><code>${escapeBatchHtml(t.oldStudentCode || '--')}</code></td>
+                            <td>${escapeBatchHtml(t.phoneNumber || '--')}</td>
+                            <td><code>${escapeBatchHtml(t.initialPassword)}</code></td>
+                            <td><span class="badge bg-light text-dark border">${escapeBatchHtml(t.managedGradeLevel || 'Chưa gán')}</span></td>
                         `;
                         tbody.appendChild(tr);
                     });
 
+                    batchCreatedAny = true;
                     resultArea.classList.remove('d-none');
-                    setTimeout(() => {
-                        // Tự động tải lại trang sau 3 giây để đồng bộ danh sách bên ngoài
-                        location.reload();
-                    }, 3500);
+                    loadBaoDongGraduatesForBatch();
                 } else {
                     alert("Lỗi: " + data.message);
                 }
             }
         }
 
-                let unassignedTeachersList = [];
+        let unassignedTeachersList = [];
 
         // Mở modal và nạp danh sách GLV chưa được xếp lớp
         async function openBatchDeactivateModal() {
@@ -631,10 +1126,10 @@
                     unassignedTeachersList = json.data;
                     renderUnassignedTeachersTable();
                 } else {
-                    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-danger">${json.message}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-danger">${escapeBatchHtml(json.message)}</td></tr>`;
                 }
             } catch (e) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-danger">Lỗi kết nối máy chủ: ${e.message}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-danger">Lỗi kết nối máy chủ: ${escapeBatchHtml(e.message)}</td></tr>`;
             }
         }
 
@@ -651,22 +1146,22 @@
             unassignedTeachersList.forEach(t => {
                 const tr = document.createElement('tr');
                 const lastLogin = t.lastLoginAt ? new Date(t.lastLoginAt).toLocaleDateString('vi-VN') : 'Chưa đăng nhập';
-                const gradeBadge = t.managedGradeLevel ? `<span class="badge bg-primary-subtle text-primary border ms-1">${t.managedGradeLevel}</span>` : '';
+                const gradeBadge = t.managedGradeLevel ? `<span class="badge bg-primary-subtle text-primary border ms-1">${escapeBatchHtml(t.managedGradeLevel)}</span>` : '';
 
                 tr.innerHTML = `
                     <td class="text-center">
-                        <input type="checkbox" class="form-check-input chk-teacher-deactivate" value="${t.id}" onchange="updateSelectedDeactivateCount()" />
+                        <input type="checkbox" class="form-check-input chk-teacher-deactivate" value="${Number(t.id) || 0}" onchange="updateSelectedDeactivateCount()" />
                     </td>
                     <td>
-                        <strong class="text-dark">${t.christianName} ${t.fullName}</strong>
+                        <strong class="text-dark">${escapeBatchHtml(t.christianName)} ${escapeBatchHtml(t.fullName)}</strong>
                     </td>
-                    <td><code>${t.username}</code></td>
+                    <td><code>${escapeBatchHtml(t.username)}</code></td>
                     <td>
-                        <span class="badge bg-secondary">${t.role}</span>
+                        <span class="badge bg-secondary">${escapeBatchHtml(t.role)}</span>
                         ${gradeBadge}
                     </td>
-                    <td>${t.phoneNumber || '--'}</td>
-                    <td class="text-muted">${lastLogin}</td>
+                    <td>${escapeBatchHtml(t.phoneNumber || '--')}</td>
+                    <td class="text-muted">${escapeBatchHtml(lastLogin)}</td>
                 `;
                 tbody.appendChild(tr);
             });

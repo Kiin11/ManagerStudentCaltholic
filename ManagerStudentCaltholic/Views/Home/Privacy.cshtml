@@ -1,0 +1,59 @@
+@{
+    ViewData["Title"] = "Chính sách Bảo mật";
+}
+
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-12 col-lg-9">
+            <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+                <div class="card-header bg-primary-subtle border-0 px-4 py-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-shield-lock-fill text-primary fs-4"></i>
+                        <div>
+                            <h1 class="h4 fw-bold text-primary mb-0">Chính sách Bảo mật &amp; Quyền riêng tư</h1>
+                            <small class="text-muted">Hệ thống Quản lý Thiếu Nhi Thánh Thể — Giáo xứ Phú Trung</small>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-body p-4 lh-lg text-body">
+                    <p>
+                        Hệ thống Quản lý Thiếu Nhi Thánh Thể Giáo xứ Phú Trung (<strong>QLGL Phú Trung</strong>) cam kết
+                        bảo vệ thông tin cá nhân của thiếu nhi, phụ huynh, giáo lý viên và ban điều hành khi sử dụng ứng dụng.
+                    </p>
+
+                    <h2 class="h6 fw-bold text-dark mt-4">1. Phạm vi thông tin được xử lý</h2>
+                    <ul class="mb-3">
+                        <li>Thông tin hồ sơ thiếu nhi, phụ huynh, lớp học, chuyên cần, điểm số học vụ và sổ bộ Bí tích phục vụ công tác mục vụ giáo lý tại Xứ đoàn.</li>
+                        <li>Thông tin tài khoản đăng nhập nội bộ của Giáo lý viên và Ban điều hành.</li>
+                        <li>Tệp đính kèm nghiệp vụ (giáo án, chứng nhận Bí tích, ảnh báo hỏng cơ sở vật chất, tệp log vận hành hệ thống).</li>
+                    </ul>
+
+                    <h2 class="h6 fw-bold text-dark mt-4">2. Mục đích sử dụng &amp; Tích hợp Google Drive</h2>
+                    <ul class="mb-3">
+                        <li>Chỉ sử dụng dữ liệu cho mục đích quản lý học vụ, điểm danh, liên lạc phụ huynh và lưu trữ hồ sơ nội bộ của Xứ đoàn.</li>
+                        <li>Tích hợp Google Drive API (OAuth2) chỉ dùng để lưu trữ và sao lưu tệp nội bộ vào thư mục lưu trữ riêng của hệ thống; không chia sẻ, mua bán hoặc cung cấp dữ liệu cho bên thứ ba.</li>
+                        <li>Mọi tệp lưu trữ trên đám mây đều được truy xuất qua máy chủ xác thực nội bộ, không công khai liên kết trực tiếp.</li>
+                    </ul>
+
+                    <h2 class="h6 fw-bold text-dark mt-4">3. Bảo mật &amp; Lưu giữ dữ liệu</h2>
+                    <ul class="mb-3">
+                        <li>Kết nối giữa người dùng và hệ thống được mã hóa HTTPS; mật khẩu tài khoản được băm an toàn.</li>
+                        <li>Phân quyền truy cập theo vai trò (Ban điều hành, Trưởng khối, Giáo lý viên) và ghi nhận nhật ký thao tác hệ thống.</li>
+                    </ul>
+
+                    <h2 class="h6 fw-bold text-dark mt-4">4. Liên hệ</h2>
+                    <p class="mb-0">
+                        Mọi thắc mắc hoặc yêu cầu liên quan đến dữ liệu cá nhân, vui lòng liên hệ trực tiếp
+                        Ban Điều Hành Xứ Đoàn Thiếu Nhi Thánh Thể — Giáo xứ Phú Trung hoặc qua cổng tra cứu của hệ thống.
+                    </p>
+                </div>
+                <div class="card-footer bg-light border-0 px-4 py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <small class="text-muted">Cập nhật lần cuối: 14/12/2026</small>
+                    <a asp-controller="Home" asp-action="Index" class="btn btn-outline-primary btn-sm rounded-pill px-3">
+                        <i class="bi bi-arrow-left me-1"></i> Về trang chủ
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

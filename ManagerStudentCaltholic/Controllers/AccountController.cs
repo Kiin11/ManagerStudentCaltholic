@@ -1,6 +1,9 @@
-﻿using ManagerStudentCaltholic.Data;
+using ManagerStudentCaltholic.Data;
 using ManagerStudentCaltholic.Extensions;
 using ManagerStudentCaltholic.Interface.Services;
+using ManagerStudentCaltholic.Models.DTOs;
+using ManagerStudentCaltholic.Models.Entities;
+using ManagerStudentCaltholic.Models.Options;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authentication;
@@ -9,6 +12,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using System.Security.Claims;
 
 namespace ManagerStudentCaltholic.Controllers
@@ -19,13 +23,29 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly IPasswordHasherService _passwordHasher;
         private readonly ITokenService _tokenService;
         private readonly ILogger<AccountController> _logger;
+        private readonly IProfileHistoryService _profileHistoryService;
+        private readonly IGoogleDriveStorageService _storageService;
+        private readonly IImageOptimizationService _imageOptimizationService;
+        private readonly GoogleDriveOptions _driveOptions;
 
-        public AccountController(ParishDbContext context, IPasswordHasherService passwordHasher, ITokenService tokenService, ILogger<AccountController> logger)
+        public AccountController(
+            ParishDbContext context,
+            IPasswordHasherService passwordHasher,
+            ITokenService tokenService,
+            ILogger<AccountController> logger,
+            IProfileHistoryService profileHistoryService,
+            IGoogleDriveStorageService storageService,
+            IImageOptimizationService imageOptimizationService,
+            IOptions<GoogleDriveOptions> driveOptions)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _tokenService = tokenService;
             _logger = logger;
+            _profileHistoryService = profileHistoryService;
+            _storageService = storageService;
+            _imageOptimizationService = imageOptimizationService;
+            _driveOptions = driveOptions.Value;
         }
         /// <summary>
         /// 1. GET: /Account/Login
@@ -42,7 +62,7 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             ViewData["ReturnUrl"] = returnUrl;
-            return View();
+            return View(new LoginRequestDto { RememberMe = true, ReturnUrl = returnUrl });
         }
 
         /// <summary>
@@ -50,6 +70,19 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <param name="model"></param>
         /// <returns></returns>
+        private const string GenericLoginErrorMessage = "Tên đăng nhập hoặc mật khẩu không chính xác, hoặc tài khoản tạm thời không thể đăng nhập.";
+
+        private IActionResult ReturnLoginFailure(LoginRequestDto model)
+        {
+            if (Request.Headers["X-Requested-With"] == "XMLHttpRequest")
+            {
+                return Json(new AuthResponseDto { Success = false, Message = GenericLoginErrorMessage });
+            }
+
+            ModelState.AddModelError(string.Empty, GenericLoginErrorMessage);
+            return View(model);
+        }
+
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken] // SEC-02 FIX: Bật lại kiểm tra Anti-CSRF (đã xóa [IgnoreAntiforgeryToken])
@@ -58,33 +91,38 @@ namespace ManagerStudentCaltholic.Controllers
         {
             if (!ModelState.IsValid)
             {
-                return Json(new AuthResponseDto { Success = false, Message = "Dữ liệu không hợp lệ." });
+                // P2-SEC-07 FIX: Chỉ trả JSON nếu gọi bằng Ajax, còn Form POST thông thường thì trả về View(model)
+                if (Request.Headers["X-Requested-With"] == "XMLHttpRequest")
+                {
+                    return Json(new AuthResponseDto { Success = false, Message = "Vui lòng nhập đầy đủ Tên đăng nhập và Mật khẩu." });
+                }
+                return View(model);
             }
 
             var cleanUsername = model.Username.Trim().ToLower();
             var user = await _context.Users
                 .FirstOrDefaultAsync(u => u.Username.ToLower() == cleanUsername);
 
-            // Kiểm tra tồn tại và kích hoạt
+            // Kiểm tra tồn tại và kích hoạt (SEC-04: chống Username Enumeration - luôn trả cùng một thông báo lỗi)
             if (user == null)
             {
-                ModelState.AddModelError(string.Empty, "Tài khoản hoặc mật khẩu không chính xác.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=NotFound, Username={Username}", cleanUsername);
+                return ReturnLoginFailure(model);
             }
 
             // 1. Kiểm tra nếu tài khoản bị Admin vô hiệu hóa vĩnh viễn
             if (!user.IsActive)
             {
-                ModelState.AddModelError(string.Empty, "Tài khoản đang bị tạm khóa bởi Ban Quản Trị.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=Inactive, UserId={UserId}, Username={Username}", user.Id, user.Username);
+                return ReturnLoginFailure(model);
             }
 
             // Kiểm tra trạng thái khóa tài khoản (nếu bị khóa bởi Epic 7) 702
             if (user.LockoutEnd.HasValue && user.LockoutEnd > DateTime.UtcNow)
             {
                 var remainingMinutes = Math.Ceiling((user.LockoutEnd.Value - DateTime.UtcNow).TotalMinutes);
-                ModelState.AddModelError(string.Empty, $"Tài khoản tạm thời bị khóa do nhập sai nhiều lần. Vui lòng thử lại sau {remainingMinutes} phút.");
-                return View(model);
+                _logger.LogWarning("LOGIN_FAILED: Reason=LockedOut, UserId={UserId}, Username={Username}, RemainingMinutes={Remaining}", user.Id, user.Username, remainingMinutes);
+                return ReturnLoginFailure(model);
             }
 
             // Kiểm tra mật khẩu bằng thuật toán PBKDF2
@@ -95,16 +133,15 @@ namespace ManagerStudentCaltholic.Controllers
                 if (user.AccessFailedCount >= 5)
                 {
                     user.LockoutEnd = DateTime.UtcNow.AddMinutes(30); // Khóa 30 phút
-                    _logger.LogWarning("Tài khoản {Username} bị tạm khóa 30 phút do nhập sai 5 lần.", user.Username);
+                    _logger.LogWarning("LOGIN_FAILED: Reason=LockedOutAfter5Attempts, UserId={UserId}, Username={Username}", user.Id, user.Username);
                     await _context.SaveChangesAsync();
-                    ModelState.AddModelError(string.Empty, $"Tài khoản {user.Username} bị tạm khóa 30 phút do nhập sai 5 lần.");
-                    return View(model);
+                    return ReturnLoginFailure(model);
                 }
 
                 int attemptsLeft = 5 - user.AccessFailedCount;
-                ModelState.AddModelError(string.Empty, $"Mật khẩu không chính xác. Bạn còn {attemptsLeft} lần thử trước khi tài khoản bị tạm khóa 30 phút.");
+                _logger.LogWarning("LOGIN_FAILED: Reason=InvalidPassword, UserId={UserId}, Username={Username}, AttemptsLeft={AttemptsLeft}", user.Id, user.Username, attemptsLeft);
                 await _context.SaveChangesAsync();
-                return View(model);
+                return ReturnLoginFailure(model);
             }
 
             // Đăng nhập thành công: Reset số lần nhập sai
@@ -135,7 +172,7 @@ namespace ManagerStudentCaltholic.Controllers
             var authProperties = new AuthenticationProperties
             {
                 IsPersistent = model.RememberMe,
-                ExpiresUtc = model.RememberMe ? DateTimeOffset.UtcNow.AddDays(7) : DateTimeOffset.UtcNow.AddHours(8)
+                ExpiresUtc = model.RememberMe ? DateTimeOffset.UtcNow.AddDays(30) : DateTimeOffset.UtcNow.AddDays(8)
             };
 
             await HttpContext.SignInAsync(
@@ -215,6 +252,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <returns></returns>
         [HttpPost]
+        [AllowAnonymous]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
@@ -238,6 +276,7 @@ namespace ManagerStudentCaltholic.Controllers
         /// </summary>
         /// <returns></returns>
         [HttpGet]
+        [AllowAnonymous]
         public IActionResult AccessDenied()
         {
             return View();
@@ -246,15 +285,30 @@ namespace ManagerStudentCaltholic.Controllers
         #region Helpers
         private void SetRefreshTokenCookie(string token, DateTime expires)
         {
+            var hostEnv = HttpContext?.RequestServices?.GetService<IHostEnvironment>();
+            var requireSecureCookie = Request.IsHttps || (hostEnv != null && !hostEnv.IsDevelopment());
+
             var cookieOptions = new CookieOptions
             {
                 HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Strict, // SEC-02 FIX: Chặn gửi Cookie chéo trang (Cross-Site)
-                Path = "/Account",              // SEC-02 FIX: Chỉ gửi Cookie này khi gọi các đường dẫn thuộc /Account
+                Secure = requireSecureCookie,
+                SameSite = SameSiteMode.Strict,
+                Path = "/Account",
                 Expires = expires
             };
             Response.Cookies.Append("refreshToken", token, cookieOptions);
+
+            // P2-LOG-18 FIX: Đánh dấu thiết bị này thuộc về Nhân sự / Giáo lý viên (hiệu lực 180 ngày trên toàn trang "/")
+            // Không xóa cookie này khi Logout thường để màn hình Trang chủ/Topbar luôn ưu tiên hiện nút "Quét QR Điểm Danh"
+            Response.Cookies.Append("Parish_Staff_Device", "1", new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = Request.IsHttps,
+                SameSite = SameSiteMode.Lax,
+                Path = "/",
+                Expires = DateTimeOffset.UtcNow.AddDays(180),
+                IsEssential = true
+            });
         }
 
         private IActionResult RedirectToLocal(string? returnUrl)
@@ -269,11 +323,12 @@ namespace ManagerStudentCaltholic.Controllers
 
         /// <summary>
         /// 6. GET: /Account/Profile (TASK-616)
+        /// Hỗ trợ xem hồ sơ cá nhân hoặc xem hồ sơ của GLV khác (Admin / BĐH / Cha Tuyên Úy)
         /// </summary>
-        /// <returns></returns
+        /// <returns></returns>
         [HttpGet]
         [Authorize]
-        public async Task<IActionResult> Profile()
+        public async Task<IActionResult> Profile(long? id = null)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!long.TryParse(userIdStr, out var currentUserId))
@@ -281,73 +336,28 @@ namespace ManagerStudentCaltholic.Controllers
                 return RedirectToAction(nameof(Login));
             }
 
-            var user = await _context.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Id == currentUserId && u.IsActive);
-
-            if (user == null) return NotFound("Không tìm thấy thông tin tài khoản.");
-
-            // SEC-05 FIX: Chỉ lấy phân công giảng dạy khớp chính xác với khóa ngoại UserId của tài khoản
-            // Tuyệt đối không nối OR theo TeacherName hay PhoneNumber để chống mạo danh / trùng tên
-            var allAssignments = await _context.ClassTeachers
-                .Include(ct => ct.ClassRoom)
-                    .ThenInclude(c => c.AcademicYear)
-                .Include(ct => ct.ClassRoom)
-                    .ThenInclude(c => c.Enrollments)
-                .Where(ct => ct.UserId == user.Id)
-                .OrderByDescending(ct => ct.ClassRoom.AcademicYear.StartDate)
-                .ThenBy(ct => ct.ClassRoom.Name)
-                .Select(ct => new AssignedClassItemDto
-                {
-                    ClassId = ct.ClassRoomId,
-                    ClassName = ct.ClassRoom.Name,
-                    GradeLevel = ct.ClassRoom.GradeLevel,
-                    AcademicYearId = ct.ClassRoom.AcademicYearId,
-                    AcademicYearName = ct.ClassRoom.AcademicYear.Name,
-                    IsCurrentYear = ct.ClassRoom.AcademicYear.IsCurrent,
-                    RoleInClass = ct.RoleInClass,
-                    RoleName = ct.RoleInClass == "HEAD" ? "Chủ nhiệm" :
-                               ct.RoleInClass == "MEMBER" ? "Giáo Lý Viên" : "Dự bị",
-                    RoomNumber = ct.ClassRoom.RoomName,
-                    TotalStudents = ct.ClassRoom.Enrollments.Count,
-                    AssignedAt = ct.AssignedAt
-                })
-                .AsNoTracking()
-                .ToListAsync();
-
-            // 1. Phân tách lớp đang dạy trong niên khóa hiện tại
-            var currentClasses = allAssignments.Where(c => c.IsCurrentYear).ToList();
-
-            // 2. Gom nhóm lịch sử các niên khóa cũ
-            var pastHistory = allAssignments
-                .Where(c => !c.IsCurrentYear)
-                .GroupBy(c => new { c.AcademicYearId, c.AcademicYearName })
-                .Select(g => new TeachingHistoryByYearDto
-                {
-                    AcademicYearId = g.Key.AcademicYearId,
-                    AcademicYearName = g.Key.AcademicYearName,
-                    Classes = g.ToList()
-                })
-                .ToList();
-
-            var viewModel = new UserProfileViewModel
+            long targetUserId = currentUserId;
+            bool isViewingOther = false;
+            if (id.HasValue && id.Value > 0 && id.Value != currentUserId)
             {
-                Id = user.Id,
-                Username = user.Username,
-                FirstName = user.FirstName,
-                LastName = user.LastName,
-                ChristianName = user.ChristianName,
-                DateOfBirth = user.DateOfBirth,
-                Email = user.Email,
-                PhoneNumber = user.PhoneNumber,
-                Address = user.Address,
-                AvatarUrl = user.AvatarUrl,
-                Role = user.Role,
-                ManagedGradeLevel = user.ManagedGradeLevel,
-                LastLoginAt = user.LastLoginAt,
-                CurrentClasses = currentClasses,
-                TeachingHistory = pastHistory
-            };
+                // Kiểm tra phân quyền: Chỉ Admin, Ban Điều Hành hoặc Cha Tuyên Úy mới được xem hồ sơ người khác
+                if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard) || User.IsInRole(UserRole.SpiritualDirector))
+                {
+                    targetUserId = id.Value;
+                    isViewingOther = true;
+                }
+                else
+                {
+                    return Forbid();
+                }
+            }
+
+            // TASK-04.1 (Phase 6): Tổng hợp Profile Lịch sử Kép (Lớp học + Lớp dạy đa niên khóa) & 5 Cột mốc Đức tin
+            var viewModel = await _profileHistoryService.BuildUserProfileAsync(targetUserId);
+            if (viewModel == null) return NotFound("Không tìm thấy thông tin tài khoản.");
+
+            ViewBag.IsViewingOther = isViewingOther;
+            ViewBag.TargetUserId = targetUserId;
 
             return View(viewModel);
         }
@@ -360,7 +370,7 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpPost]
         [Authorize]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> UpdateProfile([Bind("ChristianName,FirstName,LastName,DateOfBirth,Email,PhoneNumber,Address")] UserProfileViewModel model)
+        public async Task<IActionResult> UpdateProfile([Bind("Id,ChristianName,FirstName,LastName,DateOfBirth,Email,PhoneNumber,Address,FeastDay,BaptismDate,FirstCommunionDate,ConfirmationDate,BaoDongPromiseDate,CatechistPromiseDate")] UserProfileViewModel model)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!long.TryParse(userIdStr, out var currentUserId))
@@ -368,7 +378,22 @@ namespace ManagerStudentCaltholic.Controllers
                 return RedirectToAction(nameof(Login));
             }
 
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == currentUserId && u.IsActive);
+            long targetUserId = currentUserId;
+            bool isViewingOther = false;
+            if (model.Id > 0 && model.Id != currentUserId)
+            {
+                if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
+                {
+                    targetUserId = model.Id;
+                    isViewingOther = true;
+                }
+                else
+                {
+                    return Forbid();
+                }
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == targetUserId && u.IsActive);
             if (user == null) return NotFound();
 
             // Bỏ qua kiểm tra ModelState đối với các trường chỉ hiển thị không gửi lên từ Form
@@ -378,7 +403,73 @@ namespace ManagerStudentCaltholic.Controllers
             if (!ModelState.IsValid)
             {
                 TempData["ErrorMessage"] = "Dữ liệu nhập chưa hợp lệ, vui lòng kiểm tra lại.";
-                return RedirectToAction(nameof(Profile));
+                return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
+            }
+
+            static DateTime? ToUtcDate(DateTime? d) =>
+                d.HasValue ? DateTime.SpecifyKind(d.Value.Date, DateTimeKind.Utc) : null;
+
+            bool isLeadership = User.IsInRole(UserRole.Admin) ||
+                                User.IsInRole(UserRole.SpiritualDirector) ||
+                                User.IsInRole(UserRole.ExecutiveBoard);
+
+            long? linkedStudentId = user.LinkedStudentId ?? user.StudentId;
+            Student? linkedStudent = null;
+            if (linkedStudentId.HasValue && linkedStudentId.Value > 0)
+            {
+                linkedStudent = await _context.Students
+                    .FirstOrDefaultAsync(s => s.Id == linkedStudentId.Value);
+            }
+
+            var existingDobUtc = ToUtcDate(user.DateOfBirth ?? linkedStudent?.DateOfBirth);
+            var existingPromiseUtc = ToUtcDate(user.CatechistPromiseDate ?? linkedStudent?.CatechistPromiseDate);
+            var submittedDobUtc = ToUtcDate(model.DateOfBirth);
+            var submittedPromiseUtc = ToUtcDate(model.CatechistPromiseDate);
+
+            if (!isLeadership)
+            {
+                bool hasForm = Request != null && Request.HasFormContentType;
+                bool dobClearedInForm = existingDobUtc.HasValue && hasForm && Request!.Form.ContainsKey("DateOfBirth") && !model.DateOfBirth.HasValue;
+                bool promiseClearedInForm = existingPromiseUtc.HasValue && hasForm && Request!.Form.ContainsKey("CatechistPromiseDate") && !model.CatechistPromiseDate.HasValue;
+
+                if ((model.DateOfBirth.HasValue && submittedDobUtc != existingDobUtc) ||
+                    dobClearedInForm ||
+                    (model.CatechistPromiseDate.HasValue && submittedPromiseUtc != existingPromiseUtc) ||
+                    promiseClearedInForm)
+                {
+                    TempData["ErrorMessage"] = "Chỉ Quản trị viên hoặc Ban Điều Hành mới được phép thay đổi Ngày sinh và Ngày Tuyên hứa Giáo lý viên.";
+                    return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
+                }
+            }
+
+            bool dobExplicitlyCleared = isLeadership &&
+                Request != null &&
+                Request.HasFormContentType &&
+                Request.Form.ContainsKey("DateOfBirth") &&
+                !model.DateOfBirth.HasValue;
+
+            DateTime? effectiveDob = isLeadership
+                ? (dobExplicitlyCleared ? null : (submittedDobUtc ?? existingDobUtc))
+                : existingDobUtc;
+
+            DateTime? effectivePromiseDate = isLeadership
+                ? submittedPromiseUtc
+                : existingPromiseUtc;
+
+            if (effectivePromiseDate.HasValue && (isLeadership || model.CatechistPromiseDate.HasValue))
+            {
+                if (!effectiveDob.HasValue)
+                {
+                    TempData["ErrorMessage"] = "Phải có Ngày sinh hợp lệ trước khi ghi nhận Ngày Tuyên hứa Giáo lý viên.";
+                    return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
+                }
+
+                if (!AgeValidationHelper.IsAtLeastAge(effectiveDob.Value, effectivePromiseDate.Value, 18))
+                {
+                    int ageAtPromise = AgeValidationHelper.CalculateAgeAtDate(effectiveDob.Value, effectivePromiseDate.Value);
+                    TempData["ErrorMessage"] = $"Ngày Tuyên hứa Giáo lý viên ({effectivePromiseDate.Value:dd/MM/yyyy}) ghi nhận mới {ageAtPromise} tuổi (quy định tối thiểu 18 tuổi trở lên).";
+                    return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
+                }
             }
 
             var cleanPhone = string.IsNullOrWhiteSpace(model.PhoneNumber) ? null : model.PhoneNumber.Trim();
@@ -392,7 +483,7 @@ namespace ManagerStudentCaltholic.Controllers
                 if (phoneExists)
                 {
                     TempData["ErrorMessage"] = "Số điện thoại này đã được sử dụng bởi một tài khoản khác.";
-                    return RedirectToAction(nameof(Profile));
+                    return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
                 }
             }
 
@@ -404,19 +495,57 @@ namespace ManagerStudentCaltholic.Controllers
                 if (emailExists)
                 {
                     TempData["ErrorMessage"] = "Địa chỉ Email này đã được sử dụng bởi một tài khoản khác.";
-                    return RedirectToAction(nameof(Profile));
+                    return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
                 }
             }
 
             user.ChristianName = model.ChristianName?.Trim();
             user.FirstName = model.FirstName.Trim();
             user.LastName = model.LastName.Trim();
-            user.DateOfBirth = model.DateOfBirth.HasValue
-                ? DateTime.SpecifyKind(model.DateOfBirth.Value.Date, DateTimeKind.Utc)
-                : null;
+            if (isLeadership)
+            {
+                user.DateOfBirth = effectiveDob;
+                user.CatechistPromiseDate = effectivePromiseDate;
+            }
+            user.FeastDay = ToUtcDate(model.FeastDay);
+            user.BaptismDate = ToUtcDate(model.BaptismDate);
+            user.FirstCommunionDate = ToUtcDate(model.FirstCommunionDate);
+            user.ConfirmationDate = ToUtcDate(model.ConfirmationDate);
+            user.BaoDongPromiseDate = ToUtcDate(model.BaoDongPromiseDate);
             user.Email = cleanEmail;
             user.PhoneNumber = cleanPhone;
             user.Address = model.Address?.Trim();
+
+            // Đồng bộ 2 chiều sang hồ sơ Student liên kết (nếu có)
+            if (linkedStudent != null)
+            {
+                if (!string.IsNullOrWhiteSpace(user.ChristianName))
+                {
+                    linkedStudent.ChristianName = user.ChristianName.Length > 50 ? user.ChristianName[..50] : user.ChristianName;
+                }
+                if (!string.IsNullOrWhiteSpace(user.FirstName))
+                {
+                    linkedStudent.FirstName = user.FirstName.Length > 90 ? user.FirstName[..90] : user.FirstName;
+                }
+                if (!string.IsNullOrWhiteSpace(user.LastName))
+                {
+                    linkedStudent.LastName = user.LastName.Length > 10 ? user.LastName[..10] : user.LastName;
+                }
+                if (isLeadership)
+                {
+                    if (user.DateOfBirth.HasValue)
+                    {
+                        linkedStudent.DateOfBirth = user.DateOfBirth.Value;
+                    }
+                    linkedStudent.CatechistPromiseDate = user.CatechistPromiseDate;
+                }
+
+                linkedStudent.FeastDay = user.FeastDay;
+                linkedStudent.BaptismDate = user.BaptismDate;
+                linkedStudent.FirstCommunionDate = user.FirstCommunionDate;
+                linkedStudent.ConfirmationDate = user.ConfirmationDate;
+                linkedStudent.BaoDongPromiseDate = user.BaoDongPromiseDate;
+            }
 
             // SEC-05 FIX 3: Đồng bộ lại tên và SĐT hiển thị trên các lớp mà GLV này được gán qua đúng UserId
             var assignedRecords = await _context.ClassTeachers
@@ -432,8 +561,10 @@ namespace ManagerStudentCaltholic.Controllers
 
             await _context.SaveChangesAsync();
 
-            TempData["SuccessMessage"] = "Cập nhật hồ sơ cá nhân thành công!";
-            return RedirectToAction(nameof(Profile));
+            TempData["SuccessMessage"] = isViewingOther 
+                ? $"Cập nhật hồ sơ tài khoản @{user.Username} thành công!"
+                : "Cập nhật hồ sơ cá nhân thành công!";
+            return RedirectToAction(nameof(Profile), isViewingOther ? new { id = targetUserId } : null);
         }
 
         /// <summary>
@@ -484,6 +615,174 @@ namespace ManagerStudentCaltholic.Controllers
             _logger.LogInformation("Người dùng {Username} đã đổi mật khẩu và làm mới toàn bộ phiên đăng nhập.", user.Username);
 
             return Json(new { success = true, message = "Đổi mật khẩu thành công! Các phiên đăng nhập trên thiết bị khác đã được đăng xuất." });
+        }
+
+        /// <summary>
+        /// 9. POST: /Account/UploadAvatar (FEAT-P5-08.3)
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> UploadAvatar(long? userId, IFormFile avatarFile)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!long.TryParse(userIdStr, out var currentUserId) || currentUserId <= 0)
+            {
+                return Unauthorized(new { success = false, message = "Phiên đăng nhập không hợp lệ." });
+            }
+
+            if (userId.HasValue && userId.Value < 0)
+            {
+                return BadRequest(new { success = false, message = "Mã người dùng không hợp lệ." });
+            }
+
+            long targetUserId = currentUserId;
+            if (userId.HasValue && userId.Value > 0 && userId.Value != currentUserId)
+            {
+                if (User.IsInRole(UserRole.Admin) || User.IsInRole(UserRole.ExecutiveBoard))
+                {
+                    targetUserId = userId.Value;
+                }
+                else
+                {
+                    return Forbid();
+                }
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == targetUserId && u.IsActive);
+            if (user == null)
+            {
+                return NotFound(new { success = false, message = "Không tìm thấy tài khoản người dùng." });
+            }
+
+            if (avatarFile == null || avatarFile.Length <= 0)
+            {
+                return BadRequest(new { success = false, message = "Vui lòng chọn tệp ảnh đại diện hợp lệ." });
+            }
+
+            long maxAvatarBytes = _driveOptions.MaxAvatarBytes > 0 ? _driveOptions.MaxAvatarBytes : 5 * 1024 * 1024;
+            if (avatarFile.Length > maxAvatarBytes)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Dung lượng ảnh đại diện vượt quá giới hạn tối đa ({maxAvatarBytes / (1024 * 1024)} MB)."
+                });
+            }
+
+            var ext = Path.GetExtension(avatarFile.FileName);
+            if (!_imageOptimizationService.IsSupportedImageExtension(ext))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Định dạng ảnh không hợp lệ. Chỉ chấp nhận JPG, JPEG, PNG, WebP hoặc GIF."
+                });
+            }
+
+            CloudMediaFile media;
+            try
+            {
+                await using var inputStream = avatarFile.OpenReadStream();
+                var opt = await _imageOptimizationService.OptimizeToWebpAsync(
+                    inputStream,
+                    maxWidth: 512,
+                    maxHeight: 512,
+                    quality: 82,
+                    ct: HttpContext.RequestAborted);
+
+                await using var optimizedStream = opt.OptimizedStream;
+                var uploadFileName = string.IsNullOrWhiteSpace(avatarFile.FileName)
+                    ? $"avatar_user_{user.Id}{opt.FileExtension}"
+                    : Path.ChangeExtension(Path.GetFileName(avatarFile.FileName), opt.FileExtension);
+
+                media = await _storageService.UploadAsync(new CloudUploadRequest
+                {
+                    Content = optimizedStream,
+                    OriginalFileName = uploadFileName,
+                    ContentType = opt.ContentType,
+                    Category = CloudMediaCategory.Avatar,
+                    EntityName = nameof(Models.Entities.User),
+                    EntityId = user.Id,
+                    FolderSegments = new[] { "Students_Avatars" },
+                    UploadedBy = User.Identity?.Name,
+                    UploadedByUserId = currentUserId,
+                    AllowLocalFallback = true
+                }, HttpContext.RequestAborted);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi tải lên ảnh đại diện cho UserId={UserId}", user.Id);
+                return StatusCode(500, new { success = false, message = "Không thể lưu ảnh đại diện. Vui lòng thử lại." });
+            }
+
+            long? oldUserAvatarId = user.AvatarCloudFileId;
+            long? oldStudentAvatarId = null;
+
+            user.AvatarCloudFileId = media.Id;
+            user.AvatarUrl = $"/CloudMedia/File/{media.Id}";
+
+            long? linkedStudentId = user.LinkedStudentId ?? user.StudentId;
+            if (linkedStudentId.HasValue && linkedStudentId.Value > 0)
+            {
+                var linkedStudent = await _context.Students
+                    .FirstOrDefaultAsync(s => s.Id == linkedStudentId.Value);
+
+                if (linkedStudent != null)
+                {
+                    oldStudentAvatarId = linkedStudent.AvatarCloudFileId;
+                    linkedStudent.AvatarCloudFileId = media.Id;
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            if (oldUserAvatarId.HasValue && oldUserAvatarId.Value != media.Id)
+            {
+                bool stillReferenced = await _context.Students.AsNoTracking()
+                        .AnyAsync(s => s.AvatarCloudFileId == oldUserAvatarId.Value)
+                    || await _context.Users.AsNoTracking()
+                        .AnyAsync(u => u.Id != user.Id && u.AvatarCloudFileId == oldUserAvatarId.Value);
+
+                if (!stillReferenced)
+                {
+                    await _storageService.DeleteAsync(oldUserAvatarId.Value);
+                }
+            }
+
+            if (oldStudentAvatarId.HasValue
+                && oldStudentAvatarId.Value != media.Id
+                && oldStudentAvatarId.Value != oldUserAvatarId)
+            {
+                bool stillReferenced = await _context.Students.AsNoTracking()
+                        .AnyAsync(s => s.AvatarCloudFileId == oldStudentAvatarId.Value)
+                    || await _context.Users.AsNoTracking()
+                        .AnyAsync(u => u.AvatarCloudFileId == oldStudentAvatarId.Value);
+
+                if (!stillReferenced)
+                {
+                    await _storageService.DeleteAsync(oldStudentAvatarId.Value);
+                }
+            }
+
+            _logger.LogInformation(
+                "Đã cập nhật ảnh đại diện UserId={UserId} (CloudFileId={CloudFileId}) bởi UserId={ActorId}",
+                user.Id, media.Id, currentUserId);
+
+            return Json(new
+            {
+                success = true,
+                message = "Đã cập nhật ảnh đại diện thành công!",
+                data = new
+                {
+                    cloudFileId = media.Id,
+                    proxyUrl = user.AvatarUrl
+                }
+            });
         }
     }
 }

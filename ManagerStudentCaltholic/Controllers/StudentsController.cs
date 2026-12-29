@@ -1,11 +1,17 @@
 ﻿using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using ManagerStudentCaltholic.Data;
 using ManagerStudentCaltholic.Interface.Services;
+using ManagerStudentCaltholic.Models.DTOs;
 using ManagerStudentCaltholic.Models.Entities;
+using ManagerStudentCaltholic.Models.Options;
 using ManagerStudentCaltholic.Models.ViewModels;
+using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ManagerStudentCaltholic.Controllers
 {
@@ -17,19 +23,37 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly ILogger<StudentsController> _logger;
         private readonly IStudentExcelService _excelService;
         private readonly IQrCodeService _qrService;
+        private readonly IPasswordHasherService _passwordHasher;
+        private readonly IProfileHistoryService _profileHistoryService;
+        private readonly IGoogleDriveStorageService _storageService;
+        private readonly IImageOptimizationService _imageOptimizationService;
+        private readonly GoogleDriveOptions _driveOptions;
+        private readonly ICacheService _cacheService;
 
         public StudentsController(
             ParishDbContext context,
             IStudentCodeGenerator codeGenerator,
             ILogger<StudentsController> logger,
             IStudentExcelService excelService,
-            IQrCodeService qrCodeService)
+            IQrCodeService qrCodeService,
+            IPasswordHasherService passwordHasher,
+            IProfileHistoryService profileHistoryService,
+            IGoogleDriveStorageService storageService,
+            IImageOptimizationService imageOptimizationService,
+            IOptions<GoogleDriveOptions> driveOptions,
+            ICacheService cacheService)
         {
             _context = context;
             _codeGenerator = codeGenerator;
             _logger = logger;
             _excelService = excelService;
             _qrService = qrCodeService;
+            _passwordHasher = passwordHasher;
+            _profileHistoryService = profileHistoryService;
+            _storageService = storageService;
+            _imageOptimizationService = imageOptimizationService;
+            _driveOptions = driveOptions.Value;
+            _cacheService = cacheService;
         }
 
         private long CurrentUserId =>
@@ -47,6 +71,12 @@ namespace ManagerStudentCaltholic.Controllers
         {
             if (IsLeadership) return true;
 
+            if (User.IsInRole(UserRole.ProbationaryTeacher) &&
+                GradeLevel.IsAfternoonSession(targetClass.Session, targetClass.GradeLevel))
+            {
+                return false;
+            }
+
             if (User.IsInRole(UserRole.BranchHead))
             {
                 var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
@@ -58,8 +88,15 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             return await _context.ClassTeachers
+                .AsNoTracking()
                 .AnyAsync(ct => ct.ClassRoomId == targetClass.Id && ct.UserId == CurrentUserId);
         }
+
+        private Task<AcademicYear?> GetCurrentAcademicYearCachedAsync()
+            => _cacheService.GetOrSetAsync(
+                CacheKeys.CurrentAcademicYear,
+                async () => await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent),
+                TimeSpan.FromHours(12));
 
         /// <summary>
         /// SEC-NEW-04 FIX: Kiểm tra quyền truy cập của GLV / Trưởng khối đối với một Thiếu nhi cụ thể
@@ -68,7 +105,7 @@ namespace ManagerStudentCaltholic.Controllers
         {
             if (IsLeadership) return true;
 
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearCachedAsync();
             var yearId = currentYear?.Id ?? 0;
 
             if (User.IsInRole(UserRole.BranchHead))
@@ -77,68 +114,120 @@ namespace ManagerStudentCaltholic.Controllers
                 if (string.IsNullOrWhiteSpace(managedGrade)) return false; // Fail-closed
 
                 return await _context.Enrollments
-                    .Include(e => e.ClassRoom)
+                    .AsNoTracking()
                     .AnyAsync(e => e.StudentId == studentId &&
                                    (yearId == 0 || e.ClassRoom.AcademicYearId == yearId) &&
                                    e.ClassRoom.GradeLevel == managedGrade);
             }
 
-            // Nếu là Teacher: Chỉ được truy cập học sinh thuộc lớp mình dạy
-            var assignedClassIds = await _context.ClassTeachers
-                .Where(ct => ct.UserId == CurrentUserId && (yearId == 0 || ct.AcademicYearId == yearId))
+            // Nếu là Teacher / ProbationaryTeacher: Chỉ được truy cập học sinh thuộc lớp mình dạy (Dự Bị chỉ Ca Sáng)
+            var assignedQuery = _context.ClassTeachers
+                .AsNoTracking()
+                .Where(ct => ct.UserId == CurrentUserId && (yearId == 0 || ct.AcademicYearId == yearId));
+
+            if (User.IsInRole(UserRole.ProbationaryTeacher))
+            {
+                assignedQuery = assignedQuery.Where(ct =>
+                    ct.ClassRoom.Session != GradeLevel.SessionAfternoon &&
+                    ct.ClassRoom.GradeLevel != GradeLevel.BaoDong &&
+                    ct.ClassRoom.GradeLevel != GradeLevel.DuBi &&
+                    ct.ClassRoom.GradeLevel != GradeLevel.DuBiCode);
+            }
+
+            var assignedClassIds = await assignedQuery
                 .Select(ct => ct.ClassRoomId)
                 .ToListAsync();
 
             return await _context.Enrollments
+                .AsNoTracking()
                 .AnyAsync(e => e.StudentId == studentId && assignedClassIds.Contains(e.ClassRoomId));
         }
 
         [HttpGet]
-        public async Task<IActionResult> Index(string? searchKeyword, string? gender, bool? isActive, int page = 1)
+        public async Task<IActionResult> Index(string? searchKeyword, string? gender, bool? isActive, int? classId, int page = 1)
         {
             const int pageSize = 15;
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearCachedAsync();
             var yearId = currentYear?.Id ?? 0;
+
+            var activeClasses = await _context.Classes
+                .AsNoTracking()
+                .Where(c => yearId == 0 || c.AcademicYearId == yearId)
+                .OrderBy(c => c.GradeLevel)
+                .ThenBy(c => c.Name)
+                .ToListAsync();
+
+            List<ClassRoom> authorizedClasses;
+            if (IsLeadership)
+            {
+                authorizedClasses = activeClasses;
+            }
+            else if (User.IsInRole(UserRole.BranchHead))
+            {
+                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
+                var assignedClassIds = await _context.ClassTeachers
+                    .Where(ct => ct.UserId == CurrentUserId && (yearId == 0 || ct.AcademicYearId == yearId))
+                    .Select(ct => ct.ClassRoomId)
+                    .ToListAsync();
+
+                authorizedClasses = activeClasses
+                    .Where(c => (!string.IsNullOrWhiteSpace(managedGrade) &&
+                                 string.Equals(c.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase)) ||
+                                assignedClassIds.Contains(c.Id))
+                    .ToList();
+            }
+            else if (User.IsInRole(UserRole.Teacher) || User.IsInRole(UserRole.ProbationaryTeacher))
+            {
+                var teacherClassQuery = _context.ClassTeachers
+                    .Where(ct => ct.UserId == CurrentUserId && (yearId == 0 || ct.AcademicYearId == yearId));
+
+                if (User.IsInRole(UserRole.ProbationaryTeacher))
+                {
+                    teacherClassQuery = teacherClassQuery.Where(ct =>
+                        ct.ClassRoom.Session != GradeLevel.SessionAfternoon &&
+                        ct.ClassRoom.GradeLevel != GradeLevel.BaoDong &&
+                        ct.ClassRoom.GradeLevel != GradeLevel.DuBi &&
+                        ct.ClassRoom.GradeLevel != GradeLevel.DuBiCode);
+                }
+
+                var assignedClassIds = await teacherClassQuery
+                    .Select(ct => ct.ClassRoomId)
+                    .ToListAsync();
+
+                authorizedClasses = activeClasses
+                    .Where(c => assignedClassIds.Contains(c.Id))
+                    .ToList();
+            }
+            else
+            {
+                authorizedClasses = new List<ClassRoom>();
+            }
+
+            if (classId.HasValue && classId.Value > 0 && !authorizedClasses.Any(c => c.Id == classId.Value))
+            {
+                TempData["ErrorMessage"] = "Bạn không có quyền xem danh sách thiếu nhi của lớp này.";
+                return RedirectToAction(nameof(Index));
+            }
 
             IQueryable<Student> query = _context.Students.AsNoTracking();
 
-            // SEC-NEW-04 FIX: Phân tách phạm vi hiển thị (Fail-Closed cho BranchHead và Teacher)
+            // SEC-NEW-04 FIX: Phân tách phạm vi hiển thị bằng SQL EXISTS (tránh kéo hàng nghìn ID vào C# RAM)
             if (!IsLeadership)
             {
-                if (User.IsInRole(UserRole.BranchHead))
+                var authorizedClassIds = authorizedClasses.Select(c => c.Id).ToList();
+                if (!authorizedClassIds.Any())
                 {
-                    var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                    if (string.IsNullOrWhiteSpace(managedGrade))
-                    {
-                        query = query.Where(_ => false);
-                    }
-                    else
-                    {
-                        var studentIdsInGrade = await _context.Enrollments
-                            .Include(e => e.ClassRoom)
-                            .Where(e => e.ClassRoom.AcademicYearId == yearId && e.ClassRoom.GradeLevel == managedGrade)
-                            .Select(e => e.StudentId)
-                            .Distinct()
-                            .ToListAsync();
-
-                        query = query.Where(s => studentIdsInGrade.Contains(s.Id));
-                    }
+                    query = query.Where(_ => false);
                 }
-                else if (User.IsInRole(UserRole.Teacher))
+                else
                 {
-                    var assignedClassIds = await _context.ClassTeachers
-                        .Where(ct => ct.UserId == CurrentUserId && ct.AcademicYearId == yearId)
-                        .Select(ct => ct.ClassRoomId)
-                        .ToListAsync();
-
-                    var studentIdsInClasses = await _context.Enrollments
-                        .Where(e => assignedClassIds.Contains(e.ClassRoomId))
-                        .Select(e => e.StudentId)
-                        .Distinct()
-                        .ToListAsync();
-
-                    query = query.Where(s => studentIdsInClasses.Contains(s.Id));
+                    query = query.Where(s => s.Enrollments.Any(e => authorizedClassIds.Contains(e.ClassRoomId)));
                 }
+            }
+
+            if (classId.HasValue && classId.Value > 0)
+            {
+                query = query.Where(s => s.Enrollments.Any(e => e.ClassRoomId == classId.Value));
             }
 
             if (!string.IsNullOrWhiteSpace(searchKeyword))
@@ -173,12 +262,57 @@ namespace ManagerStudentCaltholic.Controllers
                 .Take(pageSize)
                 .ToListAsync();
 
+            // TASK-03.3 & TASK-03.4: Nạp lớp hiện tại và tài khoản Dự Bị/GLV liên kết cho các thiếu nhi hiển thị
+            var pageStudentIds = students.Select(s => s.Id).ToList();
+            var studentClassMap = new Dictionary<long, ClassRoom>();
+            var studentUserMap = new Dictionary<long, User>();
+
+            if (pageStudentIds.Any())
+            {
+                var currentEnrollments = await _context.Enrollments
+                    .Include(e => e.ClassRoom)
+                    .AsNoTracking()
+                    .Where(e => pageStudentIds.Contains(e.StudentId) &&
+                                (yearId == 0 || e.ClassRoom.AcademicYearId == yearId))
+                    .OrderByDescending(e => e.Id)
+                    .ToListAsync();
+
+                foreach (var en in currentEnrollments)
+                {
+                    if (!studentClassMap.ContainsKey(en.StudentId) && en.ClassRoom != null)
+                    {
+                        studentClassMap[en.StudentId] = en.ClassRoom;
+                    }
+                }
+
+                var linkedUsers = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => (u.LinkedStudentId.HasValue && pageStudentIds.Contains(u.LinkedStudentId.Value)) ||
+                                (u.StudentId.HasValue && pageStudentIds.Contains(u.StudentId.Value)))
+                    .ToListAsync();
+
+                foreach (var lu in linkedUsers)
+                {
+                    long? sid = lu.LinkedStudentId ?? lu.StudentId;
+                    if (sid.HasValue && !studentUserMap.ContainsKey(sid.Value))
+                    {
+                        studentUserMap[sid.Value] = lu;
+                    }
+                }
+            }
+
             ViewBag.SearchKeyword = searchKeyword;
             ViewBag.Gender = gender ?? "ALL";
             ViewBag.IsActive = isActive;
+            ViewBag.SelectedClassId = classId;
             ViewBag.CurrentPage = page;
             ViewBag.TotalPages = totalPages;
             ViewBag.TotalCount = totalCount;
+            ViewBag.Classes = activeClasses;
+            ViewBag.ActiveClasses = activeClasses;
+            ViewBag.AuthorizedClasses = authorizedClasses;
+            ViewBag.StudentCurrentClassMap = studentClassMap;
+            ViewBag.StudentLinkedUserMap = studentUserMap;
 
             return View(students);
         }
@@ -188,45 +322,113 @@ namespace ManagerStudentCaltholic.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create(StudentViewModel model)
         {
-            if (ModelState.IsValid)
+            if (!ModelState.IsValid)
             {
-                if (string.IsNullOrWhiteSpace(model.StudentCode))
-                {
-                    model.StudentCode = await _codeGenerator.GenerateUniqueCodeAsync();
-                }
-                else
-                {
-                    var exists = await _context.Students.AnyAsync(s => s.StudentCode.ToLower() == model.StudentCode.Trim().ToLower());
-                    if (exists)
-                    {
-                        TempData["ErrorMessage"] = $"Mã thiếu nhi '{model.StudentCode}' đã tồn tại.";
-                        return RedirectToAction(nameof(Index));
-                    }
-                }
-
-                var entity = new Student
-                {
-                    StudentCode = model.StudentCode.Trim().ToUpper(),
-                    ChristianName = model.ChristianName.Trim(),
-                    FirstName = model.FirstName.Trim(),
-                    LastName = model.LastName.Trim(),
-                    Gender = model.Gender,
-                    DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth, DateTimeKind.Utc),
-                    BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value, DateTimeKind.Utc) : null,
-                    ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value, DateTimeKind.Utc) : null,
-                    ParentPhone = model.ParentPhone?.Trim(),
-                    IsActive = true
-                };
-
-                _context.Students.Add(entity);
-                await _context.SaveChangesAsync();
-
-                _logger.LogInformation("Đã thêm thiếu nhi: {Code} - {Christian} {First} {Last}", entity.StudentCode, entity.ChristianName, entity.FirstName, entity.LastName);
-                TempData["SuccessMessage"] = $"Thêm mới thiếu nhi {entity.ChristianName} {entity.FirstName} {entity.LastName} thành công!";
+                TempData["ErrorMessage"] = "Thông tin hồ sơ không hợp lệ, vui lòng kiểm tra lại.";
+                return RedirectToAction(nameof(Index));
             }
-            else
+
+            if (model.CatechistPromiseDate.HasValue &&
+                !AgeValidationHelper.IsAtLeastAge(model.DateOfBirth, model.CatechistPromiseDate.Value, 18))
             {
-                TempData["ErrorMessage"] = "Thông tin không hợp lệ, vui lòng kiểm tra lại.";
+                int age = AgeValidationHelper.CalculateAgeAtDate(model.DateOfBirth, model.CatechistPromiseDate.Value);
+                TempData["ErrorMessage"] = $"Không thể lưu: Học viên mới {age} tuổi tại ngày Tuyên hứa GLV ({model.CatechistPromiseDate.Value:dd/MM/yyyy}), bắt buộc phải đủ 18 tuổi trở lên.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            try
+            {
+                string? earlyError = null;
+                string? successMsg = null;
+
+                await strategy.ExecuteAsync(async () =>
+                {
+                    await using var transaction = await _context.Database.BeginTransactionAsync();
+                    try
+                    {
+                        ClassRoom? selectedClass = null;
+                        if (model.InitialClassId.HasValue && model.InitialClassId.Value > 0)
+                        {
+                            selectedClass = await _context.Classes
+                                .FirstOrDefaultAsync(c => c.Id == model.InitialClassId.Value);
+
+                            if (selectedClass != null && GradeLevel.IsProbationaryGrade(selectedClass.GradeLevel))
+                            {
+                                await transaction.RollbackAsync();
+                                earlyError = "Khối Dự Bị không cho phép tạo mới học sinh trực tiếp. Vui lòng tạo tài khoản vai trò 'Dự Bị' tại Quản Trị Người Dùng trước, sau đó thêm vào lớp Dự Bị 1..4!";
+                                return;
+                            }
+                        }
+
+                        // FEAT-P4-03: Sinh mã tự động theo công thức tên lớp (VD: Thêm Sức 3A -> TS3A001)
+                        // hoặc kiểm tra tính duy nhất nếu người dùng nhập sẵn StudentCode
+                        string finalStudentCode = await _codeGenerator.GenerateOrValidateStudentCodeAsync(
+                            selectedClass?.Name,
+                            model.StudentCode);
+
+                        var entity = new Student
+                        {
+                            StudentCode = finalStudentCode,
+                            ChristianName = (model.ChristianName ?? string.Empty).Trim(),
+                            FirstName = model.FirstName.Trim(),
+                            LastName = model.LastName.Trim(),
+                            Id = model.Id,
+                            Gender = model.Gender,
+                            DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth.Date, DateTimeKind.Utc),
+                            BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value.Date, DateTimeKind.Utc) : null,
+                            FirstCommunionDate = model.FirstCommunionDate.HasValue ? DateTime.SpecifyKind(model.FirstCommunionDate.Value.Date, DateTimeKind.Utc) : null,
+                            ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value.Date, DateTimeKind.Utc) : null,
+                            BaoDongPromiseDate = model.BaoDongPromiseDate.HasValue ? DateTime.SpecifyKind(model.BaoDongPromiseDate.Value.Date, DateTimeKind.Utc) : null,
+                            CatechistPromiseDate = model.CatechistPromiseDate.HasValue ? DateTime.SpecifyKind(model.CatechistPromiseDate.Value.Date, DateTimeKind.Utc) : null,
+                            ParentPhone = model.ParentPhone?.Trim(),
+                            IsActive = true
+                        };
+
+                        _context.Students.Add(entity);
+                        await _context.SaveChangesAsync();
+
+                        // Nếu có chọn lớp khi tạo mới -> Tự động ghi danh vào lớp đó luôn
+                        if (selectedClass != null)
+                        {
+                            _context.Enrollments.Add(new Enrollment
+                            {
+                                StudentId = entity.Id,
+                                ClassRoomId = selectedClass.Id,
+                                AcademicYearId = selectedClass.AcademicYearId
+                            });
+                            await _context.SaveChangesAsync();
+                        }
+
+                        await transaction.CommitAsync();
+                        successMsg = $"Đã thêm thiếu nhi {entity.ChristianName} {entity.FirstName} {entity.LastName} với mã '{entity.StudentCode}'" +
+                                     (selectedClass != null ? $" vào lớp {selectedClass.Name}!" : "!");
+                    }
+                    catch
+                    {
+                        await transaction.RollbackAsync();
+                        throw;
+                    }
+                });
+
+                if (earlyError != null)
+                {
+                    TempData["ErrorMessage"] = earlyError;
+                }
+                else if (successMsg != null)
+                {
+                    await _cacheService.RemoveAsync(CacheKeys.StaffQuickSearchDirectory);
+                    TempData["SuccessMessage"] = successMsg;
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                TempData["ErrorMessage"] = ex.Message;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi tạo mới hồ sơ thiếu nhi");
+                TempData["ErrorMessage"] = "Đã xảy ra lỗi khi lưu hồ sơ thiếu nhi. Vui lòng thử lại.";
             }
 
             return RedirectToAction(nameof(Index));
@@ -246,6 +448,20 @@ namespace ManagerStudentCaltholic.Controllers
                 return Forbid();
             }
 
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            var yearId = currentYear?.Id ?? 0;
+
+            var latestEnrollment = await _context.Enrollments
+                .Include(e => e.ClassRoom)
+                .AsNoTracking()
+                .Where(e => e.StudentId == id && (yearId == 0 || e.ClassRoom.AcademicYearId == yearId))
+                .OrderByDescending(e => e.Id)
+                .FirstOrDefaultAsync();
+
+            var linkedUser = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.LinkedStudentId == id || u.StudentId == id);
+
             return Json(new
             {
                 id = student.Id,
@@ -256,9 +472,22 @@ namespace ManagerStudentCaltholic.Controllers
                 gender = student.Gender,
                 dateOfBirth = student.DateOfBirth.ToString("yyyy-MM-dd"),
                 baptismDate = student.BaptismDate?.ToString("yyyy-MM-dd"),
+                firstCommunionDate = student.FirstCommunionDate?.ToString("yyyy-MM-dd"),
                 confirmationDate = student.ConfirmationDate?.ToString("yyyy-MM-dd"),
+                baoDongPromiseDate = student.BaoDongPromiseDate?.ToString("yyyy-MM-dd"),
+                catechistPromiseDate = student.CatechistPromiseDate?.ToString("yyyy-MM-dd"),
                 parentPhone = student.ParentPhone,
-                isActive = student.IsActive
+                isActive = student.IsActive,
+                currentClassName = latestEnrollment?.ClassRoom?.Name,
+                currentGradeLevel = latestEnrollment?.ClassRoom?.GradeLevel,
+                isInProbationaryGrade = GradeLevel.IsProbationaryGrade(latestEnrollment?.ClassRoom?.GradeLevel),
+                linkedUser = linkedUser == null ? null : new
+                {
+                    userId = linkedUser.Id,
+                    username = linkedUser.Username,
+                    role = linkedUser.Role,
+                    isActive = linkedUser.IsActive
+                }
             });
         }
 
@@ -272,6 +501,14 @@ namespace ManagerStudentCaltholic.Controllers
         {
             if (ModelState.IsValid)
             {
+                if (model.CatechistPromiseDate.HasValue &&
+                    !AgeValidationHelper.IsAtLeastAge(model.DateOfBirth, model.CatechistPromiseDate.Value, 18))
+                {
+                    int age = AgeValidationHelper.CalculateAgeAtDate(model.DateOfBirth, model.CatechistPromiseDate.Value);
+                    TempData["ErrorMessage"] = $"Không thể lưu: Học viên mới {age} tuổi tại ngày Tuyên hứa GLV ({model.CatechistPromiseDate.Value:dd/MM/yyyy}), bắt buộc phải đủ 18 tuổi trở lên.";
+                    return RedirectToAction(nameof(Index));
+                }
+
                 var target = await _context.Students.FindAsync(model.Id);
                 if (target == null) return NotFound();
 
@@ -284,13 +521,29 @@ namespace ManagerStudentCaltholic.Controllers
                 target.FirstName = model.FirstName.Trim();
                 target.LastName = model.LastName.Trim();
                 target.Gender = model.Gender;
-                target.DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth, DateTimeKind.Utc);
-                target.BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value, DateTimeKind.Utc) : null;
-                target.ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value, DateTimeKind.Utc) : null;
+                target.DateOfBirth = DateTime.SpecifyKind(model.DateOfBirth.Date, DateTimeKind.Utc);
+                target.BaptismDate = model.BaptismDate.HasValue ? DateTime.SpecifyKind(model.BaptismDate.Value.Date, DateTimeKind.Utc) : null;
+                target.FirstCommunionDate = model.FirstCommunionDate.HasValue ? DateTime.SpecifyKind(model.FirstCommunionDate.Value.Date, DateTimeKind.Utc) : null;
+                target.ConfirmationDate = model.ConfirmationDate.HasValue ? DateTime.SpecifyKind(model.ConfirmationDate.Value.Date, DateTimeKind.Utc) : null;
+                target.BaoDongPromiseDate = model.BaoDongPromiseDate.HasValue ? DateTime.SpecifyKind(model.BaoDongPromiseDate.Value.Date, DateTimeKind.Utc) : null;
+                target.CatechistPromiseDate = model.CatechistPromiseDate.HasValue ? DateTime.SpecifyKind(model.CatechistPromiseDate.Value.Date, DateTimeKind.Utc) : null;
                 target.ParentPhone = model.ParentPhone?.Trim();
                 target.IsActive = model.IsActive;
 
+                var linkedUser = await _context.Users
+                    .FirstOrDefaultAsync(u => u.LinkedStudentId == target.Id || u.StudentId == target.Id);
+                if (linkedUser != null)
+                {
+                    linkedUser.DateOfBirth = target.DateOfBirth;
+                    linkedUser.BaptismDate = target.BaptismDate;
+                    linkedUser.FirstCommunionDate = target.FirstCommunionDate;
+                    linkedUser.ConfirmationDate = target.ConfirmationDate;
+                    linkedUser.BaoDongPromiseDate = target.BaoDongPromiseDate;
+                    linkedUser.CatechistPromiseDate = target.CatechistPromiseDate;
+                }
+
                 await _context.SaveChangesAsync();
+                await _cacheService.RemoveAsync($"staff_lookup:student_360:{target.Id}");
                 TempData["SuccessMessage"] = $"Cập nhật hồ sơ thiếu nhi {target.FirstName} {target.LastName} thành công!";
             }
             return RedirectToAction(nameof(Index));
@@ -345,8 +598,27 @@ namespace ManagerStudentCaltholic.Controllers
 
             try
             {
-                using var stream = excelFile.OpenReadStream();
-                var result = await _excelService.ImportStudentsFromExcelAsync(stream);
+                await using var stream = excelFile.OpenReadStream();
+                StudentImportResultDto result;
+                if (stream.CanSeek)
+                {
+                    if (!await FileUploadSecurityHelper.ValidateStreamMagicBytesAsync(stream, ".xlsx", HttpContext.RequestAborted))
+                    {
+                        TempData["ErrorMessage"] = "Nội dung file Excel (.xlsx) không hợp lệ hoặc sai chữ ký định dạng.";
+                        return RedirectToAction(nameof(Index));
+                    }
+                    result = await _excelService.ImportStudentsFromExcelAsync(stream);
+                }
+                else
+                {
+                    if (!await FileUploadSecurityHelper.ValidateFormFileMagicBytesAsync(excelFile, ".xlsx", HttpContext.RequestAborted))
+                    {
+                        TempData["ErrorMessage"] = "Nội dung file Excel (.xlsx) không hợp lệ hoặc sai chữ ký định dạng.";
+                        return RedirectToAction(nameof(Index));
+                    }
+                    await using var readStream = excelFile.OpenReadStream();
+                    result = await _excelService.ImportStudentsFromExcelAsync(readStream);
+                }
 
                 if (result.SuccessCount > 0)
                 {
@@ -390,6 +662,8 @@ namespace ManagerStudentCaltholic.Controllers
                 .Include(c => c.AcademicYear)
                 .Include(c => c.Enrollments)
                     .ThenInclude(e => e.Student)
+                .AsNoTracking()
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(c => c.Id == classId);
 
             if (targetClass == null)
@@ -430,7 +704,526 @@ namespace ManagerStudentCaltholic.Controllers
                 Badges = badgeItems
             };
 
+            var badgeStudentIds = activeStudents.Select(s => s.Id).ToList();
+            var avatarMap = activeStudents
+                .Where(s => s.AvatarCloudFileId.HasValue)
+                .ToDictionary(s => s.Id, s => s.AvatarCloudFileId!.Value);
+
+            if (badgeStudentIds.Count > 0)
+            {
+                var linkedUserAvatars = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.AvatarCloudFileId.HasValue &&
+                                ((u.LinkedStudentId.HasValue && badgeStudentIds.Contains(u.LinkedStudentId.Value)) ||
+                                 (u.StudentId.HasValue && badgeStudentIds.Contains(u.StudentId.Value))))
+                    .Select(u => new
+                    {
+                        StudentId = u.LinkedStudentId ?? u.StudentId!.Value,
+                        AvatarId = u.AvatarCloudFileId!.Value
+                    })
+                    .ToListAsync();
+
+                foreach (var item in linkedUserAvatars)
+                {
+                    avatarMap.TryAdd(item.StudentId, item.AvatarId);
+                }
+            }
+
+            ViewBag.StudentAvatarMap = avatarMap;
+
             return View(viewModel);
+        }
+
+        /// <summary>
+        /// Bổ sung 2 API Preview 
+        /// </summary>
+        /// <param name="classId"></param>
+        /// <returns></returns>& Kiểm tra trùng mã trong Controllers/StudentsController.cs:
+        [HttpGet]
+        public async Task<IActionResult> PreviewNextCode(int? classId)
+        {
+            var suggestedCode = await _codeGenerator.GenerateByClassIdAsync(classId);
+            return Json(new { success = true, suggestedCode });
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> CheckCodeUnique(string code, long? excludeId = null)
+        {
+            var (isUnique, normalizedCode, conflictMessage) = await _codeGenerator.ValidateCodeUniquenessAsync(code, excludeId);
+            return Json(new
+            {
+                success = true,
+                isUnique,
+                normalizedCode,
+                message = isUnique ? $"Mã '{normalizedCode}' hợp lệ và có thể sử dụng." : conflictMessage
+            });
+        }
+
+        /// <summary>
+        /// TASK-04.2 (Phase 6): Trang chi tiết hồ sơ Thiếu nhi kèm 5 Cột mốc Đức tin & Timeline song song Học/Dạy
+        /// </summary>
+        [HttpGet]
+        public async Task<IActionResult> Details(long id)
+        {
+            if (id <= 0) return NotFound();
+
+            if (!await CanAccessStudentAsync(id))
+            {
+                return Forbid();
+            }
+
+            var viewModel = await _profileHistoryService.BuildStudentProfileAsync(id);
+            if (viewModel == null)
+            {
+                return NotFound("Không tìm thấy hồ sơ thiếu nhi.");
+            }
+
+            return View(viewModel);
+        }
+
+        /// <summary>
+        /// Tải lên ảnh đại diện cho Thiếu nhi (tối ưu WebP 512x512, lưu Google Drive qua CloudMedia)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> UploadAvatar(long studentId, IFormFile avatarFile)
+        {
+            if (studentId <= 0)
+            {
+                return BadRequest(new { success = false, message = "Mã thiếu nhi không hợp lệ." });
+            }
+
+            if (!await CanAccessStudentAsync(studentId))
+            {
+                return Forbid();
+            }
+
+            var student = await _context.Students.FirstOrDefaultAsync(s => s.Id == studentId);
+            if (student == null)
+            {
+                return NotFound(new { success = false, message = "Không tìm thấy hồ sơ thiếu nhi." });
+            }
+
+            if (avatarFile == null || avatarFile.Length <= 0)
+            {
+                return BadRequest(new { success = false, message = "Vui lòng chọn tệp ảnh đại diện hợp lệ." });
+            }
+
+            long maxAvatarBytes = _driveOptions.MaxAvatarBytes > 0 ? _driveOptions.MaxAvatarBytes : 5 * 1024 * 1024;
+            if (avatarFile.Length > maxAvatarBytes)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Dung lượng ảnh đại diện vượt quá giới hạn tối đa ({maxAvatarBytes / (1024 * 1024)} MB)."
+                });
+            }
+
+            var ext = Path.GetExtension(avatarFile.FileName);
+            if (!_imageOptimizationService.IsSupportedImageExtension(ext))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Định dạng ảnh không hợp lệ. Chỉ chấp nhận JPG, JPEG, PNG, WebP hoặc GIF."
+                });
+            }
+
+            CloudMediaFile media;
+            try
+            {
+                await using var inputStream = avatarFile.OpenReadStream();
+                var opt = await _imageOptimizationService.OptimizeToWebpAsync(
+                    inputStream,
+                    maxWidth: 512,
+                    maxHeight: 512,
+                    quality: 82,
+                    ct: HttpContext.RequestAborted);
+
+                await using var optimizedStream = opt.OptimizedStream;
+                var uploadFileName = string.IsNullOrWhiteSpace(avatarFile.FileName)
+                    ? $"avatar_{student.StudentCode}{opt.FileExtension}"
+                    : Path.ChangeExtension(Path.GetFileName(avatarFile.FileName), opt.FileExtension);
+
+                media = await _storageService.UploadAsync(new CloudUploadRequest
+                {
+                    Content = optimizedStream,
+                    OriginalFileName = uploadFileName,
+                    ContentType = opt.ContentType,
+                    Category = CloudMediaCategory.Avatar,
+                    EntityName = nameof(Student),
+                    EntityId = student.Id,
+                    FolderSegments = new[] { "Students_Avatars" },
+                    UploadedBy = User.Identity?.Name,
+                    UploadedByUserId = CurrentUserId > 0 ? CurrentUserId : null,
+                    AllowLocalFallback = true
+                }, HttpContext.RequestAborted);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi tải lên ảnh đại diện thiếu nhi StudentId={StudentId}", student.Id);
+                return StatusCode(500, new { success = false, message = "Không thể lưu ảnh đại diện. Vui lòng thử lại." });
+            }
+
+            long? oldAvatarId = student.AvatarCloudFileId;
+            student.AvatarCloudFileId = media.Id;
+            await _context.SaveChangesAsync();
+
+            if (oldAvatarId.HasValue && oldAvatarId.Value != media.Id)
+            {
+                bool stillReferencedByUser = await _context.Users.AsNoTracking()
+                    .AnyAsync(u => u.AvatarCloudFileId == oldAvatarId.Value);
+                if (!stillReferencedByUser)
+                {
+                    await _storageService.DeleteAsync(oldAvatarId.Value);
+                }
+            }
+
+            await _cacheService.RemoveAsync($"staff_lookup:student_360:{studentId}");
+
+            _logger.LogInformation(
+                "Đã cập nhật ảnh đại diện thiếu nhi StudentId={StudentId} ({StudentCode}), CloudFileId={CloudFileId} bởi {Operator}",
+                student.Id, student.StudentCode, media.Id, User.Identity?.Name);
+
+            return Json(new
+            {
+                success = true,
+                message = "Đã cập nhật ảnh đại diện thiếu nhi thành công!",
+                data = new
+                {
+                    cloudFileId = media.Id,
+                    proxyUrl = $"/CloudMedia/File/{media.Id}"
+                }
+            });
+        }
+
+        /// <summary>
+        /// TASK-03.3 (Phase 6): Cấp tài khoản GLV Dự Bị (ProbationaryTeacher) trực tiếp từ hồ sơ Thiếu nhi đã xếp Khối Dự Bị
+        /// </summary>
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ProvisionProbationaryAccount([FromBody] ProvisionProbationaryUserRequestDto request)
+        {
+            if (request == null || request.StudentId <= 0)
+            {
+                return Json(new { success = false, message = "Dữ liệu yêu cầu cấp tài khoản Dự Bị không hợp lệ." });
+            }
+
+            var student = await _context.Students.FirstOrDefaultAsync(s => s.Id == request.StudentId);
+            if (student == null)
+            {
+                return Json(new { success = false, message = "Không tìm thấy hồ sơ thiếu nhi." });
+            }
+
+            // Kiểm tra tránh tạo trùng tài khoản cho cùng 1 học viên (1-1 qua LinkedStudentId hoặc StudentId)
+            var existingUser = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.LinkedStudentId == student.Id ||
+                                          (u.StudentId == student.Id && (u.Role == UserRole.ProbationaryTeacher || u.Role == UserRole.Teacher)));
+            if (existingUser != null)
+            {
+                return Json(new
+                {
+                    success = false,
+                    message = $"Thiếu nhi '{student.ChristianName} {student.FirstName} {student.LastName}' đã có tài khoản liên kết '{existingUser.Username}' (Vai trò: {existingUser.Role}). Không thể cấp trùng!"
+                });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            var yearId = currentYear?.Id ?? 0;
+
+            bool isEnrolledInProbationary = await _context.Enrollments
+                .Include(e => e.ClassRoom)
+                .AnyAsync(e => e.StudentId == student.Id &&
+                               (yearId == 0 || e.ClassRoom.AcademicYearId == yearId) &&
+                               (e.ClassRoom.GradeLevel == GradeLevel.DuBi || e.ClassRoom.GradeLevel == GradeLevel.DuBiCode));
+
+            if (!isEnrolledInProbationary)
+            {
+                return Json(new
+                {
+                    success = false,
+                    message = "Chỉ được cấp tài khoản GLV Dự Bị cho học viên đã được xếp vào lớp thuộc Khối Dự Bị (Dự Bị 1..4)."
+                });
+            }
+
+            string baseUsername;
+            if (!string.IsNullOrWhiteSpace(request.CustomUsername))
+            {
+                baseUsername = request.CustomUsername.Trim().ToLowerInvariant();
+                if (baseUsername.Length < 3 || baseUsername.Length > 50)
+                {
+                    return Json(new { success = false, message = "Tên đăng nhập phải từ 3 đến 50 ký tự." });
+                }
+
+                bool customExists = await _context.Users.AnyAsync(u => u.Username.ToLower() == baseUsername);
+                if (customExists)
+                {
+                    return Json(new { success = false, message = $"Tên đăng nhập '{baseUsername}' đã tồn tại trong hệ thống." });
+                }
+            }
+            else
+            {
+                var cleanCode = Regex.Replace(student.StudentCode.Trim().ToLowerInvariant(), @"[^a-z0-9_]", "");
+                if (string.IsNullOrEmpty(cleanCode))
+                {
+                    cleanCode = student.Id.ToString();
+                }
+
+                baseUsername = $"db_{cleanCode}";
+                if (baseUsername.Length > 45) baseUsername = baseUsername[..45];
+
+                var candidate = baseUsername;
+                int suffix = 1;
+                while (await _context.Users.AnyAsync(u => u.Username.ToLower() == candidate))
+                {
+                    candidate = $"{baseUsername}_{suffix++}";
+                }
+                baseUsername = candidate;
+            }
+
+            string initialPassword = string.IsNullOrWhiteSpace(request.InitialPassword)
+                ? GenerateSecureInitialPassword()
+                : request.InitialPassword.Trim();
+
+            if (initialPassword.Length < 6)
+            {
+                return Json(new { success = false, message = "Mật khẩu khởi tạo phải có tối thiểu 6 ký tự." });
+            }
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            User? createdUser = null;
+
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+
+                createdUser = new User
+                {
+                    Username = baseUsername,
+                    PasswordHash = _passwordHasher.HashPassword(initialPassword),
+                    ChristianName = student.ChristianName,
+                    FirstName = student.FirstName,
+                    LastName = student.LastName,
+                    DateOfBirth = student.DateOfBirth,
+                    FeastDay = student.FeastDay,
+                    BaptismDate = student.BaptismDate,
+                    FirstCommunionDate = student.FirstCommunionDate,
+                    ConfirmationDate = student.ConfirmationDate,
+                    BaoDongPromiseDate = student.BaoDongPromiseDate,
+                    CatechistPromiseDate = student.CatechistPromiseDate,
+                    PhoneNumber = student.ParentPhone,
+                    Role = UserRole.ProbationaryTeacher,
+                    LinkedStudentId = student.Id,
+                    StudentId = student.Id,
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _context.Users.Add(createdUser);
+                await _context.SaveChangesAsync();
+
+                var oldStudentCode = student.StudentCode;
+                if (!string.Equals(oldStudentCode, createdUser.Username, StringComparison.Ordinal))
+                {
+                    int? historyYearId = currentYear?.Id ?? (await _context.AcademicYears
+                        .AsNoTracking()
+                        .OrderByDescending(y => y.StartDate)
+                        .Select(y => (int?)y.Id)
+                        .FirstOrDefaultAsync());
+
+                    if (!string.IsNullOrWhiteSpace(oldStudentCode) && historyYearId.HasValue)
+                    {
+                        _context.StudentCodeHistories.Add(new StudentCodeHistory
+                        {
+                            StudentId = student.Id,
+                            SourceAcademicYearId = historyYearId.Value,
+                            TargetAcademicYearId = historyYearId.Value,
+                            OriginalCode = oldStudentCode.Length > 50 ? oldStudentCode[..50] : oldStudentCode,
+                            ArchivedYearCode = oldStudentCode.Length > 50 ? oldStudentCode[..50] : oldStudentCode,
+                            NewCode = createdUser.Username,
+                            RolloverOutcome = "PROBATIONARY_ACCOUNT",
+                            TargetClassName = "Khối Dự Bị",
+                            ChangedBy = User.Identity?.Name ?? "System",
+                            ChangedAt = DateTime.UtcNow
+                        });
+                    }
+
+                    student.StudentCode = createdUser.Username;
+                }
+
+                _context.UserRoleHistories.Add(new UserRoleHistory
+                {
+                    UserId = createdUser.Id,
+                    OldRole = "Student",
+                    NewRole = UserRole.ProbationaryTeacher,
+                    AcademicYearId = currentYear?.Id,
+                    ChangedByUserId = CurrentUserId > 0 ? CurrentUserId : null,
+                    ChangedAt = DateTime.UtcNow,
+                    Reason = $"Cấp tài khoản GLV Dự Bị từ hồ sơ thiếu nhi {oldStudentCode}"
+                });
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            });
+
+            _logger.LogInformation("Đã cấp tài khoản Dự Bị '{Username}' (ID: {UserId}) cho Student ID {StudentId} bởi User {Operator}",
+                createdUser!.Username, createdUser.Id, student.Id, User.Identity?.Name);
+
+            return Json(new
+            {
+                success = true,
+                message = $"Đã cấp tài khoản GLV Dự Bị '{createdUser.Username}' thành công!",
+                data = new
+                {
+                    userId = createdUser.Id,
+                    username = createdUser.Username,
+                    initialPassword,
+                    role = createdUser.Role
+                }
+            });
+        }
+
+        /// <summary>
+        /// TASK-03.4 (Phase 6): Cập nhật Ngày Hoàn thành Dự Bị & Tuyên hứa GLV (bắt buộc >= 18 tuổi) và nâng cấp Role lên Teacher
+        /// </summary>
+        [HttpPost]
+        [Authorize(Roles = $"{UserRole.Admin},{UserRole.ExecutiveBoard}")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveCatechistPromiseAndUpgrade([FromBody] CatechistPromiseUpgradeRequestDto request)
+        {
+            if (request == null || request.StudentId <= 0)
+            {
+                return Json(new { success = false, message = "Dữ liệu cập nhật Tuyên hứa GLV không hợp lệ." });
+            }
+
+            var student = await _context.Students.FirstOrDefaultAsync(s => s.Id == request.StudentId);
+            if (student == null)
+            {
+                return Json(new { success = false, message = "Không tìm thấy hồ sơ thiếu nhi." });
+            }
+
+            var promiseUtc = DateTime.SpecifyKind(request.CatechistPromiseDate.Date, DateTimeKind.Utc);
+            int ageAtPromise = AgeValidationHelper.CalculateAgeAtDate(student.DateOfBirth, promiseUtc);
+
+            // Ràng buộc cứng tối thiểu 18 tuổi tại ngày Tuyên hứa GLV
+            if (!AgeValidationHelper.IsAtLeastAge(student.DateOfBirth, promiseUtc, 18))
+            {
+                return Json(new
+                {
+                    success = false,
+                    isUnderAge = true,
+                    ageAtPromise,
+                    message = $"CHẶN LƯU: Học viên mới {ageAtPromise} tuổi tại ngày {promiseUtc:dd/MM/yyyy} (Ngày sinh: {student.DateOfBirth:dd/MM/yyyy}). Quy định bắt buộc phải đủ 18 tuổi trở lên mới được ghi nhận Hoàn thành Dự Bị & Tuyên hứa GLV!"
+                });
+            }
+
+            var currentYear = await _context.AcademicYears.AsNoTracking().FirstOrDefaultAsync(y => y.IsCurrent);
+            bool roleUpgraded = false;
+            string? finalRole = null;
+            string? linkedUsername = null;
+            long? linkedUserId = null;
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+
+                student.CatechistPromiseDate = promiseUtc;
+                if (request.BaoDongPromiseDate.HasValue)
+                {
+                    student.BaoDongPromiseDate = DateTime.SpecifyKind(request.BaoDongPromiseDate.Value.Date, DateTimeKind.Utc);
+                }
+
+                var linkedUser = await _context.Users
+                    .FirstOrDefaultAsync(u => u.LinkedStudentId == student.Id || u.StudentId == student.Id);
+
+                if (linkedUser != null)
+                {
+                    linkedUserId = linkedUser.Id;
+                    linkedUsername = linkedUser.Username;
+                    finalRole = linkedUser.Role;
+
+                    linkedUser.CatechistPromiseDate = student.CatechistPromiseDate;
+                    linkedUser.BaoDongPromiseDate = student.BaoDongPromiseDate;
+                    linkedUser.DateOfBirth = DateTime.SpecifyKind(student.DateOfBirth.Date, DateTimeKind.Utc);
+
+                    if (request.UpgradeRoleToTeacher && linkedUser.Role == UserRole.ProbationaryTeacher)
+                    {
+                        linkedUser.Role = UserRole.Teacher;
+                        finalRole = UserRole.Teacher;
+                        roleUpgraded = true;
+
+                        _context.UserRoleHistories.Add(new UserRoleHistory
+                        {
+                            UserId = linkedUser.Id,
+                            OldRole = UserRole.ProbationaryTeacher,
+                            NewRole = UserRole.Teacher,
+                            AcademicYearId = currentYear?.Id,
+                            ChangedByUserId = CurrentUserId > 0 ? CurrentUserId : null,
+                            ChangedAt = DateTime.UtcNow,
+                            Reason = $"Hoàn thành Dự Bị & Tuyên hứa GLV ngày {promiseUtc:dd/MM/yyyy} (đủ {ageAtPromise} tuổi)"
+                        });
+                    }
+                }
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            });
+
+            if (linkedUserId.HasValue)
+            {
+                await _cacheService.RemoveAsync(CacheKeys.UserPrincipalState(linkedUserId.Value));
+                await _cacheService.RemoveAsync(CacheKeys.UserLinkedStudent(linkedUserId.Value));
+            }
+            await _cacheService.RemoveAsync($"staff_lookup:student_360:{student.Id}");
+
+            string msg = roleUpgraded
+                ? $"Đã lưu Ngày Tuyên hứa GLV ({promiseUtc:dd/MM/yyyy}, {ageAtPromise} tuổi) và nâng cấp tài khoản '{linkedUsername}' lên Giáo lý viên chính thức (Teacher)!"
+                : $"Đã lưu Ngày Tuyên hứa GLV ({promiseUtc:dd/MM/yyyy}, {ageAtPromise} tuổi) thành công!";
+
+            return Json(new
+            {
+                success = true,
+                ageAtPromise,
+                roleUpgraded,
+                linkedUsername,
+                newRole = finalRole,
+                message = msg
+            });
+        }
+
+        private static string GenerateSecureInitialPassword()
+        {
+            const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+            const string lower = "abcdefghijkmnopqrstuvwxyz";
+            const string digits = "23456789";
+            const string special = "@#$!%*?&";
+            const string allChars = upper + lower + digits + special;
+
+            Span<char> password = stackalloc char[10];
+            password[0] = upper[RandomNumberGenerator.GetInt32(upper.Length)];
+            password[1] = lower[RandomNumberGenerator.GetInt32(lower.Length)];
+            password[2] = digits[RandomNumberGenerator.GetInt32(digits.Length)];
+            password[3] = special[RandomNumberGenerator.GetInt32(special.Length)];
+
+            for (int i = 4; i < password.Length; i++)
+            {
+                password[i] = allChars[RandomNumberGenerator.GetInt32(allChars.Length)];
+            }
+
+            for (int i = password.Length - 1; i > 0; i--)
+            {
+                int j = RandomNumberGenerator.GetInt32(i + 1);
+                (password[i], password[j]) = (password[j], password[i]);
+            }
+
+            return new string(password);
         }
     }
 }

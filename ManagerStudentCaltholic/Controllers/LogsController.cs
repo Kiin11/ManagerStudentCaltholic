@@ -1,12 +1,16 @@
 ﻿using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using ManagerStudentCaltholic.Data;
+using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.Entities;
+using ManagerStudentCaltholic.Models.Options;
 using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Options;
 
 namespace ManagerStudentCaltholic.Controllers
 {
@@ -17,7 +21,17 @@ namespace ManagerStudentCaltholic.Controllers
         private readonly ParishDbContext _context;
         private readonly IDistributedCache? _distributedCache;
         private readonly SystemMetricsCollector? _metricsCollector;
+        private readonly IGoogleDriveStorageService? _driveStorageService;
+        private readonly IDriveLogUploadService? _driveLogUploadService;
+        private readonly IRestoredDriveLogService? _restoredDriveLogService;
+        private readonly ILocalMediaMigrationService? _localMediaMigrationService;
+        private readonly IContainerRamMonitoringService? _containerRamMonitoringService;
+        private readonly DriveLogUploadOptions _driveLogOptions;
         private readonly ILogger<LogsController> _logger;
+
+        private const long MaxLogTailBytes = 5L * 1024 * 1024; // 5 MB tail read cap for 1 GiB VM safety
+        private const int MaxParsedLogEntries = 5000;
+        private const int MaxExceptionChars = 64 * 1024;
 
         // Regex bóc tách chuẩn dòng Header của Serilog
         private static readonly Regex LogHeaderRegex = new(
@@ -42,13 +56,25 @@ namespace ManagerStudentCaltholic.Controllers
             ParishDbContext context,
             ILogger<LogsController> logger,
             IDistributedCache? distributedCache = null,
-            SystemMetricsCollector? metricsCollector = null)
+            SystemMetricsCollector? metricsCollector = null,
+            IGoogleDriveStorageService? driveStorageService = null,
+            IDriveLogUploadService? driveLogUploadService = null,
+            IRestoredDriveLogService? restoredDriveLogService = null,
+            ILocalMediaMigrationService? localMediaMigrationService = null,
+            IOptions<DriveLogUploadOptions>? driveLogOptions = null,
+            IContainerRamMonitoringService? containerRamMonitoringService = null)
         {
             _env = env;
             _context = context;
             _logger = logger;
             _distributedCache = distributedCache;
             _metricsCollector = metricsCollector;
+            _driveStorageService = driveStorageService;
+            _driveLogUploadService = driveLogUploadService;
+            _restoredDriveLogService = restoredDriveLogService;
+            _localMediaMigrationService = localMediaMigrationService;
+            _driveLogOptions = driveLogOptions?.Value ?? new DriveLogUploadOptions();
+            _containerRamMonitoringService = containerRamMonitoringService;
         }
 
         /// <summary>
@@ -96,6 +122,7 @@ namespace ManagerStudentCaltholic.Controllers
         [Route("Logs")]
         public async Task<IActionResult> Index(
             string? fileName,
+            string? source,
             string? level,
             string? module,
             string? search,
@@ -120,10 +147,14 @@ namespace ManagerStudentCaltholic.Controllers
 
             var files = logFileInfos.Select(f => f.Name).ToList();
             double totalLogsMb = Math.Round(logFileInfos.Sum(f => f.Length) / (1024.0 * 1024.0), 2);
+            var activeRestoredLogs = _restoredDriveLogService?.GetActiveRestoredLogs() ?? new List<RestoredDriveLogItemDto>();
 
             var model = new SystemLogsViewModel
             {
                 AvailableLogFiles = files,
+                RestoredDriveLogs = activeRestoredLogs,
+                SelectedSource = "local",
+                LocalRetentionDays = Math.Max(1, _driveLogOptions.LocalRetentionDays),
                 LevelFilter = string.IsNullOrWhiteSpace(level) ? "ALL" : level.Trim().ToUpperInvariant(),
                 ModuleFilter = string.IsNullOrWhiteSpace(module) ? "ALL" : module.Trim().ToUpperInvariant(),
                 SearchKeyword = search,
@@ -134,37 +165,74 @@ namespace ManagerStudentCaltholic.Controllers
                 Health = await CheckSystemHealthAsync(files.Count, totalLogsMb)
             };
 
+            await PopulateDriveStorageSectionAsync(model, HttpContext.RequestAborted);
+
             // Khởi tạo sẵn 24 mốc giờ cho biểu đồ
             var hourlyMap = Enumerable.Range(0, 24)
                 .ToDictionary(h => h, h => new HourlyLogStatPointDto { Hour = h });
 
-            var requestedFile = string.IsNullOrEmpty(fileName) ? files.FirstOrDefault() : fileName;
-            if (string.IsNullOrEmpty(requestedFile))
+            string fullPath = string.Empty;
+            string safeFileName = string.Empty;
+            bool isRestoredRequest = string.Equals(source, "restored", StringComparison.OrdinalIgnoreCase);
+
+            if (isRestoredRequest && !string.IsNullOrWhiteSpace(fileName))
             {
-                model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
-                return View(model);
+                if (_restoredDriveLogService != null
+                    && _restoredDriveLogService.TryGetRestoredLogPath(fileName, out var restoredFullPath, out var restoredMeta)
+                    && restoredMeta != null)
+                {
+                    fullPath = restoredFullPath;
+                    safeFileName = restoredMeta.RestoredFileName;
+                    model.SelectedSource = "restored";
+                    model.ActiveRestoredLog = restoredMeta;
+                }
+                else
+                {
+                    TempData["ErrorMessage"] = "Tệp log giải nén tạm từ Google Drive đã hết hạn (tự động xóa sau 10 phút) hoặc không tồn tại. Vui lòng bấm 'Lấy lại & Giải nén' nếu cần xem tiếp.";
+                }
             }
 
-            if (!TryGetSafeLogPath(requestedFile, out var fullPath, out var safeFileName))
+            if (string.IsNullOrEmpty(fullPath))
             {
-                _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
-                    fileName, User.Identity?.Name);
-                return BadRequest("Tên tệp nhật ký không hợp lệ.");
+                var requestedFile = (!isRestoredRequest && !string.IsNullOrEmpty(fileName))
+                    ? fileName
+                    : files.FirstOrDefault();
+
+                if (string.IsNullOrEmpty(requestedFile))
+                {
+                    model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
+                    return View(model);
+                }
+
+                if (!TryGetSafeLogPath(requestedFile, out fullPath, out safeFileName))
+                {
+                    _logger.LogWarning("Cảnh báo bảo mật: Phát hiện truy cập file log không hợp lệ '{FileName}' từ Admin {User}",
+                        fileName, User.Identity?.Name);
+                    return BadRequest("Tên tệp nhật ký không hợp lệ.");
+                }
             }
 
             model.SelectedFile = safeFileName;
-            var allEntries = await ParseLogFileEntriesAsync(fullPath);
+            var allEntries = await ParseLogFileEntriesAsync(fullPath, HttpContext.RequestAborted);
 
             model.TotalLines = allEntries.Count;
-            model.InfoCount = allEntries.Count(e => e.Level == "INF");
-            model.WarningCount = allEntries.Count(e => e.Level == "WRN");
-            model.ErrorCount = allEntries.Count(e => e.Level == "ERR");
-            model.FatalCount = allEntries.Count(e => e.Level == "FTL");
-            model.AuditCount = allEntries.Count(e => e.Module == "KIỂM TOÁN (AUDIT)");
 
-            // Tổng hợp số liệu theo 24 khung giờ và theo từng Module
+            // Tổng hợp số liệu theo cấp độ, 24 khung giờ và từng Module trong một vòng lặp
             foreach (var entry in allEntries)
             {
+                switch (entry.Level)
+                {
+                    case "INF": model.InfoCount++; break;
+                    case "WRN": model.WarningCount++; break;
+                    case "ERR": model.ErrorCount++; break;
+                    case "FTL": model.FatalCount++; break;
+                }
+
+                if (entry.Module == "KIỂM TOÁN (AUDIT)")
+                {
+                    model.AuditCount++;
+                }
+
                 if (entry.Timestamp.HasValue)
                 {
                     int hr = entry.Timestamp.Value.Hour;
@@ -185,57 +253,82 @@ namespace ManagerStudentCaltholic.Controllers
 
             model.HourlyStats = hourlyMap.Values.OrderBy(x => x.Hour).ToList();
 
-            // Áp dụng bộ lọc đa tiêu chí (TASK-P3-11.2)
-            IEnumerable<LogEntryItem> filtered = allEntries;
-
-            if (model.LevelFilter != "ALL")
+            // Áp dụng bộ lọc đa tiêu chí (TASK-P3-11.2) không cấp phát bản sao Reverse().ToList()
+            var kw = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+            bool MatchesFilters(LogEntryItem e)
             {
-                if (model.LevelFilter == "ERR_FTL")
+                if (model.LevelFilter != "ALL")
                 {
-                    filtered = filtered.Where(e => e.Level == "ERR" || e.Level == "FTL");
+                    if (model.LevelFilter == "ERR_FTL")
+                    {
+                        if (e.Level != "ERR" && e.Level != "FTL") return false;
+                    }
+                    else if (!e.Level.Equals(model.LevelFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
-                else
+
+                if (model.ModuleFilter != "ALL" && !e.Module.Equals(model.ModuleFilter, StringComparison.OrdinalIgnoreCase))
                 {
-                    filtered = filtered.Where(e => e.Level.Equals(model.LevelFilter, StringComparison.OrdinalIgnoreCase));
+                    return false;
+                }
+
+                if (fromTime.HasValue && (!e.Timestamp.HasValue || e.Timestamp.Value.TimeOfDay < fromTime.Value))
+                {
+                    return false;
+                }
+
+                if (toTime.HasValue && (!e.Timestamp.HasValue || e.Timestamp.Value.TimeOfDay > toTime.Value))
+                {
+                    return false;
+                }
+
+                if (kw != null)
+                {
+                    bool matched =
+                        e.Message.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                        (e.Exception != null && e.Exception.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                        (e.PerformedBy != null && e.PerformedBy.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                        (e.IpAddress != null && e.IpAddress.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                        (e.RequestPath != null && e.RequestPath.Contains(kw, StringComparison.OrdinalIgnoreCase));
+                    if (!matched) return false;
+                }
+
+                return true;
+            }
+
+            int filteredCount = 0;
+            for (int i = 0; i < allEntries.Count; i++)
+            {
+                if (MatchesFilters(allEntries[i]))
+                {
+                    filteredCount++;
                 }
             }
 
-            if (model.ModuleFilter != "ALL")
-            {
-                filtered = filtered.Where(e => e.Module.Equals(model.ModuleFilter, StringComparison.OrdinalIgnoreCase));
-            }
-
-            if (fromTime.HasValue)
-            {
-                filtered = filtered.Where(e => e.Timestamp.HasValue && e.Timestamp.Value.TimeOfDay >= fromTime.Value);
-            }
-
-            if (toTime.HasValue)
-            {
-                filtered = filtered.Where(e => e.Timestamp.HasValue && e.Timestamp.Value.TimeOfDay <= toTime.Value);
-            }
-
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                var kw = search.Trim();
-                filtered = filtered.Where(e =>
-                    e.Message.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                    (e.Exception != null && e.Exception.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
-                    (e.PerformedBy != null && e.PerformedBy.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
-                    (e.IpAddress != null && e.IpAddress.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
-                    (e.RequestPath != null && e.RequestPath.Contains(kw, StringComparison.OrdinalIgnoreCase)));
-            }
-
-            // Đảo ngược để dòng log mới nhất hiển thị lên đầu
-            var orderedList = filtered.Reverse().ToList();
-            model.FilteredCount = orderedList.Count;
-            model.TotalPages = Math.Max(1, (int)Math.Ceiling(model.FilteredCount / (double)pageSize));
+            model.FilteredCount = filteredCount;
+            model.TotalPages = Math.Max(1, (int)Math.Ceiling(filteredCount / (double)pageSize));
             model.CurrentPage = Math.Min(model.CurrentPage, model.TotalPages);
 
-            model.Entries = orderedList
-                .Skip((model.CurrentPage - 1) * pageSize)
-                .Take(pageSize)
-                .ToList();
+            int skip = (model.CurrentPage - 1) * pageSize;
+            var pagedEntries = new List<LogEntryItem>(Math.Min(pageSize, Math.Max(0, filteredCount - skip)));
+            int matchedIndex = 0;
+
+            // Duyệt ngược từ cuối danh sách để dòng log mới nhất hiển thị lên đầu mà không cần .Reverse().ToList()
+            for (int i = allEntries.Count - 1; i >= 0 && pagedEntries.Count < pageSize; i--)
+            {
+                var item = allEntries[i];
+                if (!MatchesFilters(item)) continue;
+
+                if (matchedIndex >= skip)
+                {
+                    pagedEntries.Add(item);
+                }
+                matchedIndex++;
+            }
+
+            model.Entries = pagedEntries;
 
             return View(model);
         }
@@ -258,12 +351,25 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         /// <summary>
-        /// 3. GET: /Admin/Logs/Download (Tải tệp log gốc về máy)
+        /// 3. GET: /Admin/Logs/Download (Tải tệp log gốc hoặc tệp log đã giải nén tạm từ Drive về máy)
         /// </summary>
         [HttpGet]
         [Route("Admin/Logs/Download")]
-        public IActionResult Download(string fileName)
+        public IActionResult Download(string fileName, string? source = null)
         {
+            if (string.Equals(source, "restored", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_restoredDriveLogService == null
+                    || !_restoredDriveLogService.TryGetRestoredLogPath(fileName, out var restoredPath, out var restoredItem)
+                    || restoredItem == null)
+                {
+                    return NotFound("Tệp log giải nén tạm đã hết hạn (sau 10 phút) hoặc không tồn tại.");
+                }
+
+                var restoredStream = new FileStream(restoredPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                return File(restoredStream, "text/plain", restoredItem.RestoredFileName);
+            }
+
             if (!TryGetSafeLogPath(fileName, out var fullPath, out var safeFileName))
             {
                 _logger.LogWarning("Cảnh báo bảo mật: Phát hiện tải file log trái phép '{FileName}' bởi {User}",
@@ -275,30 +381,304 @@ namespace ManagerStudentCaltholic.Controllers
             return File(fileStream, "text/plain", safeFileName);
         }
 
-        #region Helpers Phân tích Structured Log & Kiểm tra Sức khỏe Hạ tầng
-        private async Task<List<LogEntryItem>> ParseLogFileEntriesAsync(string fullPath)
+        /// <summary>
+        /// 3.1. POST: /Admin/Logs/RestoreDriveLog (Tải lại tệp log nén từ Google Drive, giải nén tạm và tự xóa sau 10 phút)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/RestoreDriveLog")]
+        public async Task<IActionResult> RestoreDriveLog([FromForm] long cloudMediaFileId, CancellationToken ct = default)
         {
-            var entries = new List<LogEntryItem>();
+            if (_restoredDriveLogService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ lấy lại & giải nén log từ Google Drive chưa được đăng ký." });
+            }
+
+            var (success, message, item) = await _restoredDriveLogService.RestoreFromDriveAsync(
+                cloudMediaFileId,
+                User.Identity?.Name ?? "Admin",
+                ct);
+
+            var activeList = _restoredDriveLogService.GetActiveRestoredLogs();
+            return Json(new
+            {
+                success,
+                message,
+                data = new
+                {
+                    item,
+                    activeRestoredLogs = activeList,
+                    viewUrl = item != null
+                        ? $"/Admin/Logs?fileName={Uri.EscapeDataString(item.RestoredFileName)}&source=restored"
+                        : null
+                }
+            });
+        }
+
+        /// <summary>
+        /// 3.2. POST: /Admin/Logs/DeleteRestoredLog (Xóa thủ công tệp log giải nén tạm trước thời hạn 10 phút)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/DeleteRestoredLog")]
+        public IActionResult DeleteRestoredLog([FromForm] string fileName)
+        {
+            if (_restoredDriveLogService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ quản lý log tạm chưa được đăng ký." });
+            }
+
+            bool deleted = _restoredDriveLogService.DeleteRestoredLog(fileName);
+            _logger.LogInformation(
+                "AUDIT DRIVE_LOG_RESTORE_DELETE: User={User}, FileName={FileName}, Deleted={Deleted}",
+                User.Identity?.Name,
+                fileName,
+                deleted);
+
+            var activeList = _restoredDriveLogService.GetActiveRestoredLogs();
+            return Json(new
+            {
+                success = deleted,
+                message = deleted
+                    ? $"Đã xóa ngay tệp log giải nén tạm '{fileName}'."
+                    : "Tệp log tạm không tồn tại hoặc đã được tự động xóa trước đó.",
+                data = new { activeRestoredLogs = activeList }
+            });
+        }
+
+        /// <summary>
+        /// 4. POST: /Admin/Logs/TriggerDriveLogUpload (Kích hoạt thủ công upload log cũ lên Google Drive)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/TriggerDriveLogUpload")]
+        public async Task<IActionResult> TriggerDriveLogUpload(CancellationToken ct = default)
+        {
+            if (_driveLogUploadService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ upload log lên Google Drive chưa được đăng ký." });
+            }
+
+            try
+            {
+                var triggerSource = $"MANUAL:{User.Identity?.Name ?? "Admin"}";
+                var result = await _driveLogUploadService.RunUploadCycleAsync(triggerSource, ct);
+
+                _logger.LogInformation(
+                    "AUDIT DRIVE_LOG_UPLOAD_MANUAL: User={User}, Scanned={Scanned}, Uploaded={Uploaded}, DeletedLocal={Deleted}, Failed={Failed}, SkippedActive={Skipped}",
+                    User.Identity?.Name,
+                    result.ScannedFiles,
+                    result.UploadedCount,
+                    result.DeletedLocalCount,
+                    result.FailedCount,
+                    result.SkippedActiveCount);
+
+                bool isSuccess = result.FailedCount == 0;
+                string message = isSuccess
+                    ? $"Hoàn tất kiểm tra {result.ScannedFiles} tệp log cũ: đã upload {result.UploadedCount}, xóa cục bộ {result.DeletedLocalCount}, bỏ qua {result.SkippedActiveCount} tệp đang hoạt động."
+                    : $"Đã xử lý {result.ScannedFiles} tệp log: thành công {result.UploadedCount}, thất bại {result.FailedCount}. Vui lòng kiểm tra chi tiết bên dưới.";
+
+                return Json(new { success = isSuccess, message, data = result });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return StatusCode(499, new { success = false, message = "Yêu cầu đã bị hủy." });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi chạy thủ công upload log lên Google Drive bởi {User}.", User.Identity?.Name);
+                return StatusCode(500, new { success = false, message = $"Lỗi hệ thống khi upload log: {ex.Message}" });
+            }
+        }
+
+        /// <summary>
+        /// 5. POST: /Admin/Logs/RetryFallbackSync (Đồng bộ lại toàn bộ các tệp LOCAL_FALLBACK lên Google Drive)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/RetryFallbackSync")]
+        public async Task<IActionResult> RetryFallbackSync(CancellationToken ct = default)
+        {
+            if (_driveStorageService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ Google Drive Storage chưa được đăng ký." });
+            }
+
+            try
+            {
+                int syncedCount = await _driveStorageService.RetryAllPendingFallbackFilesAsync(ct);
+                var health = await _driveStorageService.GetHealthStatusAsync(ct);
+
+                _logger.LogInformation(
+                    "AUDIT DRIVE_RETRY_FALLBACK_SYNC: User={User}, SyncedCount={SyncedCount}, RemainingPending={Pending}",
+                    User.Identity?.Name,
+                    syncedCount,
+                    health.LocalFallbackPendingCount);
+
+                return Json(new
+                {
+                    success = true,
+                    message = $"Đã đồng bộ lại {syncedCount} tệp fallback lên Google Drive. Còn chờ: {health.LocalFallbackPendingCount} tệp.",
+                    data = new { syncedCount, health }
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return StatusCode(499, new { success = false, message = "Yêu cầu đã bị hủy." });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi đồng bộ lại các tệp LOCAL_FALLBACK bởi {User}.", User.Identity?.Name);
+                return StatusCode(500, new { success = false, message = $"Lỗi hệ thống khi đồng bộ file fallback: {ex.Message}" });
+            }
+        }
+
+        /// <summary>
+        /// 6. POST: /Admin/Logs/RunLocalMediaMigration (Kiểm tra / Di chuyển dữ liệu cục bộ cũ lên Google Drive)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Route("Admin/Logs/RunLocalMediaMigration")]
+        public async Task<IActionResult> RunLocalMediaMigration(
+            [FromForm] bool dryRun = true,
+            [FromForm] bool deleteLocalAfterVerified = false,
+            CancellationToken ct = default)
+        {
+            if (_localMediaMigrationService == null)
+            {
+                return StatusCode(500, new { success = false, message = "Dịch vụ di chuyển dữ liệu cục bộ chưa được đăng ký." });
+            }
+
+            try
+            {
+                var report = await _localMediaMigrationService.RunMigrationAsync(
+                    dryRun,
+                    deleteLocalAfterVerified,
+                    User.Identity?.Name,
+                    ct);
+
+                _logger.LogInformation(
+                    "AUDIT LOCAL_MEDIA_MIGRATION: User={User}, DryRun={DryRun}, DeleteLocal={DeleteLocal}, Scanned={Scanned}, Migrated={Migrated}, FallbackRetried={Fallback}, Skipped={Skipped}, Failed={Failed}, FreedBytes={FreedBytes}",
+                    User.Identity?.Name,
+                    report.DryRun,
+                    report.DeleteLocalAfterVerified,
+                    report.ScannedFiles,
+                    report.MigratedCount,
+                    report.FallbackRetriedCount,
+                    report.SkippedCount,
+                    report.FailedCount,
+                    report.FreedBytes);
+
+                bool isSuccess = report.FailedCount == 0;
+                string message = report.DryRun
+                    ? $"[Dry-Run] Đã quét {report.ScannedFiles} mục cần kiểm tra (không thay đổi dữ liệu)."
+                    : $"Hoàn tất di chuyển: thành công {report.MigratedCount}, đồng bộ fallback {report.FallbackRetriedCount}, bỏ qua {report.SkippedCount}, thất bại {report.FailedCount}, giải phóng {Math.Round(report.FreedBytes / 1024.0, 2)} KB.";
+
+                return Json(new { success = isSuccess, message, data = report });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return StatusCode(499, new { success = false, message = "Yêu cầu đã bị hủy." });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi chạy di chuyển dữ liệu cũ lên Google Drive bởi {User}.", User.Identity?.Name);
+                return StatusCode(500, new { success = false, message = $"Lỗi hệ thống khi di chuyển dữ liệu cũ: {ex.Message}" });
+            }
+        }
+
+        private async Task PopulateDriveStorageSectionAsync(SystemLogsViewModel model, CancellationToken ct)
+        {
+            model.DriveLogEnabled = _driveLogOptions.Enabled;
+            model.DriveLogCronSchedule = _driveLogOptions.IntervalMinutes > 0
+                ? $"Mỗi {_driveLogOptions.IntervalMinutes} phút"
+                : (string.IsNullOrWhiteSpace(_driveLogOptions.CronExpression)
+                    ? "0 2 * * *"
+                    : _driveLogOptions.CronExpression.Trim());
+
+            try
+            {
+                if (_driveStorageService != null)
+                {
+                    model.CloudStorageHealth = await _driveStorageService.GetHealthStatusAsync(ct);
+                }
+
+                if (_driveLogUploadService != null)
+                {
+                    model.DriveLogUploads = await _driveLogUploadService.GetRecentLogUploadsAsync(30, ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Không thể tải thông tin trạng thái Google Drive trên trang Admin/Logs.");
+            }
+        }
+
+        #region Helpers Phân tích Structured Log & Kiểm tra Sức khỏe Hạ tầng
+        private async Task<List<LogEntryItem>> ParseLogFileEntriesAsync(string fullPath, CancellationToken ct = default)
+        {
+            var entries = new Queue<LogEntryItem>(Math.Min(256, MaxParsedLogEntries));
             int idx = 1;
 
-            await using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
+            await using var stream = new FileStream(
+                fullPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                bufferSize: 65536,
+                options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            bool seekedTail = stream.Length > MaxLogTailBytes;
+            if (seekedTail)
+            {
+                stream.Seek(-MaxLogTailBytes, SeekOrigin.End);
+            }
+
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: !seekedTail);
+
+            if (seekedTail)
+            {
+                // Bỏ qua dòng đầu tiên có thể bị cắt ngang khi seek trực tiếp vào giữa tệp UTF-8
+                await reader.ReadLineAsync(ct);
+            }
 
             string? line;
             LogEntryItem? currentEntry = null;
+            StringBuilder? currentException = null;
+            bool exceptionTruncated = false;
 
-            while ((line = await reader.ReadLineAsync()) != null)
+            void FinalizeCurrentEntry()
+            {
+                if (currentEntry == null) return;
+
+                if (currentException != null && currentException.Length > 0)
+                {
+                    currentEntry.Exception = currentException.ToString();
+                }
+
+                currentException = null;
+                exceptionTruncated = false;
+                EnrichLogEntryMetadata(currentEntry);
+
+                if (entries.Count >= MaxParsedLogEntries)
+                {
+                    entries.Dequeue();
+                }
+                entries.Enqueue(currentEntry);
+            }
+
+            while ((line = await reader.ReadLineAsync(ct)) != null)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
 
                 var match = LogHeaderRegex.Match(line);
                 if (match.Success)
                 {
-                    if (currentEntry != null)
-                    {
-                        EnrichLogEntryMetadata(currentEntry);
-                        entries.Add(currentEntry);
-                    }
+                    FinalizeCurrentEntry();
 
                     var lvl = match.Groups["lvl"].Value.ToUpperInvariant();
                     var msg = match.Groups["msg"].Value;
@@ -316,9 +696,27 @@ namespace ManagerStudentCaltholic.Controllers
                 }
                 else if (currentEntry != null)
                 {
-                    currentEntry.Exception = string.IsNullOrEmpty(currentEntry.Exception)
-                        ? line
-                        : currentEntry.Exception + Environment.NewLine + line;
+                    currentException ??= new StringBuilder();
+                    if (!exceptionTruncated)
+                    {
+                        if (currentException.Length + line.Length + 2 <= MaxExceptionChars)
+                        {
+                            if (currentException.Length > 0)
+                            {
+                                currentException.Append(Environment.NewLine);
+                            }
+                            currentException.Append(line);
+                        }
+                        else
+                        {
+                            if (currentException.Length > 0)
+                            {
+                                currentException.Append(Environment.NewLine);
+                            }
+                            currentException.Append("... [truncated]");
+                            exceptionTruncated = true;
+                        }
+                    }
                 }
                 else
                 {
@@ -333,13 +731,9 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            if (currentEntry != null)
-            {
-                EnrichLogEntryMetadata(currentEntry);
-                entries.Add(currentEntry);
-            }
+            FinalizeCurrentEntry();
 
-            return entries;
+            return entries.ToList();
         }
 
         /// <summary>
@@ -440,10 +834,25 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            // 3. Lấy thông số RAM, Uptime và Lưu lượng từ SystemMetricsCollector
+            // 3. Lấy thông số RAM, Bộ nhớ Đĩa, Uptime và Lưu lượng từ SystemMetricsCollector
+            health.CapturedAtVietnam = VietnamTimeHelper.Now.ToString("HH:mm:ss dd/MM/yyyy");
+
             if (_metricsCollector != null)
             {
-                health.MemoryUsageMb = _metricsCollector.GetProcessMemoryMb();
+                var (workingSetMb, gcHeapMb, totalAvailMb, ramPercent) = _metricsCollector.GetDetailedMemoryMetrics();
+                health.MemoryUsageMb = workingSetMb;
+                health.GcHeapMemoryMb = gcHeapMb;
+                health.TotalAvailableMemoryMb = totalAvailMb;
+                health.MemoryUsagePercent = ramPercent;
+
+                var (diskOk, driveName, totalGb, usedGb, freeGb, diskPct) = _metricsCollector.GetDiskStorageMetrics(_env.ContentRootPath);
+                health.IsDiskInfoAvailable = diskOk;
+                health.DiskDriveName = driveName;
+                health.DiskTotalGb = totalGb;
+                health.DiskUsedGb = usedGb;
+                health.DiskFreeGb = freeGb;
+                health.DiskUsedPercent = diskPct;
+
                 health.RequestsPerMinute = _metricsCollector.GetCurrentRequestsPerMinute();
                 health.AverageResponseMs = _metricsCollector.AverageResponseTimeMs;
                 health.TotalRequestsSinceStart = _metricsCollector.TotalRequests;
@@ -457,7 +866,35 @@ namespace ManagerStudentCaltholic.Controllers
             {
                 using var proc = Process.GetCurrentProcess();
                 health.MemoryUsageMb = Math.Round(proc.WorkingSet64 / (1024.0 * 1024.0), 1);
+                health.GcHeapMemoryMb = Math.Round(GC.GetTotalMemory(false) / (1024.0 * 1024.0), 1);
+                var gcInfo = GC.GetGCMemoryInfo();
+                health.TotalAvailableMemoryMb = gcInfo.TotalAvailableMemoryBytes > 0
+                    ? Math.Round(gcInfo.TotalAvailableMemoryBytes / (1024.0 * 1024.0), 1)
+                    : 0;
+                health.MemoryUsagePercent = health.TotalAvailableMemoryMb > 0
+                    ? Math.Min(100.0, Math.Round((health.MemoryUsageMb / health.TotalAvailableMemoryMb) * 100.0, 1))
+                    : 0;
                 health.UptimeDisplay = "Đang hoạt động";
+            }
+
+            if (_restoredDriveLogService != null)
+            {
+                var (restoredCount, restoredMb) = _restoredDriveLogService.GetStorageSummary();
+                health.RestoredTempLogsCount = restoredCount;
+                health.RestoredTempLogsSizeMb = restoredMb;
+            }
+
+            // 4. Thu thập thông số RAM tất cả container (App .NET, Redis, Nginx)
+            if (_containerRamMonitoringService != null)
+            {
+                try
+                {
+                    health.ContainerRam = await _containerRamMonitoringService.GetContainerRamSummaryAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Không thu thập được thông số RAM container.");
+                }
             }
 
             return health;

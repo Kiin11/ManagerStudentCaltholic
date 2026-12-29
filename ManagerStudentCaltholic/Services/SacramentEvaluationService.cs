@@ -138,25 +138,17 @@ namespace ManagerStudentCaltholic.Services
             var savedItemDict = loadedBatch?.Items.ToDictionary(i => i.StudentId, i => i)
                                 ?? new Dictionary<long, SacramentApprovalItem>();
 
-            // Tính tổng số buổi Lễ Chúa Nhật và Giờ Học theo từng lớp
+            // INV-G6 FIX: Dùng chung AttendanceRateCalculator cho tổng số buổi theo từng lớp
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
+
             var attendancesByClass = enrollments
                 .GroupBy(e => e.ClassRoomId)
                 .ToDictionary(
                     g => g.Key,
-                    g =>
-                    {
-                        var classEnrollmentIds = g.Select(x => x.Id).ToHashSet();
-                        var classAtts = attendances.Where(a => classEnrollmentIds.Contains(a.EnrollmentId)).ToList();
-                        int sunMassDays = Math.Max(1, classAtts
-                            .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                            .Select(a => a.AttendanceDate.Date).Distinct().Count());
-                        int classDays = Math.Max(1, classAtts
-                            .Where(a => a.ClassAttended || a.ClassStatus != AttendanceStatus.AbsentUnpermitted)
-                            .Select(a => a.AttendanceDate.Date).Distinct().Count());
-                        return (SunMassDays: sunMassDays, ClassDays: classDays);
-                    });
+                    g => AttendanceRateCalculator.ComputeClassSessionTotals(
+                        g.SelectMany(enr => attendancesByEnrollment[enr.Id])));
 
-            var candidateRows = new List<StudentSacramentEvalRowDto>();
+            var candidateRows = new List<StudentSacramentEvalRowDto>(enrollments.Count);
             int seqIndex = 1;
 
             foreach (var e in enrollments)
@@ -169,13 +161,16 @@ namespace ManagerStudentCaltholic.Services
                 var hk1Configs = classConfigs.Where(c => c.Semester == 1).ToList();
                 var hk2Configs = classConfigs.Where(c => c.Semester == 2).ToList();
                 var sacExamConfigs = classConfigs.Where(c => c.IsSacramentExam).ToList();
+                var hk1Ids = hk1Configs.Select(c => c.Id).ToHashSet();
+                var hk2Ids = hk2Configs.Select(c => c.Id).ToHashSet();
+                var sacExamIds = sacExamConfigs.Select(c => c.Id).ToHashSet();
 
                 var hk1Scores = e.GradeRecords
-                    .Where(r => hk1Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk1Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var hk2Scores = e.GradeRecords
-                    .Where(r => hk2Configs.Select(c => c.Id).Contains(r.GradeConfigurationId))
+                    .Where(r => hk2Ids.Contains(r.GradeConfigurationId))
                     .ToDictionary(r => r.GradeConfigurationId, r => r.Score);
 
                 var sem1Avg = _gradeService.CalculateSemesterAverage(hk1Scores, hk1Configs);
@@ -187,37 +182,21 @@ namespace ManagerStudentCaltholic.Services
                 if (hasSacExamCol)
                 {
                     var validSacScores = e.GradeRecords
-                        .Where(r => sacExamConfigs.Select(c => c.Id).Contains(r.GradeConfigurationId) && r.Score.HasValue)
+                        .Where(r => sacExamIds.Contains(r.GradeConfigurationId) && r.Score.HasValue)
                         .Select(r => r.Score!.Value)
                         .ToList();
 
                     if (validSacScores.Any())
                     {
-                        sacExamScore = Math.Round(validSacScores.Average(), 2);
+                        sacExamScore = Math.Round(validSacScores.Average(), 2, MidpointRounding.AwayFromZero);
                     }
                 }
 
-                // Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý
-                var stuAtts = attendances.Where(a => a.EnrollmentId == e.Id).ToList();
-                var sessionTotals = attendancesByClass.TryGetValue(e.ClassRoomId, out var totals) ? totals : (1, 1);
-
-                var sunPresent = stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass &&
-                                                   (a.MassStatus == AttendanceStatus.Present || a.MassStatus == AttendanceStatus.LinedUp));
-                var sunLate = stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday && a.AttendedMass && a.MassStatus == AttendanceStatus.Late);
-
-                var clsPresent = stuAtts.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Present);
-                var clsLate = stuAtts.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Late);
-                var makeUps = stuAtts.Count(a => a.IsMakeUp);
-
-                double massRate = stuAtts.Any()
-                    ? Math.Min(100.0, Math.Round(((sunPresent + sunLate * 0.8) / stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday)) * 100.0, 1))
-                    : 100.0;
-
-                double classRate = stuAtts.Any()
-                    ? Math.Min(100.0, Math.Round(((clsPresent + clsLate * 0.8) / stuAtts.Count(a => a.DayOfWeek == DayOfWeek.Sunday)) * 100.0, 1))
-                    : 100.0;
-
-                double combinedRate = Math.Round((massRate + classRate) / 2.0, 1);
+                // INV-G6 FIX: Tính % Chuyên cần Lễ Chúa Nhật & Học Giáo Lý thống nhất qua AttendanceRateCalculator
+                var stuAtts = attendancesByEnrollment[e.Id];
+                var sessionTotals = attendancesByClass.TryGetValue(e.ClassRoomId, out var totals) ? totals : (SunMassDays: 0, ClassDays: 0);
+                var (massRate, classRate, combinedRate) = AttendanceRateCalculator.ComputeStudentRates(
+                    stuAtts, sessionTotals.SunMassDays, sessionTotals.ClassDays);
 
                 var (academicRank, _) = _gradeService.EvaluateStudent(yearAvg, combinedRate, e.ClassRoom.GradeLevel, 0);
 
@@ -254,7 +233,7 @@ namespace ManagerStudentCaltholic.Services
                 bool isSpecialExemption = false;
                 bool isApproved = isSystemEligible && !alreadyReceived;
                 string? godparent = null;
-                string defaultBookNo = $"SB-{targetYear?.Name?.Split('-').FirstOrDefault() ?? DateTime.Now.Year.ToString()}-{seqIndex++:D3}";
+                string defaultBookNo = $"SB-{targetYear?.Name?.Split('-').FirstOrDefault() ?? VietnamTimeHelper.Now.Year.ToString()}-{seqIndex++:D3}";
                 string? assignedBookNo = defaultBookNo;
                 string reasonText = alreadyReceived
                     ? "Đã lãnh nhận Bí tích trong Sổ bộ"
@@ -293,7 +272,6 @@ namespace ManagerStudentCaltholic.Services
                     MassAttendanceRate = massRate,
                     ClassAttendanceRate = classRate,
                     CombinedAttendanceRate = combinedRate,
-                    TotalMakeUpCount = makeUps,
                     AcademicRank = academicRank,
                     AlreadyReceivedSacrament = alreadyReceived,
                     ExistingReceivedDateStr = existingSacRecord?.ReceivedDate.ToString("dd/MM/yyyy")
@@ -326,10 +304,10 @@ namespace ManagerStudentCaltholic.Services
                 ExistingBatchId = loadedBatch?.Id,
                 BatchStatus = loadedBatch?.Status ?? "NEW",
                 BatchTitle = loadedBatch?.Title ?? defaultTitle,
-                PlannedCeremonyDate = loadedBatch?.PlannedCeremonyDate ?? DateTime.Today,
+                PlannedCeremonyDate = loadedBatch?.PlannedCeremonyDate ?? VietnamTimeHelper.Today,
                 CeremonyParish = loadedBatch?.CeremonyParish ?? "Giáo xứ Phú Trung",
                 CelebrantPriest = loadedBatch?.CelebrantPriest ?? "",
-                RegistryBookPrefix = loadedBatch?.RegistryBookPrefix ?? $"Q.{DateTime.Now.Year}",
+                RegistryBookPrefix = loadedBatch?.RegistryBookPrefix ?? $"Q.{VietnamTimeHelper.Now.Year}",
                 ApprovedBy = loadedBatch?.ApprovedBy,
                 ApprovedAt = loadedBatch?.ApprovedAt,
                 AcademicYears = allYears,
@@ -359,6 +337,8 @@ namespace ManagerStudentCaltholic.Services
 
             await strategy.ExecuteAsync(async () =>
             {
+                _context.ChangeTracker.Clear();
+                batch = null;
                 await using var transaction = await _context.Database.BeginTransactionAsync();
 
                 if (dto.BatchId.HasValue && dto.BatchId.Value > 0)
@@ -366,6 +346,21 @@ namespace ManagerStudentCaltholic.Services
                     batch = await _context.SacramentApprovalBatches
                         .Include(b => b.Items)
                         .FirstOrDefaultAsync(b => b.Id == dto.BatchId.Value);
+
+                    if (batch == null)
+                    {
+                        throw new InvalidOperationException("Không tìm thấy tờ trình xét duyệt cần cập nhật.");
+                    }
+
+                    if (!string.Equals(batch.GradeLevel.Trim(), dto.GradeLevel.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new UnauthorizedAccessException("Tờ trình xét duyệt không thuộc khối lớp đang thao tác.");
+                    }
+
+                    if (batch.AcademicYearId != dto.AcademicYearId)
+                    {
+                        throw new InvalidOperationException("Tờ trình xét duyệt không thuộc niên khóa đang chọn.");
+                    }
                 }
 
                 if (batch == null)
@@ -392,7 +387,7 @@ namespace ManagerStudentCaltholic.Services
                 batch.MinAttendanceRate = dto.MinAttendanceRate;
                 batch.RequireSacramentExam = dto.RequireSacramentExam;
                 batch.MinSacramentExamScore = dto.MinSacramentExamScore;
-                batch.PlannedCeremonyDate = DateTime.SpecifyKind(dto.PlannedCeremonyDate.Date, DateTimeKind.Utc);
+                batch.PlannedCeremonyDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(dto.PlannedCeremonyDate);
                 batch.CeremonyParish = dto.CeremonyParish.Trim();
                 batch.CelebrantPriest = dto.CelebrantPriest?.Trim();
                 batch.RegistryBookPrefix = dto.RegistryBookPrefix?.Trim();
@@ -490,7 +485,7 @@ namespace ManagerStudentCaltholic.Services
                         .Where(r => approvedStudentIds.Contains(r.StudentId) && r.SacramentType == batch.SacramentType)
                         .ToDictionaryAsync(r => r.StudentId, r => r);
 
-                    var receivedDateUtc = DateTime.SpecifyKind(batch.PlannedCeremonyDate.Date, DateTimeKind.Utc);
+                    var receivedDateUtc = VietnamTimeHelper.NormalizeBusinessDateUtcKind(batch.PlannedCeremonyDate);
                     int seq = 1;
 
                     foreach (var item in approvedItems)

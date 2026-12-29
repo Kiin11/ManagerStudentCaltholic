@@ -1,410 +1,1182 @@
-﻿@model ManagerStudentCaltholic.Models.ViewModels.StudentLookupResultViewModel
+@model ManagerStudentCaltholic.Models.ViewModels.StudentLookupResultViewModel
+@using ManagerStudentCaltholic.Extensions
+@using ManagerStudentCaltholic.Services
 @{
-    ViewData["Title"] = $"Kết Quả Tra Cứu - {Model.FullName}";
-    var classPresentOnTime = Math.Max(0, Model.AttendedClassCount - Model.ClassLateCount);
+    ViewData["Title"] = $"Kết Quả Tra Cứu - {Model.ChristianName} {Model.FullName}";
+    bool isMobile = Context.Request.IsMobileDevice();
 }
 @Html.AntiForgeryToken()
 
 <style>
-    .att-card {
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-
-        .att-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 .5rem 1.2rem rgba(0,0,0,.08) !important;
-        }
-
-    .stat-box {
+    .stat-grid-box {
         border-radius: 12px;
-        padding: 10px 6px;
+        padding: 10px 8px;
         text-align: center;
         height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
     }
 
-        .stat-box .stat-num {
-            font-size: 1.35rem;
-            font-weight: 800;
-            line-height: 1.1;
-            margin-bottom: 3px;
-        }
-
-        .stat-box .stat-label {
-            font-size: 0.72rem;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-        }
-
-    .box-linedup {
-        background-color: #f3e8ff;
-        color: #6b21a8;
-        border: 1px solid #e9d5ff;
+    .campaign-cal-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+        gap: 8px;
     }
 
-    .box-present {
+    .campaign-day-tile {
+        border-radius: 10px;
+        padding: 8px 6px;
+        text-align: center;
+        border: 1px solid #e2e8f0;
+        position: relative;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+        .campaign-day-tile:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+        }
+
+    .tile-present {
         background-color: #dcfce7;
-        color: #15803d;
-        border: 1px solid #bbf7d0;
+        border-color: #86efac;
+        color: #166534;
     }
 
-    .box-late {
-        background-color: #fef3c7;
-        color: #b45309;
-        border: 1px solid #fde68a;
+    .tile-late {
+        background-color: #fef9c3;
+        border-color: #fde047;
+        color: #854d0e;
     }
 
-    .box-absent {
+    .tile-excused {
+        background-color: #e0f2fe;
+        border-color: #7dd3fc;
+        color: #075985;
+    }
+
+    .tile-absent {
         background-color: #fee2e2;
-        color: #b91c1c;
-        border: 1px solid #fecaca;
+        border-color: #fca5a5;
+        color: #991b1b;
+    }
+
+    .tile-future {
+        background-color: #f8fafc;
+        border-color: #e2e8f0;
+        color: #94a3b8;
+    }
+
+    /* Tối ưu chuyên biệt cho Mobile Web (FEAT-P5-02) */
+    @@media (max-width: 768px) {
+        .stat-grid-box {
+            padding: 8px 4px;
+            border-radius: 10px;
+        }
+        .stat-grid-box .fs-4 {
+            font-size: 1.25rem !important;
+        }
+        .campaign-cal-grid {
+            grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+            gap: 6px;
+        }
+        .campaign-day-tile {
+            padding: 6px 3px;
+            min-height: 48px;
+        }
+        .campaign-day-tile .small {
+            font-size: 0.72rem;
+        }
+        .mobile-student-card {
+            background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+            border: 1px solid #e2e8f0;
+        }
+        .mobile-day-log-card {
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+            transition: box-shadow 0.2s ease;
+        }
+        .mobile-day-log-card:active {
+            background-color: #f8fafc;
+        }
+        /* Ngăn iOS Safari tự zoom màn hình khi chạm vào ô nhập liệu */
+        .modal input, .modal select, .modal textarea {
+            font-size: 16px !important;
+        }
     }
 </style>
 
-<div class="container py-4">
-    <!-- Thanh nút trên cùng -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <a href="/TraCuu" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
-            <i class="bi bi-arrow-left me-1"></i> Tra cứu thiếu nhi khác
-        </a>
-        <button type="button" class="btn btn-danger btn-sm rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#absenceModal">
-            <i class="bi bi-envelope-paper me-1"></i> Xin Phép Nghỉ Học / Nghỉ Lễ
-        </button>
-    </div>
+<div class="@(isMobile ? "container-fluid px-2 py-2" : "container py-4")">
+    <!-- THANH ĐIỀU HƯỚNG TRÊN CÙNG & HÀNH ĐỘNG NHANH -->
+    @if (isMobile)
+    {
+        <!-- GIAO DIỆN MOBILE: THANH ĐIỀU HƯỚNG GỌN & NÚT BẤM DỄ CHẠM -->
+        <div class="mb-3">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <a asp-controller="Lookup" asp-action="Index" class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1 fw-semibold">
+                    <i class="bi bi-arrow-left me-1"></i> Tra cứu khác
+                </a>
+                <span class="badge bg-light text-secondary border px-2 py-1 small">
+                    <i class="bi bi-mortarboard me-1"></i>@Model.AcademicYearName
+                </span>
+            </div>
+            <div class="row g-2">
+                <div class="col-6">
+                    <button type="button" class="btn btn-outline-danger w-100 rounded-pill py-2 fw-bold text-nowrap touch-target-44 shadow-sm"
+                            onclick="openDisputeModal('@VietnamTimeHelper.Today.ToString("yyyy-MM-dd")', 'REGULAR_MASS_SUN', null, 'Báo sai sót điểm danh')">
+                        <i class="bi bi-flag-fill me-1"></i> Báo Sai Sót
+                    </button>
+                </div>
+                <div class="col-6">
+                    <button type="button" class="btn btn-primary w-100 rounded-pill py-2 fw-bold text-nowrap touch-target-44 shadow-sm"
+                            data-bs-toggle="modal" data-bs-target="#absenceRequestModal">
+                        <i class="bi bi-envelope-paper-fill me-1"></i> Nộp Đơn Nghỉ
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- GIAO DIỆN DESKTOP: THANH ĐIỀU HƯỚNG TRÊN CÙNG -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <a asp-controller="Lookup" asp-action="Index" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+                <i class="bi bi-arrow-left me-1"></i> Tra cứu thiếu nhi khác
+            </a>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-bold"
+                        onclick="openDisputeModal('@VietnamTimeHelper.Today.ToString("yyyy-MM-dd")', 'REGULAR_MASS_SUN', null, 'Báo sai sót điểm danh')">
+                    <i class="bi bi-flag-fill me-1"></i> Báo Sai Sót Điểm Danh
+                </button>
+                <button type="button" class="btn btn-primary btn-sm rounded-pill px-3 fw-bold shadow-sm"
+                        data-bs-toggle="modal" data-bs-target="#absenceRequestModal">
+                    <i class="bi bi-envelope-paper-fill me-1"></i> Nộp Đơn Xin Nghỉ Phép
+                </button>
+            </div>
+        </div>
+    }
 
-    <!-- Thông tin Thiếu nhi & Thẻ QR -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-body p-4">
-            <div class="row align-items-center g-3">
-                <div class="col-md-8">
-                    <span class="badge bg-primary-subtle text-primary mb-2 px-3 py-1 rounded-pill">
-                        Niên khóa: @Model.AcademicYearName
-                    </span>
-                    <h3 class="fw-bold text-dark mb-1">@Model.ChristianName @Model.FullName</h3>
-                    <p class="text-muted mb-2">
-                        Mã thiếu nhi: <strong class="font-monospace text-dark">@Model.StudentCode</strong> |
-                        Ngày sinh: <strong>@Model.DateOfBirth.ToString("dd/MM/yyyy")</strong> |
-                        Giới tính: <strong>@Model.Gender</strong>
-                    </p>
-                    <div class="d-flex flex-wrap gap-2 mt-2">
-                        <span class="badge bg-light text-dark border px-3 py-2">
-                            <i class="bi bi-easel me-1 text-primary"></i> Lớp: <strong>@Model.ClassName</strong> (@Model.GradeLevel)
-                        </span>
-                        <span class="badge bg-light text-dark border px-3 py-2">
-                            <i class="bi bi-geo-alt me-1 text-danger"></i> Phòng: <strong>@Model.RoomNumber</strong>
-                        </span>
-                        @if (Model.Teachers.Any())
-                        {
-                            <span class="badge bg-light text-dark border px-3 py-2">
-                                <i class="bi bi-person-badge me-1 text-success"></i> GLV: <strong>@string.Join(", ", Model.Teachers)</strong>
+    @if (ViewBag.CodeRolloverNotice != null)
+    {
+        <div class="alert alert-info border-0 shadow-sm rounded-4 mb-3 d-flex align-items-center">
+            <i class="bi bi-info-circle-fill fs-5 me-2 text-primary"></i>
+            <div>@ViewBag.CodeRolloverNotice</div>
+        </div>
+    }
+
+    <!-- 1. THẺ THÔNG TIN HỒ SƠ & MÃ QR -->
+    @if (isMobile)
+    {
+        <!-- MOBILE STUDENT PROFILE CARD -->
+        <div class="card border-0 shadow-sm rounded-4 mb-3 overflow-hidden mobile-student-card">
+            <div class="card-body p-3">
+                <div class="d-flex align-items-start gap-3">
+                    @if (!string.IsNullOrEmpty(Model.QrCodeBase64))
+                    {
+                        <div class="text-center flex-shrink-0" onclick="showQrModal()" style="cursor: pointer;">
+                            <img src="@Model.QrCodeBase64" alt="QR Code" class="img-fluid rounded-3 border p-1 shadow-sm bg-white" style="width: 82px; height: 82px; object-fit: contain;" />
+                            <div class="text-primary fw-semibold mt-1" style="font-size: 0.68rem;">
+                                <i class="bi bi-zoom-in me-1"></i>Mở QR lớn
+                            </div>
+                        </div>
+                    }
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                            <span class="badge bg-primary rounded-pill px-2 py-1 font-monospace" style="font-size: 0.75rem;">
+                                <i class="bi bi-qr-code me-1"></i>@Model.StudentCode
                             </span>
+                            <span class="badge bg-info-subtle text-primary border rounded-pill px-2 py-1" style="font-size: 0.72rem;">
+                                Lớp @Model.ClassName
+                            </span>
+                        </div>
+                        <h5 class="fw-bold text-dark mb-1 text-truncate">@Model.ChristianName @Model.FullName</h5>
+                        <div class="small text-muted lh-sm">
+                            <div class="mb-1"><i class="bi bi-calendar-event me-1"></i>Ngày sinh: <strong class="text-dark">@Model.DateOfBirth.ToString("dd/MM/yyyy")</strong> (@Model.Gender)</div>
+                            <div class="mb-1"><i class="bi bi-geo-alt me-1"></i>Phòng: <strong class="text-dark">@Model.RoomNumber</strong></div>
+                            <div><i class="bi bi-telephone me-1"></i>SĐT PH: <strong class="text-dark">@Model.MaskedParentPhone</strong></div>
+                        </div>
+                    </div>
+                </div>
+                @if (Model.Teachers.Any())
+                {
+                    <div class="small border-top pt-2 mt-2 text-muted">
+                        <i class="bi bi-person-badge text-primary me-1"></i>GLV: <strong class="text-dark">@string.Join(", ", Model.Teachers)</strong>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- DESKTOP STUDENT PROFILE CARD -->
+        <div class="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
+            <div class="card-body p-4">
+                <div class="row align-items-center g-3">
+                    <div class="col-md-9">
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                            <span class="badge bg-primary rounded-pill px-3 py-1 font-monospace fs-6">
+                                <i class="bi bi-qr-code me-1"></i>@Model.StudentCode
+                            </span>
+                            <span class="badge bg-info-subtle text-primary border px-3 py-1 rounded-pill">
+                                Lớp: @Model.ClassName (@Model.GradeLevel)
+                            </span>
+                            <span class="badge bg-light text-secondary border px-3 py-1 rounded-pill">
+                                Niên khóa: @Model.AcademicYearName
+                            </span>
+                        </div>
+
+                        <h3 class="fw-bold text-dark mb-1">@Model.ChristianName @Model.FullName</h3>
+                        <div class="row g-2 small text-muted mt-2">
+                            <div class="col-sm-4">
+                                <i class="bi bi-calendar-event me-1"></i>Ngày sinh: <strong class="text-dark">@Model.DateOfBirth.ToString("dd/MM/yyyy")</strong> (@Model.Gender)
+                            </div>
+                            <div class="col-sm-4">
+                                <i class="bi bi-geo-alt me-1"></i>Phòng học: <strong class="text-dark">@Model.RoomNumber</strong>
+                            </div>
+                            <div class="col-sm-4">
+                                <i class="bi bi-telephone-shield me-1"></i>SĐT Phụ huynh: <strong class="text-dark">@Model.MaskedParentPhone</strong>
+                            </div>
+                            @if (Model.Teachers.Any())
+                            {
+                                <div class="col-12 mt-1">
+                                    <i class="bi bi-person-badge me-1"></i>GLV Phụ trách: <strong class="text-primary">@string.Join(", ", Model.Teachers)</strong>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <div class="col-md-3 text-center border-start-md">
+                        @if (!string.IsNullOrEmpty(Model.QrCodeBase64))
+                        {
+                            <img src="@Model.QrCodeBase64" alt="QR Code" class="img-fluid rounded-3 border p-1 shadow-sm" style="max-width: 115px;" />
+                            <div class="small text-muted mt-1">Mã QR Điểm Danh</div>
                         }
                     </div>
                 </div>
-                <div class="col-md-4 text-md-end text-center">
-                    @if (!string.IsNullOrEmpty(Model.QrCodeBase64))
+            </div>
+        </div>
+    }
+
+    <!-- 2. BA Ô TỔNG KẾT ĐI LỄ & ĐI HỌC (STAT-GRID TRỰC QUAN - KHÔNG DÙNG %) -->
+    <div class="row g-2 g-md-3 mb-3 mb-md-4">
+        <!-- Ô 1: Thánh Lễ Chúa Nhật -->
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-body p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                        <div class="fw-bold text-success small">
+                            <i class="bi bi-bell-fill me-1"></i>Thánh Lễ Chúa Nhật
+                        </div>
+                        <span class="badge bg-success-subtle text-success border rounded-pill px-2 py-1 small">
+                            Tham dự: @Model.AttendedSunMassCount / @Model.TotalSunMassSessions buổi
+                        </span>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-3">
+                            <div class="stat-grid-box bg-purple-subtle border" style="background:#f3e8ff; color:#7e22ce;">
+                                <div class="fs-4 fw-bold">@Model.SunMassLinedUpCount</div>
+                                <div style="font-size: 0.72rem;" class="fw-semibold">Xếp hàng</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="stat-grid-box bg-success-subtle text-success border border-success-subtle">
+                                <div class="fs-4 fw-bold">@Model.SunMassPresentCount</div>
+                                <div style="font-size: 0.72rem;" class="fw-semibold">Có mặt</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="stat-grid-box bg-warning-subtle text-dark border border-warning-subtle">
+                                <div class="fs-4 fw-bold">@Model.SunMassLateCount</div>
+                                <div style="font-size: 0.72rem;" class="fw-semibold">Đi trễ</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="stat-grid-box bg-danger-subtle text-danger border border-danger-subtle">
+                                <div class="fs-4 fw-bold">@Model.SunMassAbsentCount</div>
+                                <div style="font-size: 0.72rem;" class="fw-semibold">Vắng</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ô 2: Thánh Lễ Thứ Năm -->
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-body p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                        <div class="fw-bold text-warning-emphasis small">
+                            <i class="bi bi-brightness-high-fill me-1 text-warning"></i>Thánh Lễ Thứ Năm
+                        </div>
+                        <span class="badge bg-warning-subtle text-dark border rounded-pill px-2 py-1 small">
+                            Tham dự: @Model.AttendedThuMassCount / @Model.TotalThuMassSessions buổi
+                        </span>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <div class="stat-grid-box bg-success-subtle text-success border border-success-subtle">
+                                <div class="fs-4 fw-bold">@Model.AttendedThuMassCount</div>
+                                <div class="small fw-semibold">Có mặt</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="stat-grid-box bg-danger-subtle text-danger border border-danger-subtle">
+                                <div class="fs-4 fw-bold">@Model.ThuMassAbsentCount</div>
+                                <div class="small fw-semibold">Vắng</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ô 3: Học Giáo Lý Chúa Nhật -->
+        <div class="col-12 col-lg-4">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-body p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                        <div class="fw-bold text-primary small">
+                            <i class="bi bi-book-half me-1"></i>Học Giáo Lý Chúa Nhật
+                        </div>
+                        <span class="badge bg-primary-subtle text-primary border rounded-pill px-2 py-1 small">
+                            Tham dự: @Model.AttendedClassCount / @Model.TotalClassSessions buổi
+                        </span>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-4">
+                            <div class="stat-grid-box bg-primary-subtle text-primary border border-primary-subtle">
+                                <div class="fs-4 fw-bold">@Model.ClassPresentCount</div>
+                                <div class="small fw-semibold">Có mặt</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="stat-grid-box bg-warning-subtle text-dark border border-warning-subtle">
+                                <div class="fs-4 fw-bold">@Model.ClassLateCount</div>
+                                <div class="small fw-semibold">Đi trễ</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="stat-grid-box bg-danger-subtle text-danger border border-danger-subtle">
+                                <div class="fs-4 fw-bold">@Model.ClassAbsentCount</div>
+                                <div class="small fw-semibold">Vắng</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. LỊCH CHIẾN DỊCH ĐI LỄ 1 THÁNG (DÀNH CHO LỚP CHUẨN BỊ BÍ TÍCH - FEAT-P4-01 & FEAT-P4-05) -->
+    @if (Model.ActiveCampaign != null)
+    {
+        var camp = Model.ActiveCampaign;
+        <div class="card border-0 shadow-sm rounded-4 mb-4 border-start border-4 border-warning">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom">
+                <div>
+                    <span class="badge bg-warning text-dark rounded-pill px-3 py-1 mb-1 fw-bold">
+                        <i class="bi bi-calendar2-heart-fill me-1"></i>Chiến Dịch Đi Lễ 1 Tháng Chuẩn Bị Bí Tích
+                    </span>
+                    <h5 class="fw-bold text-dark mb-0 @(isMobile ? "fs-6" : "")">@camp.CampaignName</h5>
+                    <small class="text-muted">
+                        Thời gian: <strong>@camp.StartDate.ToString("dd/MM/yyyy") - @camp.EndDate.ToString("dd/MM/yyyy")</strong> |
+                        Chỉ tiêu cần đạt: <strong>@camp.TargetDaysCount buổi</strong>
+                    </small>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <span class="badge bg-success-subtle text-success border px-2 px-md-3 py-1 py-md-2 rounded-pill small">
+                        Đã đi: <strong>@camp.AttendedDays / @camp.TargetDaysCount</strong>
+                    </span>
+                    <span class="badge bg-danger-subtle text-danger border px-2 px-md-3 py-1 py-md-2 rounded-pill small">
+                        <i class="bi bi-fire me-1"></i>Chuỗi: <strong>@camp.CurrentStreak ngày</strong> (Max: @camp.MaxStreak)
+                    </span>
+                    @if (camp.IsTargetMet)
                     {
-                        <img src="@Model.QrCodeBase64" alt="QR Code" class="img-thumbnail rounded-3" style="width: 120px; height: 120px;" />
+                        <span class="badge bg-success px-2 px-md-3 py-1 py-md-2 rounded-pill small">
+                            <i class="bi bi-patch-check-fill me-1"></i>Đạt chỉ tiêu
+                        </span>
+                    }
+                </div>
+            </div>
+            <div class="card-body p-3">
+                <div class="small text-muted mb-2">
+                    <i class="bi bi-hand-index-thumb me-1"></i>Bấm vào ô ngày bất kỳ bên dưới nếu cần gửi yêu cầu <strong>Báo sai sót điểm danh chiến dịch</strong> cho Giáo lý viên:
+                </div>
+                <div class="campaign-cal-grid">
+                    @foreach (var d in camp.CampaignDays)
+                    {
+                        var tileClass = d.MassStatus switch
+                        {
+                            "PRESENT" => "tile-present",
+                            "LATE" => "tile-late",
+                            "EXCUSED" => "tile-excused",
+                            "FUTURE" => "tile-future",
+                            _ => "tile-absent"
+                        };
+                        var statusIcon = d.MassStatus switch
+                        {
+                            "PRESENT" => "✔ Có mặt",
+                            "LATE" => "⏰ Đi trễ",
+                            "EXCUSED" => "P Có phép",
+                            "FUTURE" => "—",
+                            _ => "✘ Vắng"
+                        };
+
+                        <div class="campaign-day-tile @tileClass"
+                             style="cursor: @(d.MassStatus == "FUTURE" ? "default" : "pointer");"
+                             onclick="@(d.MassStatus == "FUTURE" ? "" : $"openDisputeModal('{d.Date:yyyy-MM-dd}', 'CAMPAIGN_MASS', {camp.CampaignId}, 'Lễ Chiến dịch ngày {d.Date:dd/MM/yyyy}')")">
+                            <div class="small fw-bold">@d.Date.ToString("dd/MM") (@d.DayLabel)</div>
+                            <div class="fw-bold my-1" style="font-size: 0.78rem;">@statusIcon</div>
+                            @if (!string.IsNullOrEmpty(d.MassCorrectionStatus))
+                            {
+                                <span class="badge @(d.MassCorrectionStatus == "APPROVED" ? "bg-success" : (d.MassCorrectionStatus == "REJECTED" ? "bg-danger" : "bg-warning text-dark"))" style="font-size: 0.62rem;">
+                                    @(d.MassCorrectionStatus == "PENDING" ? "Chờ duyệt" : (d.MassCorrectionStatus == "APPROVED" ? "Đã sửa" : "Từ chối"))
+                                </span>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- 4. NHẬT KÝ CHI TIẾT TỪNG NGÀY ĐI HỌC & ĐI LỄ + NÚT BÁO SAI SÓT (FEAT-P4-05) -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
+        <div class="card-header bg-white py-3 @(isMobile ? "px-3" : "") d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom">
+            <div>
+                <h5 class="fw-bold text-dark mb-0 @(isMobile ? "fs-6" : "")">
+                    <i class="bi bi-calendar-check-fill text-primary me-2"></i>Nhật Ký Từng Ngày Đi Lễ &amp; Học Giáo Lý
+                </h5>
+                <small class="text-muted">Xem chi tiết từng ngày và bấm <strong>Báo sai sót</strong> nếu kết quả ghi nhận chưa đúng</small>
+            </div>
+            <div class="btn-group btn-group-sm @(isMobile ? "w-100 mt-2" : "")" role="group">
+                <button type="button" class="btn btn-outline-primary active @(isMobile ? "py-2 fw-semibold" : "")" onclick="filterDayLogs('ALL', this)">
+                    Tất cả (@Model.AttendanceHistoryLogs.Count ngày)
+                </button>
+                <button type="button" class="btn btn-outline-danger @(isMobile ? "py-2 fw-semibold" : "")" onclick="filterDayLogs('ABSENT_OR_LATE', this)">
+                    Các buổi Vắng / Đi trễ
+                </button>
+            </div>
+        </div>
+
+        @if (isMobile)
+        {
+            <!-- GIAO DIỆN MOBILE: DANH SÁCH THẺ TỪNG NGÀY TRỰC QUAN -->
+            <div id="dayLogsMobileList" class="p-2 bg-light">
+                @if (Model.AttendanceHistoryLogs.Any())
+                {
+                    foreach (var log in Model.AttendanceHistoryLogs)
+                    {
+                        var massScope = log.IsSunday ? "REGULAR_MASS_SUN" : "REGULAR_MASS_THU";
+                        <div class="day-log-row card border-0 shadow-sm rounded-4 mb-2 overflow-hidden mobile-day-log-card" data-has-issue="@log.HasAnyAbsenceOrLate.ToString().ToLower()">
+                            <div class="card-header bg-white py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge @(log.IsSunday ? "bg-primary-subtle text-primary border border-primary-subtle" : "bg-warning-subtle text-dark border border-warning-subtle") rounded-pill px-2 py-1">
+                                        @log.DayLabel
+                                    </span>
+                                    <strong class="text-dark">@log.FormattedDate</strong>
+                                </div>
+                                @if (log.HasAnyAbsenceOrLate)
+                                {
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill px-2 py-1" style="font-size: 0.68rem;">
+                                        <i class="bi bi-exclamation-circle-fill me-1"></i>Có vắng/trễ
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-2 py-1" style="font-size: 0.68rem;">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Đạt
+                                    </span>
+                                }
+                            </div>
+                            <div class="card-body p-3">
+                                <!-- Dòng Thánh Lễ -->
+                                <div class="d-flex align-items-center justify-content-between py-1 border-bottom">
+                                    <div class="text-secondary small fw-semibold">
+                                        <i class="bi bi-bell-fill text-warning me-1"></i>Thánh Lễ:
+                                    </div>
+                                    <div class="text-end">
+                                        @RenderLookupStatusBadge(log.MassStatus, log.MassCheckInTime)
+                                        @if (!string.IsNullOrEmpty(log.MassCorrectionStatus))
+                                        {
+                                            <span class="badge bg-info-subtle text-info-emphasis border ms-1" style="font-size: 0.65rem;">
+                                                Khiếu nại: @log.MassCorrectionStatus
+                                            </span>
+                                        }
+                                    </div>
+                                </div>
+
+                                <!-- Dòng Giờ Học Giáo Lý -->
+                                <div class="d-flex align-items-center justify-content-between py-1 @(!string.IsNullOrEmpty(log.Note) || !string.IsNullOrEmpty(log.TeacherNote) ? "border-bottom" : "")">
+                                    <div class="text-secondary small fw-semibold">
+                                        <i class="bi bi-book-half text-primary me-1"></i>Học Giáo Lý:
+                                    </div>
+                                    <div class="text-end">
+                                        @if (log.HasClassSession)
+                                        {
+                                            @RenderLookupStatusBadge(log.ClassStatus, log.ClassCheckInTime)
+                                            @if (!string.IsNullOrEmpty(log.ClassCorrectionStatus))
+                                            {
+                                                <span class="badge bg-info-subtle text-info-emphasis border ms-1" style="font-size: 0.65rem;">
+                                                    Khiếu nại: @log.ClassCorrectionStatus
+                                                </span>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted small fst-italic">Không có tiết học</span>
+                                        }
+                                    </div>
+                                </div>
+
+                                <!-- Ghi chú hoặc phản hồi GLV nếu có -->
+                                @if (!string.IsNullOrEmpty(log.Note) || !string.IsNullOrEmpty(log.TeacherNote))
+                                {
+                                    <div class="mt-2 p-2 rounded-3 bg-light small">
+                                        @if (!string.IsNullOrEmpty(log.Note))
+                                        {
+                                            <div class="text-dark"><i class="bi bi-pencil-square me-1"></i>@log.Note</div>
+                                        }
+                                        @if (!string.IsNullOrEmpty(log.TeacherNote))
+                                        {
+                                            <div class="text-primary fw-semibold mt-1">
+                                                <i class="bi bi-chat-left-quote-fill me-1"></i>GLV: @log.TeacherNote
+                                            </div>
+                                        }
+                                    </div>
+                                }
+
+                                <!-- Nút Báo Sai Sót -->
+                                <div class="row g-2 mt-2 pt-1">
+                                    <div class="@(log.HasClassSession ? "col-6" : "col-12")">
+                                        <button type="button" class="btn btn-outline-danger btn-sm w-100 rounded-pill py-2 fw-semibold touch-target-44"
+                                                onclick="openDisputeModal('@log.Date.ToString("yyyy-MM-dd")', '@massScope', null, 'Thánh Lễ ngày @log.FormattedDate')">
+                                            <i class="bi bi-flag me-1"></i> Báo sai Lễ
+                                        </button>
+                                    </div>
+                                    @if (log.HasClassSession)
+                                    {
+                                        <div class="col-6">
+                                            <button type="button" class="btn btn-outline-warning text-dark btn-sm w-100 rounded-pill py-2 fw-semibold touch-target-44"
+                                                    onclick="openDisputeModal('@log.Date.ToString("yyyy-MM-dd")', 'REGULAR_CLASS', null, 'Giờ Học Giáo Lý ngày @log.FormattedDate')">
+                                                <i class="bi bi-flag me-1"></i> Báo sai Học
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="text-center py-4 text-muted small">
+                        Chưa có dữ liệu nhật ký điểm danh trong niên khóa hiện tại.
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- GIAO DIỆN DESKTOP: BẢNG DỮ LIỆU CUỘN -->
+            <div class="table-responsive" style="max-height: 460px;">
+                <table class="table table-hover align-middle mb-0 small" id="dayLogsTable">
+                    <thead class="table-light sticky-top">
+                        <tr>
+                            <th class="ps-3">Ngày Sinh Hoạt</th>
+                            <th>Thánh Lễ</th>
+                            <th>Giờ Học Giáo Lý</th>
+                            <th>Ghi Chú / Phản Hồi Của GLV</th>
+                            <th class="text-end pe-3">Báo Sai Sót</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.AttendanceHistoryLogs.Any())
+                        {
+                            foreach (var log in Model.AttendanceHistoryLogs)
+                            {
+                                var massScope = log.IsSunday ? "REGULAR_MASS_SUN" : "REGULAR_MASS_THU";
+                                <tr class="day-log-row" data-has-issue="@log.HasAnyAbsenceOrLate.ToString().ToLower()">
+                                    <td class="ps-3">
+                                        <div class="fw-bold text-dark">@log.FormattedDate</div>
+                                        <span class="badge @(log.IsSunday ? "bg-primary-subtle text-primary" : "bg-warning-subtle text-dark") border">
+                                            @log.DayLabel
+                                        </span>
+                                    </td>
+
+                                    <!-- Trạng thái Lễ -->
+                                    <td>
+                                        @RenderLookupStatusBadge(log.MassStatus, log.MassCheckInTime)
+                                        @if (!string.IsNullOrEmpty(log.MassCorrectionStatus))
+                                        {
+                                            <span class="badge bg-info-subtle text-info-emphasis border ms-1">
+                                                Khiếu nại: @log.MassCorrectionStatus
+                                            </span>
+                                        }
+                                    </td>
+
+                                    <!-- Trạng thái Học Giáo Lý -->
+                                    <td>
+                                        @if (log.HasClassSession)
+                                        {
+                                            @RenderLookupStatusBadge(log.ClassStatus, log.ClassCheckInTime)
+                                            @if (!string.IsNullOrEmpty(log.ClassCorrectionStatus))
+                                            {
+                                                <span class="badge bg-info-subtle text-info-emphasis border ms-1">
+                                                    Khiếu nại: @log.ClassCorrectionStatus
+                                                </span>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted fst-italic">Không có tiết học</span>
+                                        }
+                                    </td>
+
+                                    <!-- Ghi chú -->
+                                    <td>
+                                        @if (!string.IsNullOrEmpty(log.Note))
+                                        {
+                                            <div class="text-dark">@log.Note</div>
+                                        }
+                                        @if (!string.IsNullOrEmpty(log.TeacherNote))
+                                        {
+                                            <div class="text-primary fw-semibold">
+                                                <i class="bi bi-chat-left-quote-fill me-1"></i>Phản hồi GLV: @log.TeacherNote
+                                            </div>
+                                        }
+                                    </td>
+
+                                    <!-- Nút Báo sai sót -->
+                                    <td class="text-end pe-3">
+                                        <div class="btn-group btn-group-sm">
+                                            <button type="button" class="btn btn-outline-danger rounded-pill px-2 py-1"
+                                                    onclick="openDisputeModal('@log.Date.ToString("yyyy-MM-dd")', '@massScope', null, 'Thánh Lễ ngày @log.FormattedDate')">
+                                                <i class="bi bi-flag"></i> Báo sai Lễ
+                                            </button>
+                                            @if (log.HasClassSession)
+                                            {
+                                                <button type="button" class="btn btn-outline-warning text-dark rounded-pill px-2 py-1 ms-1"
+                                                        onclick="openDisputeModal('@log.Date.ToString("yyyy-MM-dd")', 'REGULAR_CLASS', null, 'Giờ Học Giáo Lý ngày @log.FormattedDate')">
+                                                    <i class="bi bi-flag"></i> Báo sai Học
+                                                </button>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr>
+                                <td colspan="5" class="text-center py-4 text-muted">
+                                    Chưa có dữ liệu nhật ký điểm danh trong niên khóa hiện tại.
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    <!-- 5. DANH SÁCH YÊU CẦU BÁO SAI SÓT ĐÃ GỬI (NẾU CÓ) -->
+    @if (Model.SubmittedDisputes.Any())
+    {
+        <div class="card border-0 shadow-sm rounded-4 mb-4">
+            <div class="card-header bg-white py-3 border-bottom">
+                <h6 class="fw-bold text-dark mb-0 @(isMobile ? "small" : "")">
+                    <i class="bi bi-clock-history text-danger me-2"></i>Lịch Sử Yêu Cầu Đính Chính Điểm Danh Của Gia Đình
+                </h6>
+            </div>
+            @if (isMobile)
+            {
+                <!-- GIAO DIỆN MOBILE: DANH SÁCH THẺ YÊU CẦU -->
+                <div class="p-2 bg-light">
+                    @foreach (var d in Model.SubmittedDisputes)
+                    {
+                        <div class="card border-0 shadow-sm rounded-4 mb-2 p-3 bg-white">
+                            <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                                <div>
+                                    <strong class="text-dark">@d.AttendanceDate.ToString("dd/MM/yyyy")</strong>
+                                    <span class="badge bg-light text-secondary border ms-1 small">@d.SessionScopeLabel</span>
+                                </div>
+                                @if (d.Status == "APPROVED")
+                                {
+                                    <span class="badge bg-success rounded-pill px-2 py-1" style="font-size: 0.68rem;">Đã sửa</span>
+                                }
+                                else if (d.Status == "REJECTED")
+                                {
+                                    <span class="badge bg-danger rounded-pill px-2 py-1" style="font-size: 0.68rem;">Từ chối</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-warning text-dark rounded-pill px-2 py-1" style="font-size: 0.68rem;">Chờ duyệt</span>
+                                }
+                            </div>
+                            <div class="small mb-1">
+                                <span class="text-muted">Đề nghị:</span>
+                                <span class="badge bg-secondary">@d.CurrentRecordedStatus</span>
+                                <i class="bi bi-arrow-right mx-1 text-muted"></i>
+                                <span class="badge bg-success">@d.RequestedStatus</span>
+                            </div>
+                            <div class="small text-dark mb-1">
+                                <span class="text-muted">Lý do:</span> @d.Reason
+                            </div>
+                            @if (!string.IsNullOrEmpty(d.TeacherResponseNote))
+                            {
+                                <div class="small p-2 rounded-3 bg-info-subtle text-info-emphasis mt-2">
+                                    <i class="bi bi-chat-dots-fill me-1"></i>GLV: @d.TeacherResponseNote
+                                </div>
+                            }
+                            <div class="text-muted text-end mt-2" style="font-size: 0.7rem;">
+                                Gửi: @VietnamTimeHelper.ToVietnamTime(DateTime.SpecifyKind(d.CreatedAt, DateTimeKind.Utc)).ToString("dd/MM/yyyy HH:mm")
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <!-- GIAO DIỆN DESKTOP: BẢNG LỊCH SỬ KHIẾU NẠI -->
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">Ngày Báo</th>
+                                <th>Buổi Cần Sửa</th>
+                                <th>Đề Nghị</th>
+                                <th>Lý Do Phụ Huynh Gửi</th>
+                                <th>Trạng Thái</th>
+                                <th class="pe-3">Phản Hồi Của GLV</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var d in Model.SubmittedDisputes)
+                            {
+                                <tr>
+                                    <td class="ps-3">@VietnamTimeHelper.ToVietnamTime(DateTime.SpecifyKind(d.CreatedAt, DateTimeKind.Utc)).ToString("dd/MM/yyyy HH:mm")</td>
+                                    <td><strong>@d.AttendanceDate.ToString("dd/MM/yyyy")</strong> - @d.SessionScopeLabel</td>
+                                    <td>
+                                        <span class="badge bg-secondary">@d.CurrentRecordedStatus</span>
+                                        <i class="bi bi-arrow-right mx-1"></i>
+                                        <span class="badge bg-success">@d.RequestedStatus</span>
+                                    </td>
+                                    <td>@d.Reason</td>
+                                    <td>
+                                        @if (d.Status == "APPROVED")
+                                        {
+                                            <span class="badge bg-success">Đã chấp nhận &amp; sửa</span>
+                                        }
+                                        else if (d.Status == "REJECTED")
+                                        {
+                                            <span class="badge bg-danger">Từ chối</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-warning text-dark">Đang chờ GLV duyệt</span>
+                                        }
+                                    </td>
+                                    <td class="pe-3">@(d.TeacherResponseNote ?? "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- 6. BẢNG ĐIỂM HỌC KỲ 1, HỌC KỲ 2 & TỔNG KẾT NĂM -->
+    <div class="row g-2 g-md-3">
+        <div class="col-12 col-md-6">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold text-primary mb-0 @(isMobile ? "small" : "")">
+                        <i class="bi bi-journal-text me-2"></i>Bảng Điểm Học Kỳ 1
+                    </h6>
+                    <span class="badge bg-primary rounded-pill px-2 px-md-3 py-1">
+                        ĐTB HK1: @(Model.HK1.SemesterAverage?.ToString("0.00") ?? "--")
+                    </span>
+                </div>
+                <div class="card-body p-3">
+                    @if (Model.HK1.Items.Any())
+                    {
+                        <ul class="list-group list-group-flush small">
+                            @foreach (var item in Model.HK1.Items)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                    <span>@item.DisplayName <small class="text-muted">(HS @item.WeightFactor)</small></span>
+                                    <strong class="fs-6 text-dark">@(item.Score?.ToString("0.0") ?? "--")</strong>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    else
+                    {
+                        <div class="text-muted small text-center py-3">Chưa có cột điểm Học kỳ 1.</div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-md-6">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold text-success mb-0 @(isMobile ? "small" : "")">
+                        <i class="bi bi-journal-check me-2"></i>Bảng Điểm HK2 &amp; Cả Năm
+                    </h6>
+                    <span class="badge bg-success rounded-pill px-2 px-md-3 py-1">
+                        ĐTB HK2: @(Model.HK2.SemesterAverage?.ToString("0.00") ?? "--") | Cả Năm: @(Model.YearAverage?.ToString("0.00") ?? "--") (@Model.OverallRank)
+                    </span>
+                </div>
+                <div class="card-body p-3">
+                    @if (Model.HK2.Items.Any())
+                    {
+                        <ul class="list-group list-group-flush small">
+                            @foreach (var item in Model.HK2.Items)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                    <span>@item.DisplayName <small class="text-muted">(HS @item.WeightFactor)</small></span>
+                                    <strong class="fs-6 text-dark">@(item.Score?.ToString("0.0") ?? "--")</strong>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    else
+                    {
+                        <div class="text-muted small text-center py-3">Chưa có cột điểm Học kỳ 2.</div>
                     }
                 </div>
             </div>
         </div>
     </div>
+</div>
 
-    <!-- GIAO DIỆN MỚI: 3 Ô CHUYÊN CẦN (KHÔNG DÙNG %) + 1 Ô TỔNG KẾT -->
-    <div class="row g-3 mb-4">
-        <!-- Ô 1: THÁNH LỄ CHÚA NHẬT -->
-        <div class="col-xl-3 col-md-6">
-            <div class="card att-card border-0 shadow-sm rounded-4 h-100 border-top border-4 border-success">
-                <div class="card-body p-3 d-flex flex-column justify-content-between">
-                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="bg-success-subtle text-success rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 34px; height: 34px;">
-                                <i class="bi bi-bell-fill"></i>
-                            </span>
-                            <div>
-                                <div class="fw-bold text-dark small text-uppercase">Thánh Lễ Chúa Nhật</div>
-                                <small class="text-muted" style="font-size: 0.75rem;">Tổng số: @Model.TotalSunMassSessions buổi</small>
-                            </div>
-                        </div>
-                        <span class="badge bg-success text-white rounded-pill px-2 py-1">
-                            Đi: @Model.AttendedSunMassCount/@Model.TotalSunMassSessions
-                        </span>
+<!-- MODAL PHÓNG TO MÃ QR THIẾU NHI (TIỆN ĐIỂM DANH TRÊN MOBILE) -->
+@if (!string.IsNullOrEmpty(Model.QrCodeBase64))
+{
+    <div class="modal fade" id="qrZoomModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden text-center">
+                <div class="modal-header bg-primary text-white py-2 px-3">
+                    <h6 class="modal-title fw-bold mb-0">
+                        <i class="bi bi-qr-code-scan me-1"></i>Mã QR Điểm Danh
+                    </h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="badge bg-light text-dark border px-3 py-1 mb-2 font-monospace fs-6">
+                        @Model.StudentCode
                     </div>
-
-                    <!-- 4 Ô chỉ số: Xếp hàng - Có mặt - Trễ - Vắng -->
-                    <div class="row g-2">
-                        <div class="col-3">
-                            <div class="stat-box box-linedup" title="Đi lễ đúng giờ và có xếp hàng">
-                                <div class="stat-num">@Model.SunMassLinedUpCount</div>
-                                <div class="stat-label">Xếp hàng</div>
-                            </div>
-                        </div>
-                        <div class="col-3">
-                            <div class="stat-box box-present" title="Có mặt dự lễ">
-                                <div class="stat-num">@Model.SunMassPresentCount</div>
-                                <div class="stat-label">Có mặt</div>
-                            </div>
-                        </div>
-                        <div class="col-3">
-                            <div class="stat-box box-late" title="Đi lễ trễ">
-                                <div class="stat-num">@Model.SunMassLateCount</div>
-                                <div class="stat-label">Đi trễ</div>
-                            </div>
-                        </div>
-                        <div class="col-3">
-                            <div class="stat-box box-absent" title="Vắng lễ Chúa Nhật">
-                                <div class="stat-num">@Model.SunMassAbsentCount</div>
-                                <div class="stat-label">Vắng</div>
-                            </div>
-                        </div>
+                    <h6 class="fw-bold text-dark mb-3">@Model.ChristianName @Model.FullName</h6>
+                    <div class="p-3 bg-white rounded-3 border d-inline-block shadow-sm mb-2">
+                        <img src="@Model.QrCodeBase64" alt="QR Code" class="img-fluid" style="width: 200px; height: 200px;" />
+                    </div>
+                    <div class="small text-muted mt-2">
+                        <i class="bi bi-brightness-high text-warning me-1"></i>Xuất trình mã này cho Huynh trưởng / GLV quét khi vào cổng
                     </div>
                 </div>
-            </div>
-        </div>
-
-        <!-- Ô 2: THÁNH LỄ THỨ NĂM -->
-        <div class="col-xl-3 col-md-6">
-            <div class="card att-card border-0 shadow-sm rounded-4 h-100 border-top border-4 border-info">
-                <div class="card-body p-3 d-flex flex-column justify-content-between">
-                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="bg-info-subtle text-info-emphasis rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 34px; height: 34px;">
-                                <i class="bi bi-calendar2-heart-fill"></i>
-                            </span>
-                            <div>
-                                <div class="fw-bold text-dark small text-uppercase">Thánh Lễ Thứ Năm</div>
-                                <small class="text-muted" style="font-size: 0.75rem;">Tổng số: @Model.TotalThuMassSessions buổi</small>
-                            </div>
-                        </div>
-                        <span class="badge bg-info text-dark rounded-pill px-2 py-1 fw-bold">
-                            Đi: @Model.AttendedThuMassCount/@Model.TotalThuMassSessions
-                        </span>
-                    </div>
-
-                    <!-- 2 Ô chỉ số: Có mặt - Vắng -->
-                    <div class="row g-2">
-                        <div class="col-6">
-                            <div class="stat-box box-present">
-                                <div class="stat-num">@Model.AttendedThuMassCount</div>
-                                <div class="stat-label">Có mặt dự lễ</div>
-                            </div>
-                        </div>
-                        <div class="col-6">
-                            <div class="stat-box box-absent">
-                                <div class="stat-num">@Model.ThuMassAbsentCount</div>
-                                <div class="stat-label">Vắng lễ</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Ô 3: HỌC GIÁO LÝ CHÚA NHẬT -->
-        <div class="col-xl-3 col-md-6">
-            <div class="card att-card border-0 shadow-sm rounded-4 h-100 border-top border-4 border-primary">
-                <div class="card-body p-3 d-flex flex-column justify-content-between">
-                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="bg-primary-subtle text-primary rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 34px; height: 34px;">
-                                <i class="bi bi-book-half"></i>
-                            </span>
-                            <div>
-                                <div class="fw-bold text-dark small text-uppercase">Học Giáo Lý CN</div>
-                                <small class="text-muted" style="font-size: 0.75rem;">Tổng số: @Model.TotalClassSessions buổi</small>
-                            </div>
-                        </div>
-                        <span class="badge bg-primary text-white rounded-pill px-2 py-1">
-                            Học: @Model.AttendedClassCount/@Model.TotalClassSessions
-                        </span>
-                    </div>
-
-                    <!-- 3 Ô chỉ số: Đúng giờ - Đi trễ - Vắng -->
-                    <div class="row g-2">
-                        <div class="col-4">
-                            <div class="stat-box box-present">
-                                <div class="stat-num">@classPresentOnTime</div>
-                                <div class="stat-label">Đúng giờ</div>
-                            </div>
-                        </div>
-                        <div class="col-4">
-                            <div class="stat-box box-late">
-                                <div class="stat-num">@Model.ClassLateCount</div>
-                                <div class="stat-label">Đi trễ</div>
-                            </div>
-                        </div>
-                        <div class="col-4">
-                            <div class="stat-box box-absent">
-                                <div class="stat-num">@Model.ClassAbsentCount</div>
-                                <div class="stat-label">Vắng học</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Ô 4: TỔNG KẾT CẢ NĂM -->
-        <div class="col-xl-3 col-md-6">
-            <div class="card att-card border-0 shadow-sm rounded-4 h-100 bg-warning-subtle border-top border-4 border-warning">
-                <div class="card-body text-center p-3 d-flex flex-column justify-content-between">
-                    <div class="text-dark small fw-bold text-uppercase">
-                        <i class="bi bi-award-fill me-1 text-warning-emphasis"></i>Tổng Kết Cả Năm
-                    </div>
-                    <div class="my-1">
-                        <div class="fw-bold text-dark" style="font-size: 2rem; line-height: 1.1;">
-                            @(Model.YearAverage.HasValue? Model.YearAverage.Value.ToString("0.00") : "--")
-                        </div>
-                        <span class="badge bg-dark px-3 py-1 rounded-pill mt-1">@Model.OverallRank</span>
-                    </div>
-                    <div class="pt-2 border-top border-warning-subtle small">
-                        <span class="badge bg-secondary-subtle text-secondary border rounded-pill px-2">
-                            Xét Bí Tích: Chưa xét
-                        </span>
-                    </div>
+                <div class="modal-footer bg-light py-2">
+                    <button type="button" class="btn btn-secondary btn-sm rounded-pill w-100" data-bs-dismiss="modal">Đóng</button>
                 </div>
             </div>
         </div>
     </div>
+}
 
-    <!-- Bảng điểm Học kỳ 1 & Học kỳ 2 -->
-    <div class="row g-4">
-        @foreach (var sem in new[] { Model.HK1, Model.HK2 })
-        {
-            <div class="col-md-6">
-                <div class="card border-0 shadow-sm rounded-4 h-100">
-                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-bottom">
-                        <h6 class="fw-bold mb-0 text-primary">
-                            <i class="bi bi-journal-check me-1"></i>BẢNG ĐIỂM HỌC KỲ @sem.Semester
-                        </h6>
-                        <span class="badge bg-primary-subtle text-primary px-3 py-1">
-                            ĐTB HK@(sem.Semester): @(sem.SemesterAverage.HasValue? sem.SemesterAverage.Value.ToString("0.00") : "--") (@sem.Rank)
-                        </span>
+<!-- MODAL BÁO SAI SÓT ĐIỂM DANH (FEAT-P4-05) -->
+<div class="modal fade" id="disputeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow rounded-4">
+            <div class="modal-header bg-danger text-white">
+                <h6 class="modal-title fw-bold">
+                    <i class="bi bi-flag-fill me-2"></i>Gửi Yêu Cầu Đính Chính Điểm Danh
+                </h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-light border small mb-3" id="disputeTargetLabel"></div>
+                <input type="hidden" id="dispCampaignId" value="" />
+                <input type="text" id="dispWebsiteUrlHoneypot" name="WebsiteUrlHoneypot" value="" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none" />
+
+                <div class="row g-2 mb-3">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label small fw-bold">Ngày điểm danh cần sửa <span class="text-danger">*</span></label>
+                        <input type="date" id="dispDateIso" class="form-control form-control-sm" required />
                     </div>
-                    <div class="card-body p-0">
-                        <table class="table table-hover align-middle mb-0">
-                            <thead class="table-light small">
-                                <tr>
-                                    <th class="ps-3">Cột Điểm</th>
-                                    <th class="text-center">Hệ Số</th>
-                                    <th class="text-end pe-3">Điểm Số</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @if (sem.Items.Any())
-                                {
-                                    @foreach (var item in sem.Items)
-                                    {
-                                        <tr>
-                                            <td class="ps-3">@item.DisplayName</td>
-                                            <td class="text-center">
-                                                <span class="badge bg-light text-dark border">x@(item.WeightFactor)</span>
-                                            </td>
-                                            <td class="text-end pe-3 fw-bold text-primary">
-                                                @(item.Score.HasValue? item.Score.Value.ToString("0.0") : "--")
-                                            </td>
-                                        </tr>
-                                    }
-                                }
-                                else
-                                {
-                                    <tr>
-                                        <td colspan="3" class="text-center py-4 text-muted small">
-                                            Chưa có cấu hình cột điểm cho Học kỳ @sem.Semester.
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label small fw-bold">Buổi sinh hoạt <span class="text-danger">*</span></label>
+                        <select id="dispSessionScope" class="form-select form-select-sm">
+                            <option value="REGULAR_MASS_SUN">Thánh Lễ Chúa Nhật</option>
+                            <option value="REGULAR_CLASS">Giờ Học Giáo Lý CN</option>
+                            <option value="REGULAR_MASS_THU">Thánh Lễ Thứ Năm</option>
+                            <option value="CAMPAIGN_MASS">Lễ Chiến Dịch 1 Tháng</option>
+                        </select>
                     </div>
                 </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Đề nghị cập nhật thành trạng thái <span class="text-danger">*</span></label>
+                    <select id="dispRequestedStatus" class="form-select form-select-sm fw-semibold text-success">
+                        <option value="PRESENT">✔ Có mặt đúng giờ</option>
+                        <option value="LINED_UP">★ Có xếp hàng đầu giờ lễ</option>
+                        <option value="LATE">⏰ Đi trễ (Có tham dự)</option>
+                        <option value="ABSENT_PERMITTED">P Vắng có phép</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Lý do / Minh chứng gửi Giáo lý viên <span class="text-danger">*</span></label>
+                    <textarea id="dispReason" class="form-control form-control-sm" rows="3"
+                              placeholder="VD: Hôm đó bé có đi lễ và ngồi hàng ghế lớp nhưng quên mang thẻ QR..." required></textarea>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-bold">Nhập 4 số cuối SĐT Phụ huynh (@Model.MaskedParentPhone) để xác nhận <span class="text-danger">*</span></label>
+                    <input type="password" inputmode="numeric" maxlength="4" id="dispPhoneLast4"
+                           class="form-control form-control-sm text-center fw-bold" style="letter-spacing: 5px;" placeholder="••••" required />
+                </div>
             </div>
-        }
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Hủy</button>
+                <button type="button" id="btnSubmitDispute" class="btn btn-danger btn-sm rounded-pill px-4 fw-bold touch-target-44" onclick="submitParentDispute()">
+                    <i class="bi bi-send-check me-1"></i> Gửi Yêu Cầu Cho GLV
+                </button>
+            </div>
+        </div>
     </div>
 </div>
 
-<!-- Modal Xin Phép Nghỉ Trực Tuyến -->
-<div class="modal fade" id="absenceModal" tabindex="-1">
+<!-- MODAL NỘP ĐƠN XIN NGHỈ PHÉP TRỰC TUYẾN -->
+<div class="modal fade" id="absenceRequestModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content rounded-4 border-0 shadow">
-            <div class="modal-header border-0">
-                <h5 class="modal-title fw-bold">
-                    <i class="bi bi-envelope-paper text-danger me-2"></i>Đơn Xin Phép Nghỉ Học / Nghỉ Lễ
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        <div class="modal-content border-0 shadow rounded-4">
+            <div class="modal-header bg-primary text-white">
+                <h6 class="modal-title fw-bold"><i class="bi bi-envelope-paper me-2"></i>Nộp Đơn Xin Phép Nghỉ Học / Nghỉ Lễ</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body">
+            <div class="modal-body p-4">
+                <input type="text" id="absWebsiteUrlHoneypot" name="WebsiteUrlHoneypot" value="" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none" />
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Ngày xin nghỉ (*)</label>
-                    <input type="date" id="absDate" class="form-control" value="@DateTime.Today.ToString("yyyy-MM-dd")" />
+                    <label class="form-label small fw-bold">Ngày xin nghỉ (*)</label>
+                    <input type="date" id="absDate" class="form-control" value="@VietnamTimeHelper.Today.ToString("yyyy-MM-dd")" required />
                 </div>
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Buổi xin nghỉ</label>
-                    <select id="absSession" class="form-select">
-                        <option value="ALL">Cả Thánh Lễ & Giờ Học Giáo Lý</option>
-                        <option value="MASS">Chỉ xin nghỉ Thánh Lễ (Thứ 5 / Chúa Nhật)</option>
+                    <label class="form-label small fw-bold">Buổi xin nghỉ (*)</label>
+                    <select id="absSessionType" class="form-select">
+                        <option value="ALL">Cả Thánh Lễ &amp; Giờ Học Giáo Lý</option>
+                        <option value="MASS">Chỉ xin nghỉ Thánh Lễ</option>
                         <option value="CLASS">Chỉ xin nghỉ Giờ Học Giáo Lý</option>
                     </select>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Số điện thoại Phụ huynh xác nhận (*)</label>
-                    <!-- SEC-07 FIX: Không gán value="@Model. ParentPhone", chỉ hiển thị SĐT đã che ở placeholder -->
-                    <input type="tel" id="absPhone" class="form-control"
-                           placeholder="Nhập đầy đủ SĐT (@Model.MaskedParentPhone) để xác nhận..." required />
-                    <small class="text-muted">Vui lòng nhập đầy đủ số điện thoại đã đăng ký với Giáo xứ để xác thực đơn xin phép.</small>
+                    <label class="form-label small fw-bold">Số điện thoại Phụ huynh xác nhận (*)</label>
+                    <input type="tel" id="absPhone" class="form-control" placeholder="Nhập đầy đủ SĐT (@Model.MaskedParentPhone) để xác nhận..." required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Lý do xin phép nghỉ (*)</label>
+                    <textarea id="absReason" class="form-control" rows="3" placeholder="Nhập lý do xin nghỉ..." required maxlength="500"></textarea>
                 </div>
                 <div class="mb-2">
-                    <label class="form-label fw-semibold">Lý do xin phép nghỉ (*)</label>
-                    <textarea id="absReason" class="form-control" rows="3" placeholder="VD: Em bị sốt / Gia đình có việc bận..."></textarea>
+                    <label for="absAttachment" class="form-label small fw-bold">
+                        <i class="bi bi-paperclip me-1"></i>Giấy khám bệnh / Đơn xin phép đính kèm (Tùy chọn)
+                    </label>
+                    <input type="file" id="absAttachment" class="form-control form-control-sm" accept="image/*,.pdf" />
+                    <div class="form-text small">Hỗ trợ ảnh (.jpg, .png, .webp) hoặc .pdf, tối đa 10 MB.</div>
                 </div>
             </div>
-            <div class="modal-footer border-0">
-                <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Đóng</button>
-                <button type="button" class="btn btn-danger rounded-pill px-4 fw-bold" onclick="submitAbsence()">Gửi Đơn Xin Phép</button>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary btn-sm rounded-pill px-3" data-bs-dismiss="modal">Đóng</button>
+                <button type="button" id="btnSubmitAbsence" class="btn btn-primary btn-sm rounded-pill px-4 fw-bold touch-target-44" onclick="submitOnlineAbsence()">Gửi Đơn Xin Phép</button>
             </div>
         </div>
     </div>
 </div>
 
+@functions {
+    public static Microsoft.AspNetCore.Html.IHtmlContent RenderLookupStatusBadge(string status, string? checkInTime)
+    {
+        var timeNote = !string.IsNullOrEmpty(checkInTime) ? $" ({checkInTime})" : "";
+        return status switch
+        {
+            "LINED_UP" => new Microsoft.AspNetCore.Html.HtmlString($"<span class='badge' style='background:#f3e8ff;color:#7e22ce;border:1px solid #d8b4fe;'>★ Xếp hàng{timeNote}</span>"),
+            "PRESENT" => new Microsoft.AspNetCore.Html.HtmlString($"<span class='badge bg-success-subtle text-success border border-success-subtle'>✔ Có mặt{timeNote}</span>"),
+            "LATE" => new Microsoft.AspNetCore.Html.HtmlString($"<span class='badge bg-warning-subtle text-dark border border-warning-subtle'>⏰ Đi trễ{timeNote}</span>"),
+            "ABSENT_PERMITTED" or "EXCUSED" => new Microsoft.AspNetCore.Html.HtmlString("<span class='badge bg-info-subtle text-info-emphasis border border-info-subtle'>P Vắng có phép</span>"),
+            _ => new Microsoft.AspNetCore.Html.HtmlString("<span class='badge bg-danger-subtle text-danger border border-danger-subtle'>✘ Vắng không phép</span>")
+        };
+    }
+}
+
 @section Scripts {
     <script>
-        async function submitAbsence() {
-            const phone = document.getElementById('absPhone').value.trim();
-            const reason = document.getElementById('absReason').value.trim();
-            if (!phone) {
-                alert('Vui lòng nhập số điện thoại Phụ huynh đã đăng ký để xác thực!');
-                return;
-            }
-            if (!reason) {
-                alert('Vui lòng nhập lý do xin phép nghỉ!');
-                return;
-            }
-            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-            const payload = {
-                studentCode: '@Model.StudentCode',
-                dateOfBirth: '@Model.DateOfBirth.ToString("yyyy-MM-dd")',
-                absenceDate: document.getElementById('absDate').value,
-                sessionType: document.getElementById('absSession').value,
-                parentPhone: document.getElementById('absPhone').value.trim(),
-                reason: reason
-            };
+        function getCsrfToken() {
+            return document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+        }
 
-            const res = await fetch('/Absence/SubmitRequest', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': token
-                },
-                body: JSON.stringify(payload)
+        function filterDayLogs(mode, btn) {
+            btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+
+            document.querySelectorAll('.day-log-row').forEach(row => {
+                const hasIssue = row.getAttribute('data-has-issue') === 'true';
+                if (mode === 'ALL' || (mode === 'ABSENT_OR_LATE' && hasIssue)) {
+                    row.style.display = '';
+                } else {
+                    row.style.display = 'none';
+                }
             });
-            const data = await res.json();
-            alert(data.message);
-            if (data.success) {
-                bootstrap.Modal.getInstance(document.getElementById('absenceModal')).hide();
+        }
+
+        function showQrModal() {
+            const el = document.getElementById('qrZoomModal');
+            if (el) {
+                bootstrap.Modal.getOrCreateInstance(el).show();
+            }
+        }
+
+        const lookupStudentDisplayName = @Json.Serialize((Model.ChristianName + " " + Model.FullName).Trim());
+        const lookupStudentCode = @Json.Serialize(Model.StudentCode);
+        const lookupStudentDobIso = @Json.Serialize(Model.DateOfBirth.ToString("yyyy-MM-dd"));
+
+        function openDisputeModal(dateIso, scope, campaignId, labelText) {
+            document.getElementById('dispDateIso').value = dateIso;
+            document.getElementById('dispSessionScope').value = scope;
+            document.getElementById('dispCampaignId').value = campaignId || '';
+            document.getElementById('dispReason').value = '';
+            document.getElementById('dispPhoneLast4').value = '';
+            document.getElementById('disputeTargetLabel').textContent =
+                `Thiếu nhi: ${lookupStudentDisplayName} (${lookupStudentCode}) — Mục cần đính chính: ${labelText}`;
+
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('disputeModal')).show();
+        }
+
+        async function submitParentDispute() {
+            const dateIso = document.getElementById('dispDateIso').value;
+            const scope = document.getElementById('dispSessionScope').value;
+            const campIdVal = document.getElementById('dispCampaignId').value;
+            const reqStatus = document.getElementById('dispRequestedStatus').value;
+            const reason = document.getElementById('dispReason').value.trim();
+            const phoneLast4 = document.getElementById('dispPhoneLast4').value.trim();
+            const honeypot = document.getElementById('dispWebsiteUrlHoneypot')?.value || '';
+
+            if (!dateIso || !reason || phoneLast4.length !== 4) {
+                alert('Vui lòng nhập đầy đủ lý do báo sai sót và đúng 4 chữ số cuối SĐT Phụ huynh!');
+                return;
+            }
+
+            const btn = document.getElementById('btnSubmitDispute');
+            btn.disabled = true;
+
+            try {
+                const res = await fetch('/TraCuu/SubmitDispute', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    },
+                    body: JSON.stringify({
+                        studentCode: lookupStudentCode,
+                        dateOfBirth: lookupStudentDobIso,
+                        phoneLast4Digits: phoneLast4,
+                        attendanceDateIso: dateIso,
+                        sessionScope: scope,
+                        campaignId: campIdVal ? parseInt(campIdVal) : null,
+                        requestedStatus: reqStatus,
+                        reason: reason,
+                        websiteUrlHoneypot: honeypot
+                    })
+                });
+
+                const data = await res.json();
+                alert(data.message || 'Đã xử lý yêu cầu.');
+                if (res.ok && data.success) {
+                    bootstrap.Modal.getInstance(document.getElementById('disputeModal')).hide();
+                }
+            } catch (err) {
+                alert('Lỗi kết nối máy chủ: ' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function submitOnlineAbsence() {
+            const absDate = document.getElementById('absDate').value;
+            const sessionType = document.getElementById('absSessionType').value;
+            const parentPhone = document.getElementById('absPhone').value.trim();
+            const reason = document.getElementById('absReason').value.trim();
+            const attachmentInput = document.getElementById('absAttachment');
+            const submitBtn = document.getElementById('btnSubmitAbsence');
+
+            if (!absDate || !parentPhone || !reason) {
+                alert('Vui lòng điền đầy đủ SĐT Phụ huynh và lý do xin nghỉ!');
+                return;
+            }
+
+            const attachmentFile = attachmentInput && attachmentInput.files && attachmentInput.files.length > 0
+                ? attachmentInput.files[0]
+                : null;
+
+            const maxAttachmentBytes = 10 * 1024 * 1024;
+            if (attachmentFile && attachmentFile.size > maxAttachmentBytes) {
+                alert('Tệp đính kèm vượt quá dung lượng tối đa 10 MB. Vui lòng chọn tệp nhỏ hơn.');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('studentCode', lookupStudentCode);
+            formData.append('dateOfBirth', lookupStudentDobIso);
+            formData.append('absenceDate', absDate);
+            formData.append('sessionType', sessionType);
+            formData.append('parentPhone', parentPhone);
+            formData.append('reason', reason);
+            formData.append('websiteUrlHoneypot', document.getElementById('absWebsiteUrlHoneypot')?.value || '');
+            if (attachmentFile) {
+                formData.append('attachmentFile', attachmentFile);
+            }
+
+            const origText = submitBtn ? submitBtn.innerHTML : '';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang gửi...';
+            }
+
+            try {
+                const res = await fetch('/Absence/SubmitRequestWithFile', {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    },
+                    body: formData
+                });
+
+                let data = null;
+                try {
+                    data = await res.json();
+                } catch {
+                    data = null;
+                }
+
+                if (data && data.message) {
+                    alert(data.message);
+                } else if (!res.ok) {
+                    alert(`Không thể gửi đơn xin phép (mã lỗi ${res.status}). Vui lòng thử lại.`);
+                }
+
+                if (res.ok && data && data.success) {
+                    document.getElementById('absReason').value = '';
+                    if (attachmentInput) attachmentInput.value = '';
+                    const modalEl = document.getElementById('absenceRequestModal');
+                    if (modalEl) {
+                        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                    }
+                }
+            } catch (err) {
+                alert('Lỗi kết nối máy chủ: ' + err.message);
+            } finally {
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = origText;
+                }
             }
         }
     </script>

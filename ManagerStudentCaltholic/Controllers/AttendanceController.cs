@@ -1,6 +1,6 @@
-﻿using ClosedXML.Excel;
-using DocumentFormat.OpenXml.InkML;
+using ClosedXML.Excel;
 using ManagerStudentCaltholic.Data;
+using ManagerStudentCaltholic.Extensions;
 using ManagerStudentCaltholic.Interface.Services;
 using ManagerStudentCaltholic.Models.DTOs;
 using ManagerStudentCaltholic.Models.Entities;
@@ -8,6 +8,7 @@ using ManagerStudentCaltholic.Models.ViewModels;
 using ManagerStudentCaltholic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
@@ -17,15 +18,52 @@ namespace ManagerStudentCaltholic.Controllers
     public class AttendanceController : Controller
     {
         private readonly ParishDbContext _context;
-        private readonly ILogger<AttendanceController> _logger; 
+        private readonly ILogger<AttendanceController> _logger;
         private readonly IRedisAttendanceService _redisAttendance;
+        private readonly IAttendanceDisputeService _disputeService;
+        private readonly ICacheService _cache;
 
-        public AttendanceController(ParishDbContext context, ILogger<AttendanceController> logger
-            , IRedisAttendanceService redisAttendance)
+        private static readonly TimeSpan CurrentYearCacheTtl = TimeSpan.FromHours(12);
+        private static readonly TimeSpan MetadataCacheTtl = TimeSpan.FromMinutes(2);
+
+        private long CurrentUserId =>
+            long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : 0;
+
+        private bool IsLeadership =>
+            User.IsInRole(UserRole.Admin) ||
+            User.IsInRole(UserRole.SpiritualDirector) ||
+            User.IsInRole(UserRole.ExecutiveBoard);
+
+        private string CurrentOperatorName
+        {
+            get
+            {
+                var fullName = User.FindFirst("FullName")?.Value;
+                var username = User.Identity?.Name;
+                if (!string.IsNullOrWhiteSpace(fullName) && !string.IsNullOrWhiteSpace(username))
+                {
+                    return $"{fullName} ({username})";
+                }
+                return !string.IsNullOrWhiteSpace(fullName)
+                    ? fullName
+                    : (!string.IsNullOrWhiteSpace(username) ? username : "GLV");
+            }
+        }
+
+        private string? CurrentClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();
+
+        public AttendanceController(
+            ParishDbContext context,
+            ILogger<AttendanceController> logger,
+            IRedisAttendanceService redisAttendance,
+            IAttendanceDisputeService disputeService,
+            ICacheService cache)
         {
             _context = context;
             _logger = logger;
             _redisAttendance = redisAttendance;
+            _disputeService = disputeService;
+            _cache = cache;
         }
 
         /// <summary>
@@ -37,118 +75,49 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpGet]
         public async Task<IActionResult> Index(int? classId, DateTime? date)
         {
-            var inputDate = date ?? DateTime.Today;
-            var targetDate = DateTime.SpecifyKind(inputDate.Date, DateTimeKind.Utc);
+            var inputDate = date ?? VietnamTimeHelper.Today;
+            var targetDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(inputDate);
 
-            // Lấy niên khóa đang chạy
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            // Lấy niên khóa đang chạy (ưu tiên Redis Cache)
+            var currentYear = await GetCurrentAcademicYearAsync();
             var yearId = currentYear?.Id ?? 0;
 
             // 1. Khởi tạo truy vấn danh sách lớp của niên khóa
-            var classesQuery = _context.Classes
-                .Where(c => c.AcademicYearId == yearId);
-
-            // BƯỚC 4: BỘ LỌC PHẠM VI DÀNH CHO TRƯỞNG KHỐI (BRANCH HEAD)
-            string? managedGrade = null;
-            if (User.IsInRole(UserRole.BranchHead))
-            {
-                managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                if (string.IsNullOrWhiteSpace(managedGrade))
-                {
-                    // SEC-08 FIX: Trưởng khối chưa được phân công khối nào thì không trả về dữ liệu toàn trường
-                    classesQuery = classesQuery.Where(_ => false);
-                }
-                else
-                {
-                    classesQuery = classesQuery.Where(c => c.GradeLevel == managedGrade);
-                }
-            }
-
-            var classes = await classesQuery
-                .OrderBy(c => c.GradeLevel).ThenBy(c => c.Name)
-                .AsNoTracking()
-                .ToListAsync();
+            // P2-SEC-01 FIX: Chỉ lấy các lớp nằm trong phạm vi phân quyền của người dùng (kể cả Teacher)
+            var classes = await GetAuthorizedClassesAsync(yearId);
 
             ViewBag.Classes = classes;
             ViewBag.SelectedDate = targetDate.ToString("yyyy-MM-dd");
 
             if (!classes.Any())
             {
-                TempData["ErrorMessage"] = User.IsInRole(UserRole.BranchHead)
-                    ? $"Không tìm thấy lớp học nào thuộc khối {managedGrade} trong niên khóa hiện tại."
-                    : "Chưa có lớp học nào được tạo trong niên khóa hiện tại.";
+                TempData["ErrorMessage"] = "Bạn chưa được phân công phụ trách lớp học nào trong niên khóa hiện tại.";
                 return View(new ClassAttendanceSheetViewModel { AttendanceDate = targetDate });
             }
 
-            // 2. Chặn truy cập chéo khối nếu người dùng tự ý truyền classId qua Query String
-            if (classId.HasValue && User.IsInRole(UserRole.BranchHead) && !string.IsNullOrEmpty(managedGrade))
+            // Chặn truy cập chéo lớp nếu tự truyền classId qua URL
+            if (classId.HasValue && !classes.Any(c => c.Id == classId.Value))
             {
-                var requestedClass = await _context.Classes.FindAsync(classId.Value);
-                if (requestedClass != null && !string.Equals(requestedClass.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Forbid(); // Trả về 403 Forbidden nếu cố tình xem sổ lớp khối khác
-                }
+                return Forbid();
             }
 
             var selectedClassId = classId ?? classes.First().Id;
-            var targetClass = classes.FirstOrDefault(c => c.Id == selectedClassId) ?? classes.First();
+            var targetClass = classes.First(c => c.Id == selectedClassId);
             ViewBag.SelectedClassId = targetClass.Id;
 
-            // Lấy danh sách học sinh thuộc lớp
             var viewModel = await _redisAttendance.GetOrLoadClassSheetAsync(targetClass.Id, targetDate);
             ViewBag.SessionContext = await _redisAttendance.GetOrLoadSessionContextAsync(targetClass.Id, targetDate);
+            ViewBag.PendingDisputesCount = await _disputeService.GetPendingDisputeCountForClassAsync(targetClass.Id);
             return View(viewModel);
-
-            //var enrollmentIds = enrollments.Select(e => e.Id).ToList();
-
-            //// Nạp thông tin điểm danh trong ngày đã có trong CSDL
-            //var attendances = await _context.Attendances
-            //    .Where(a => enrollmentIds.Contains(a.EnrollmentId) && a.AttendanceDate == targetDate)
-            //    .AsNoTracking()
-            //    .ToDictionaryAsync(a => a.EnrollmentId);
-
-            //var studentRows = enrollments.Select(e =>
-            //{
-            //    attendances.TryGetValue(e.Id, out var att);
-            //    return new StudentAttendanceRowItem
-            //    {
-            //        EnrollmentId = e.Id,
-            //        StudentId = e.StudentId,
-            //        StudentCode = e.Student.StudentCode,
-            //        ChristianName = e.Student.ChristianName,
-            //        FullName = $"{e.Student.FirstName} {e.Student.LastName}".Trim(),
-            //        Gender = e.Student.Gender,
-            //        AttendedMass = att?.AttendedMass ?? false,
-            //        MassStatus = att?.MassStatus ?? AttendanceStatus.AbsentUnpermitted,
-            //        MassCheckInTime = att?.MassCheckInTime,
-            //        ClassAttended = att?.ClassAttended ?? false,
-            //        ClassStatus = att?.ClassStatus ?? AttendanceStatus.AbsentUnpermitted,
-            //        ClassCheckInTime = att?.ClassCheckInTime,
-            //        IsMakeUp = att?.IsMakeUp ?? false,
-            //        Note = att?.Note
-            //    };
-            //}).ToList();
-
-            //var viewModel = new ClassAttendanceSheetViewModel
-            //{
-            //    ClassId = targetClass.Id,
-            //    ClassName = targetClass.Name,
-            //    GradeLevel = targetClass.GradeLevel,
-            //    AttendanceDate = targetDate,
-            //    Students = studentRows
-            //};
-
-            //return View(viewModel);
         }
 
 
         /// <summary>
-        /// 2. POST: /Attendance/SaveBatch (TASK-403)
+        /// 2. POST: /Attendance/SaveBatch (P2-LOG-16 / TASK-INF-08: Lưu Redis + Flush riêng đúng lớp này xuống PostgreSQL)
         /// </summary>
-        /// <param name="request"></param>
-        /// <returns></returns>
         [HttpPost]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting(SecurityExtensions.PolicyQrAttendance)]
         public async Task<IActionResult> SaveBatch([FromBody] AttendanceBatchSubmitDto request)
         {
             if (request == null || !request.Items.Any())
@@ -156,29 +125,126 @@ namespace ManagerStudentCaltholic.Controllers
                 return Json(new { success = false, message = "Không có dữ liệu điểm danh nào được gửi lên." });
             }
 
-            // Kiểm tra chống IDOR theo khối nếu là Trưởng khối (BranchHead)
-            if (User.IsInRole(UserRole.BranchHead))
+            if (!await CanAccessClassAsync(request.ClassId))
             {
-                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                var targetClass = await _context.Classes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == request.ClassId);
-                if (targetClass == null || string.IsNullOrWhiteSpace(managedGrade) ||
-                    !string.Equals(targetClass.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase))
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền điểm danh cho lớp này." });
+            }
+
+            // SEC-APP-02: Chặn tài khoản có LinkedStudentId tự điểm danh chính mình trong lô điểm danh
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
+            if (linkedStudentId.HasValue && linkedStudentId.Value > 0)
+            {
+                var submittedEnrollmentIds = request.Items.Select(i => i.EnrollmentId).Distinct().ToList();
+                bool containsSelf = await _context.Enrollments
+                    .AsNoTracking()
+                    .AnyAsync(e => submittedEnrollmentIds.Contains(e.Id) && e.StudentId == linkedStudentId.Value);
+
+                if (containsSelf)
                 {
-                    return Forbid();
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "Bạn không thể tự điểm danh cho chính hồ sơ thiếu nhi của mình."
+                    });
                 }
             }
 
             try
             {
+                request.AttendanceDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(request.AttendanceDate);
+                request.ModifiedBy = CurrentOperatorName;
+                request.IpAddress = CurrentClientIp;
+
+                // 1. Lưu cập nhật lên bộ nhớ đệm Redis
                 var (success, message) = await _redisAttendance.SaveBatchToRedisAsync(request);
+                if (success)
+                {
+                    // 2. Đồng bộ tức thì (Write-Through) chỉ đúng lớp vừa lưu xuống PostgreSQL (không chặn các lớp khác đang quét QR)
+                    await _redisAttendance.FlushClassToDatabaseAsync(request.ClassId, request.AttendanceDate);
+                }
+
                 return Json(new { success, message });
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lỗi khi lưu điểm danh qua Redis cho Lớp ID: {ClassId}", request.ClassId);
+                _logger.LogError(ex, "Lỗi khi lưu điểm danh cho Lớp ID: {ClassId}", request.ClassId);
                 return Json(new { success = false, message = "Đã xảy ra lỗi khi lưu dữ liệu điểm danh." });
             }
         }
+
+        /// <summary>
+        /// 2B. POST: /Attendance/QuickUpdateSingle (Cập nhật tức thì trạng thái đi học / đi lễ & lý do của 1 học sinh)
+        /// </summary>
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting(SecurityExtensions.PolicyQrAttendance)]
+        public async Task<IActionResult> QuickUpdateSingle([FromBody] AttendanceSingleUpdateDto request)
+        {
+            if (request == null || request.EnrollmentId <= 0 || request.ClassId <= 0)
+            {
+                return Json(new { success = false, message = "Dữ liệu cập nhật điểm danh không hợp lệ." });
+            }
+
+            if (!await CanAccessClassAsync(request.ClassId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền điểm danh cho lớp này." });
+            }
+
+            var targetEnrollment = await _context.Enrollments
+                .AsNoTracking()
+                .Where(e => e.Id == request.EnrollmentId)
+                .Select(e => new { e.Id, e.StudentId, e.ClassRoomId })
+                .FirstOrDefaultAsync();
+
+            if (targetEnrollment == null || targetEnrollment.ClassRoomId != request.ClassId)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Học sinh không thuộc lớp được chỉ định." });
+            }
+
+            // SEC-APP-02: Chặn tự điểm danh chính mình
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
+            if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, targetEnrollment.StudentId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    success = false,
+                    message = "Bạn không thể tự điểm danh cho chính hồ sơ thiếu nhi của mình."
+                });
+            }
+
+            try
+            {
+                request.AttendanceDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(request.AttendanceDate);
+                request.ModifiedBy = CurrentOperatorName;
+                request.IpAddress = CurrentClientIp;
+
+                var (success, message, updatedRow) = await _redisAttendance.QuickUpdateSingleAttendanceAsync(request);
+                return Json(new
+                {
+                    success,
+                    message,
+                    data = updatedRow == null ? null : new
+                    {
+                        enrollmentId = updatedRow.EnrollmentId,
+                        studentId = updatedRow.StudentId,
+                        studentCode = updatedRow.StudentCode,
+                        fullName = updatedRow.FullName,
+                        classAttended = updatedRow.ClassAttended,
+                        classStatus = updatedRow.ClassStatus,
+                        attendedMass = updatedRow.AttendedMass,
+                        massStatus = updatedRow.MassStatus,
+                        note = updatedRow.Note
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Lỗi khi cập nhật tức thì điểm danh cho EnrollmentId: {EnrollmentId}, ClassId: {ClassId}",
+                    request.EnrollmentId, request.ClassId);
+                return Json(new { success = false, message = "Đã xảy ra lỗi khi lưu trạng thái điểm danh." });
+            }
+        }
+
         /// <summary>
         /// GET: /Attendance/ScanQr (TASK-406 - Màn hình quét QR)
         /// </summary>
@@ -186,18 +252,22 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpGet]
         public async Task<IActionResult> ScanQr()
         {
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearAsync();
             ViewBag.AcademicYearName = currentYear?.Name ?? "Chưa kích hoạt niên khóa";
+
+            // Mặc định AUTO để tự động nhận diện Thánh Lễ / Giờ học Giáo lý theo đúng khung giờ quét
+            ViewBag.RecommendedSessionMode = "AUTO";
+
             return View();
         }
 
         /// <summary>
-        /// POST: /Attendance/ScanCheckIn (TASK-407 - API Xử lý quét mã)
+        /// POST: /Attendance/ScanCheckIn (TASK-INF-08: Quét QR ưu tiên 100% trên Redis O(1) + Write-Behind theo lô ~5s xuống PostgreSQL,
+        /// tự động Fallback ghi trực tiếp 1 dòng xuống PostgreSQL nếu Redis sự cố; KHÔNG chặn mỗi lượt quét bằng Sync cả lớp).
         /// </summary>
-        /// <param name="request"></param>
-        /// <returns></returns>
         [HttpPost]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting(SecurityExtensions.PolicyQrAttendance)]
         public async Task<IActionResult> ScanCheckIn([FromBody] QrScanRequestDto request)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.StudentCode))
@@ -211,12 +281,20 @@ namespace ManagerStudentCaltholic.Controllers
 
             try
             {
-                var response = await _redisAttendance.ProcessQrCheckInViaRedisAsync(request);
+                request.ModifiedBy = CurrentOperatorName;
+                request.IpAddress = CurrentClientIp;
+
+                var response = await _redisAttendance.ProcessQrCheckInViaRedisAsync(request, User);
+                if (response.IsForbidden)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, response);
+                }
+
                 return Json(response);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lỗi khi xử lý quét mã QR qua Redis cho mã: {Code}", request.StudentCode);
+                _logger.LogError(ex, "Lỗi khi xử lý quét mã QR cho mã: {Code}", request.StudentCode);
                 return Json(new QrScanResponseDto
                 {
                     Success = false,
@@ -226,140 +304,68 @@ namespace ManagerStudentCaltholic.Controllers
             }
         }
 
-
-        #region diem danh bù (TASK-408 & TASK-410)
         /// <summary>
-        /// 1. GET: /Attendance/GetMissedDates?enrollmentId=... (Lấy danh sách các ngày vắng)
+        /// POST: /Attendance/UndoScanCheckIn (TASK-P5-04.3: Hoàn tác lượt quét QR trong vòng 5 giây)
         /// </summary>
-        /// <param name="enrollmentId"></param>
-        /// <returns></returns>
-        [HttpGet]
-        public async Task<IActionResult> GetMissedDates(long enrollmentId)
-        {
-            var missedRecords = await _context.Attendances
-                .Where(a => a.EnrollmentId == enrollmentId && !a.IsMakeUp
-                       && (a.MassStatus == AttendanceStatus.AbsentUnpermitted || a.MassStatus == AttendanceStatus.AbsentPermitted
-                           || a.ClassStatus == AttendanceStatus.AbsentUnpermitted || a.ClassStatus == AttendanceStatus.AbsentPermitted))
-                .OrderByDescending(a => a.AttendanceDate)
-                .AsNoTracking()
-                .Select(a => new MissedDateItemDto
-                {
-                    AttendanceId = a.Id,
-                    MissedDate = a.AttendanceDate,
-                    DayOfWeekName = a.AttendanceDate.ToString("dddd, dd/MM/yyyy"),
-                    MissedMass = a.MassStatus.StartsWith("ABSENT"),
-                    MissedClass = a.ClassStatus.StartsWith("ABSENT"),
-                    Reason = a.Note ?? ""
-                })
-                .ToListAsync();
-
-            return Json(new { success = true, data = missedRecords });
-        }
-
-        /// <summary>
-        /// POST: /Attendance/SubmitMakeUp (TASK-408 & TASK-410: Ghi nhận bù & Ghi Audit Log)
-        /// </summary>
-        /// <param name="dto"></param>
-        /// <returns></returns>
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> SubmitMakeUp([FromBody] MakeUpAttendanceRequestDto dto)
+        [EnableRateLimiting(SecurityExtensions.PolicyQrAttendance)]
+        public async Task<IActionResult> UndoScanCheckIn([FromBody] UndoScanRequestDto request)
         {
-            if (dto == null || dto.EnrollmentId <= 0)
+            if (request == null || request.EnrollmentId <= 0)
             {
-                return Json(new { success = false, message = "Dữ liệu yêu cầu không hợp lệ!" });
+                return Json(new { success = false, message = "Dữ liệu yêu cầu hoàn tác không hợp lệ." });
             }
 
-            var origDate = DateTime.SpecifyKind(dto.OriginalMissedDate.Date, DateTimeKind.Utc);
-            var makeUpDate = DateTime.SpecifyKind(dto.MakeUpDate.Date, DateTimeKind.Utc);
+            var targetEnrollment = await _context.Enrollments
+                .AsNoTracking()
+                .Where(e => e.Id == request.EnrollmentId)
+                .Select(e => new { e.Id, e.StudentId, e.ClassRoomId })
+                .FirstOrDefaultAsync();
 
-            var enrollment = await _context.Enrollments
-                .Include(e => e.Student)
-                .Include(e => e.ClassRoom)
-                .FirstOrDefaultAsync(e => e.Id == dto.EnrollmentId);
-
-            if (enrollment == null)
+            if (targetEnrollment == null)
             {
-                return Json(new { success = false, message = "Không tìm thấy hồ sơ xếp lớp của thiếu nhi!" });
+                return BadRequest(new { success = false, message = "Không tìm thấy hồ sơ thiếu nhi để hoàn tác." });
             }
 
-            var strategy = _context.Database.CreateExecutionStrategy();
+            if (request.ClassId > 0 && request.ClassId != targetEnrollment.ClassRoomId)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Học sinh không thuộc lớp được chỉ định." });
+            }
+
+            request.ClassId = targetEnrollment.ClassRoomId;
+
+            if (!await CanAccessClassAsync(request.ClassId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền hoàn tác điểm danh cho lớp này." });
+            }
+
+            // SEC-APP-02: Chặn tài khoản có LinkedStudentId tự hoàn tác điểm danh của chính mình
+            var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
+            if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, targetEnrollment.StudentId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không thể tự hoàn tác điểm danh cho chính mình." });
+            }
+
             try
             {
-                await strategy.ExecuteAsync(async () =>
+                request.ModifiedBy = CurrentOperatorName;
+                request.IpAddress = CurrentClientIp;
+
+                var (success, message, isForbidden) = await _redisAttendance.UndoScanCheckInAsync(request, User);
+                if (isForbidden)
                 {
-                    await using var transaction = await _context.Database.BeginTransactionAsync();
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message });
+                }
 
-                    // Tìm bản ghi của ngày vắng ban đầu
-                    var origRecord = await _context.Attendances
-                        .FirstOrDefaultAsync(a => a.EnrollmentId == dto.EnrollmentId && a.AttendanceDate == origDate);
-
-                    var oldMassStatus = origRecord?.MassStatus ?? "NONE";
-                    var oldClassStatus = origRecord?.ClassStatus ?? "NONE";
-
-                    if (origRecord == null)
-                    {
-                        origRecord = new Attendance
-                        {
-                            EnrollmentId = dto.EnrollmentId,
-                            AttendanceDate = origDate,
-                            DayOfWeek = origDate.DayOfWeek,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                        _context.Attendances.Add(origRecord);
-                    }
-
-                    // Cập nhật trạng thái ngày vắng thành đã bù
-                    origRecord.IsMakeUp = true;
-                    origRecord.OriginalMissedDate = origDate;
-                    origRecord.Note = $"[Điểm danh bù ngày {makeUpDate:dd/MM/yyyy}]: {dto.Reason}";
-
-                    if (dto.MakeUpMass)
-                    {
-                        origRecord.AttendedMass = true;
-                        origRecord.MassStatus = AttendanceStatus.Present;
-                    }
-
-                    if (dto.MakeUpClass)
-                    {
-                        origRecord.ClassAttended = true;
-                        origRecord.ClassStatus = AttendanceStatus.Present;
-                    }
-
-                    await _context.SaveChangesAsync();
-
-                    // TỰ ĐỘNG GHI AUDIT LOG VÀO BẢNG AttendanceAuditLogs (TASK-410)
-                    var auditLog = new AttendanceAuditLog
-                    {
-                        AttendanceId = origRecord.Id,
-                        ActionType = "MAKE_UP",
-                        OldValues = $"MassStatus: {oldMassStatus}, ClassStatus: {oldClassStatus}",
-                        NewValues = $"MassStatus: {origRecord.MassStatus}, ClassStatus: {origRecord.ClassStatus}, IsMakeUp: true, MakeUpDate: {makeUpDate:yyyy-MM-dd}",
-                        ModifiedBy = User.Identity?.Name ?? "GLV_IN_CHARGE",
-                        Reason = dto.Reason,
-                        IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    _context.AttendanceAuditLogs.Add(auditLog);
-
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                });
-
-                return Json(new
-                {
-                    success = true,
-                    message = $"Đã ghi nhận điểm danh bù thành công cho em {enrollment.Student.ChristianName} {enrollment.Student.FirstName} {enrollment.Student.LastName}!"
-                });
+                return Json(new { success, message });
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lỗi khi xử lý điểm danh bù cho EnrollmentId: {Id}", dto.EnrollmentId);
-                return Json(new { success = false, message = "Lỗi hệ thống: " + ex.Message });
+                _logger.LogError(ex, "Lỗi khi hoàn tác lượt quét QR cho EnrollmentId: {EnrollmentId}", request.EnrollmentId);
+                return Json(new { success = false, message = "Lỗi hệ thống khi hoàn tác lượt quét QR." });
             }
         }
-
-        #endregion
 
         #region Thong ke
         /// <summary>
@@ -371,10 +377,10 @@ namespace ManagerStudentCaltholic.Controllers
         [Authorize(Roles = $"{UserRole.Admin},{UserRole.SpiritualDirector},{UserRole.ExecutiveBoard},{UserRole.BranchHead}")]
         public async Task<IActionResult> Statistics(int? classId)
         {
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
+            var currentYear = await GetCurrentAcademicYearAsync();
             var yearId = currentYear?.Id ?? 0;
 
-            var classesQuery = _context.Classes.Where(c => c.AcademicYearId == yearId);
+            var classesQuery = _context.Classes.AsNoTracking().Where(c => c.AcademicYearId == yearId);
 
             // Lọc theo khối nếu là BranchHead
             if (User.IsInRole(UserRole.BranchHead))
@@ -390,57 +396,100 @@ namespace ManagerStudentCaltholic.Controllers
                     classesQuery = classesQuery.Where(c => c.GradeLevel == managedGrade);
                 }
             }
-            var classes = await classesQuery.OrderBy(c => c.GradeLevel).ThenBy(c => c.Name).AsNoTracking().ToListAsync();
+            var classes = await classesQuery.OrderBy(c => c.GradeLevel).ThenBy(c => c.Name).ToListAsync();
             ViewBag.Classes = classes;
+
+            // Chặn xem chéo / fail-closed khi BranchHead chưa gán khối
+            if (classId.HasValue && !await CanAccessClassAsync(classId.Value))
+            {
+                return Forbid();
+            }
 
             if (!classes.Any())
             {
                 return View(new AttendanceStatisticsViewModel());
             }
 
-            // Chặn xem chéo
-            if (classId.HasValue && User.IsInRole(UserRole.BranchHead))
-            {
-                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                var requestedClass = await _context.Classes.FindAsync(classId.Value);
-                if (requestedClass != null && requestedClass.GradeLevel != managedGrade)
-                {
-                    return Forbid();
-                }
-            }
-
             var targetClassId = classId ?? classes.First().Id;
             var targetClass = classes.FirstOrDefault(c => c.Id == targetClassId) ?? classes.First();
             ViewBag.SelectedClassId = targetClass.Id;
 
-            // Danh sách học sinh trong lớp
+            // Danh sách học sinh trong lớp (Projection gọn + AsNoTracking)
             var enrollments = await _context.Enrollments
-                .Include(e => e.Student)
+                .AsNoTracking()
                 .Where(e => e.ClassRoomId == targetClass.Id && e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode).ThenBy(e => e.Student.LastName)
-                .AsNoTracking()
+                .Select(e => new
+                {
+                    e.Id,
+                    e.StudentId,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
                 .ToListAsync();
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
 
-            // Toàn bộ dữ liệu điểm danh của lớp trong niên khóa
-            var allAttendances = await _context.Attendances
-                .Where(a => enrollmentIds.Contains(a.EnrollmentId))
-                .AsNoTracking()
-                .ToListAsync();
+            // PERF-05: Đẩy phép đếm thống kê chuyên cần năm xuống PostgreSQL bằng GroupBy
+            var groupedStats = enrollmentIds.Count > 0
+                ? await _context.Attendances
+                    .AsNoTracking()
+                    .Where(a => enrollmentIds.Contains(a.EnrollmentId))
+                    .GroupBy(a => new
+                    {
+                        a.EnrollmentId,
+                        a.DayOfWeek,
+                        a.AttendedMass,
+                        a.MassStatus,
+                        a.ClassAttended,
+                        a.ClassStatus
+                    })
+                    .Select(g => new AttendanceStatGroupProjection
+                    {
+                        EnrollmentId = g.Key.EnrollmentId,
+                        DayOfWeek = g.Key.DayOfWeek,
+                        AttendedMass = g.Key.AttendedMass,
+                        MassStatus = g.Key.MassStatus,
+                        ClassAttended = g.Key.ClassAttended,
+                        ClassStatus = g.Key.ClassStatus,
+                        Count = g.Count()
+                    })
+                    .ToListAsync()
+                : new List<AttendanceStatGroupProjection>();
 
-            // Tổng số buổi lễ và buổi học đã diễn ra
-            var distinctSunMassDates = allAttendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                .Select(a => a.AttendanceDate).Distinct().Count();
+            var statsByEnrollment = groupedStats.ToLookup(x => x.EnrollmentId);
 
-            var distinctThuMassDates = allAttendances
-                .Where(a => a.DayOfWeek == DayOfWeek.Thursday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
-                .Select(a => a.AttendanceDate).Distinct().Count();
+            // Tổng số buổi lễ và buổi học đã diễn ra (tính scalar trên PostgreSQL)
+            int distinctSunMassDates = 0;
+            int distinctThuMassDates = 0;
+            int distinctClassDates = 0;
 
-            var distinctClassDates = allAttendances
-                .Where(a => a.ClassAttended || a.ClassStatus != AttendanceStatus.AbsentUnpermitted)
-                .Select(a => a.AttendanceDate).Distinct().Count();
+            if (enrollmentIds.Count > 0)
+            {
+                var baseAttQuery = _context.Attendances
+                    .AsNoTracking()
+                    .Where(a => enrollmentIds.Contains(a.EnrollmentId));
+
+                distinctSunMassDates = await baseAttQuery
+                    .Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+
+                distinctThuMassDates = await baseAttQuery
+                    .Where(a => a.DayOfWeek == DayOfWeek.Thursday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted))
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+
+                distinctClassDates = await baseAttQuery
+                    .Where(a => a.ClassAttended || a.ClassStatus != AttendanceStatus.AbsentUnpermitted)
+                    .Select(a => a.AttendanceDate)
+                    .Distinct()
+                    .CountAsync();
+            }
 
             var totalMassSessions = Math.Max(1, distinctSunMassDates);
             var totalThuMassSessions = Math.Max(1, distinctThuMassDates);
@@ -448,24 +497,32 @@ namespace ManagerStudentCaltholic.Controllers
 
             var statRows = enrollments.Select(e =>
             {
-                var attList = allAttendances.Where(a => a.EnrollmentId == e.Id).ToList();
+                int massPresent = 0, massLinedUp = 0, massLate = 0, massAbsPermitted = 0, massAbsUnpermitted = 0;
+                int massThuPresent = 0, massThuAbsPermitted = 0, massThuAbsUnpermitted = 0;
+                int classPresent = 0, classLate = 0, classAbsPermitted = 0, classAbsUnpermitted = 0;
 
-                var massPresent = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Sunday);
-                var massLinedUp = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.LinedUp && a.DayOfWeek == DayOfWeek.Sunday);
-                var massLate = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Late && a.DayOfWeek == DayOfWeek.Sunday);
-                var massAbsPermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Sunday);
-                var massAbsUnpermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Sunday);
+                foreach (var g in statsByEnrollment[e.Id])
+                {
+                    if (g.DayOfWeek == DayOfWeek.Sunday)
+                    {
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Present) massPresent += g.Count;
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.LinedUp) massLinedUp += g.Count;
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Late) massLate += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentPermitted) massAbsPermitted += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentUnpermitted) massAbsUnpermitted += g.Count;
 
-                var massThuPresent = attList.Count(a => a.AttendedMass && a.MassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Thursday);
-                var massThuAbsPermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Thursday);
-                var massThuAbsUnpermitted = attList.Count(a => a.MassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Thursday);
-
-                var classPresent = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Present && a.DayOfWeek == DayOfWeek.Sunday);
-                var classLate = attList.Count(a => a.ClassAttended && a.ClassStatus == AttendanceStatus.Late && a.DayOfWeek == DayOfWeek.Sunday);
-                var classAbsPermitted = attList.Count(a => a.ClassStatus == AttendanceStatus.AbsentPermitted && a.DayOfWeek == DayOfWeek.Sunday);
-                var classAbsUnpermitted = attList.Count(a => a.ClassStatus == AttendanceStatus.AbsentUnpermitted && a.DayOfWeek == DayOfWeek.Sunday );
-
-                var makeUps = attList.Count(a => a.IsMakeUp);
+                        if (g.ClassAttended && g.ClassStatus == AttendanceStatus.Present) classPresent += g.Count;
+                        if (g.ClassAttended && g.ClassStatus == AttendanceStatus.Late) classLate += g.Count;
+                        if (g.ClassStatus == AttendanceStatus.AbsentPermitted) classAbsPermitted += g.Count;
+                        if (g.ClassStatus == AttendanceStatus.AbsentUnpermitted) classAbsUnpermitted += g.Count;
+                    }
+                    else if (g.DayOfWeek == DayOfWeek.Thursday)
+                    {
+                        if (g.AttendedMass && g.MassStatus == AttendanceStatus.Present) massThuPresent += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentPermitted) massThuAbsPermitted += g.Count;
+                        if (g.MassStatus == AttendanceStatus.AbsentUnpermitted) massThuAbsUnpermitted += g.Count;
+                    }
+                }
 
                 // Tính % chuyên cần (Có mặt + 0.5 * Đi trễ)
                 var massRate = Math.Min(100, Math.Round(((massPresent + massLinedUp + massLate * 0.8) / (double)totalMassSessions) * 100, 1));
@@ -477,9 +534,9 @@ namespace ManagerStudentCaltholic.Controllers
                 return new StudentAttendanceStatRow
                 {
                     StudentId = e.StudentId,
-                    StudentCode = e.Student.StudentCode,
-                    ChristianName = e.Student.ChristianName,
-                    FullName = $"{e.Student.FirstName} {e.Student.LastName}".Trim(),
+                    StudentCode = e.StudentCode,
+                    ChristianName = e.ChristianName,
+                    FullName = $"{e.FirstName} {e.LastName}".Trim(),
                     MassLinedUpCount = massLinedUp,
                     MassPresentCount = massPresent,
                     MassLateCount = massLate,
@@ -498,11 +555,11 @@ namespace ManagerStudentCaltholic.Controllers
                     ClassAbsentUnpermitted = classAbsUnpermitted,
                     ClassAttendanceRate = Math.Min(100, classRate),
 
-                    TotalMakeUpCount = makeUps,
                     // Quy chuẩn lãnh bí tích: Cả 2 tỷ lệ >= 80%
                     IsEligibleForSacrament = false // IsEligibleForSacrament = (massRate >= 80.0 && classRate >= 80.0)
                 };
             }).ToList();
+
 
             var viewModel = new AttendanceStatisticsViewModel
             {
@@ -527,35 +584,57 @@ namespace ManagerStudentCaltholic.Controllers
         public async Task<IActionResult> ExportStatisticsExcel(int classId)
         {
             var targetClass = await _context.Classes
-                .Include(c => c.AcademicYear)
-                .Include(c => c.Enrollments)
-                    .ThenInclude(e => e.Student)
-                .FirstOrDefaultAsync(c => c.Id == classId);
+                .AsNoTracking()
+                .Where(c => c.Id == classId)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Name,
+                    c.GradeLevel,
+                    AcademicYearName = c.AcademicYear.Name
+                })
+                .FirstOrDefaultAsync();
 
             if (targetClass == null) return NotFound("Không tìm thấy thông tin lớp học");
 
-            // 1. Trong ExportStatisticsExcel(int classId) và ExportMonthlySummaryExcel(int classId, int? month, int? year):
-            if (User.IsInRole(UserRole.BranchHead))
+            // SEC-APP-01: Áp dụng kiểm tra quyền đồng nhất cho Leadership, BranchHead (fail-closed), Teacher (AcademicYearId), ProbationaryTeacher (loại Ca Chiều)
+            if (!await CanAccessClassAsync(classId))
             {
-                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                if (!string.IsNullOrEmpty(managedGrade) &&
-                    !string.Equals(targetClass.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Forbid(); // SEC-04 FIX: Chặn Trưởng khối xuất file Excel của khối khác
-                }
+                return Forbid();
             }
 
-            var enrollments = targetClass.Enrollments
-                .Where(e => e.Student.IsActive)
+            var enrollments = await _context.Enrollments
+                .AsNoTracking()
+                .Where(e => e.ClassRoomId == classId && e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode).ThenBy(e => e.Student.LastName)
-                .ToList();
+                .Select(e => new
+                {
+                    e.Id,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
+                .ToListAsync();
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
 
             var allAttendances = await _context.Attendances
-                .Where(a => enrollmentIds.Contains(a.EnrollmentId))
                 .AsNoTracking()
+                .Where(a => enrollmentIds.Contains(a.EnrollmentId))
+                .Select(a => new
+                {
+                    a.EnrollmentId,
+                    a.AttendanceDate,
+                    a.DayOfWeek,
+                    a.AttendedMass,
+                    a.MassStatus,
+                    a.ClassAttended,
+                    a.ClassStatus
+                })
                 .ToListAsync();
+
+            var attendancesByEnrollment = allAttendances.ToLookup(a => a.EnrollmentId);
 
             // Buổi lễ Chúa Nhật & Lễ Thứ 5
             var totalSundayMass = Math.Max(1, allAttendances.Where(a => a.DayOfWeek == DayOfWeek.Sunday && (a.AttendedMass || a.MassStatus != AttendanceStatus.AbsentUnpermitted)).Select(a => a.AttendanceDate).Distinct().Count());
@@ -569,11 +648,11 @@ namespace ManagerStudentCaltholic.Controllers
             worksheet.Cell("A1").Value = "BÁO CÁO CHUYÊN CẦN & XÉT ĐIỀU KIỆN LÃNH BÍ TÍCH";
             worksheet.Cell("A1").Style.Font.Bold = true;
             worksheet.Cell("A1").Style.Font.FontSize = 15;
-            worksheet.Range("A1:Q1").Merge().Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            worksheet.Range("A1:P1").Merge().Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-            worksheet.Cell("A2").Value = $"Lớp: {targetClass.Name} ({targetClass.GradeLevel}) - Niên khóa: {targetClass.AcademicYear.Name} - Sĩ số: {enrollments.Count} em";
+            worksheet.Cell("A2").Value = $"Lớp: {targetClass.Name} ({targetClass.GradeLevel}) - Niên khóa: {targetClass.AcademicYearName} - Sĩ số: {enrollments.Count} em";
             worksheet.Cell("A2").Style.Font.Italic = true;
-            worksheet.Range("A2:Q2").Merge().Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            worksheet.Range("A2:P2").Merge().Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
             // 2. Dòng Header 1
             int hRow1 = 4;
@@ -600,11 +679,8 @@ namespace ManagerStudentCaltholic.Controllers
             worksheet.Cell(hRow1, 12).Value = $"CHUYÊN CẦN HỌC GIÁO LÝ ({totalClassSessions} buổi)";
             worksheet.Range(hRow1, 12, hRow1, 15).Merge().Style.Fill.BackgroundColor = XLColor.FromArgb(225, 238, 255);
 
-            worksheet.Cell(hRow1, 16).Value = "Số buổi bù";
+            worksheet.Cell(hRow1, 16).Value = "Xét Bí Tích";
             worksheet.Range(hRow1, 16, hRow2, 16).Merge();
-
-            worksheet.Cell(hRow1, 17).Value = "Xét Bí Tích";
-            worksheet.Range(hRow1, 17, hRow2, 17).Merge();
 
             // Dòng Header 2 (tiêu đề con)
             string[] subHeaders = { "Có mặt", "Trễ", "Vắng", "% Lễ", "Có mặt", "Trễ", "Vắng", "% Lễ", "Có mặt", "Trễ", "Vắng", "% Học" };
@@ -614,7 +690,7 @@ namespace ManagerStudentCaltholic.Controllers
             }
 
             // Format Headers
-            var headerRange = worksheet.Range(hRow1, 1, hRow2, 17);
+            var headerRange = worksheet.Range(hRow1, 1, hRow2, 16);
             headerRange.Style.Font.Bold = true;
             headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
             headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
@@ -627,7 +703,7 @@ namespace ManagerStudentCaltholic.Controllers
 
             foreach (var e in enrollments)
             {
-                var attList = allAttendances.Where(a => a.EnrollmentId == e.Id).ToList();
+                var attList = attendancesByEnrollment[e.Id].ToList();
 
                 // Lễ CN
                 var sunAtt = attList.Where(a => a.DayOfWeek == DayOfWeek.Sunday).ToList();
@@ -649,12 +725,11 @@ namespace ManagerStudentCaltholic.Controllers
                 var classAbsent = attList.Count(a => a.ClassStatus == AttendanceStatus.AbsentPermitted || a.ClassStatus == AttendanceStatus.AbsentUnpermitted);
                 var classRate = Math.Min(100.0, Math.Round(((classPresent + classLate * 0.8) / (double)totalClassSessions) * 100, 1));
 
-                var makeUps = attList.Count(a => a.IsMakeUp);
                 var isEligible = (sunRate >= 80.0 && classRate >= 80.0);
 
                 worksheet.Cell(currRow, 1).Value = stt++;
-                worksheet.Cell(currRow, 2).Value = e.Student.StudentCode;
-                worksheet.Cell(currRow, 3).Value = $"{e.Student.ChristianName} {e.Student.FirstName} {e.Student.LastName}".Trim();
+                worksheet.Cell(currRow, 2).Value = e.StudentCode;
+                worksheet.Cell(currRow, 3).Value = $"{e.ChristianName} {e.FirstName} {e.LastName}".Trim();
 
                 // Lễ CN
                 worksheet.Cell(currRow, 4).Value = sunPresent;
@@ -674,23 +749,22 @@ namespace ManagerStudentCaltholic.Controllers
                 worksheet.Cell(currRow, 14).Value = classAbsent;
                 worksheet.Cell(currRow, 15).Value = $"{classRate}%";
 
-                // Khác
-                worksheet.Cell(currRow, 16).Value = makeUps;
-                worksheet.Cell(currRow, 17).Value = isEligible ? "ĐỦ ĐIỀU KIỆN" : "CHƯA ĐỦ ĐK";
+                // Xét Bí Tích
+                worksheet.Cell(currRow, 16).Value = isEligible ? "ĐỦ ĐIỀU KIỆN" : "CHƯA ĐỦ ĐK";
 
                 // Style màu cho cột kết quả
                 if (isEligible)
                 {
-                    worksheet.Cell(currRow, 17).Style.Font.FontColor = XLColor.Green;
-                    worksheet.Cell(currRow, 17).Style.Font.Bold = true;
+                    worksheet.Cell(currRow, 16).Style.Font.FontColor = XLColor.Green;
+                    worksheet.Cell(currRow, 16).Style.Font.Bold = true;
                 }
                 else
                 {
-                    worksheet.Cell(currRow, 17).Style.Font.FontColor = XLColor.Red;
+                    worksheet.Cell(currRow, 16).Style.Font.FontColor = XLColor.Red;
                 }
 
                 // Căn lề
-                for (int c = 1; c <= 17; c++)
+                for (int c = 1; c <= 16; c++)
                 {
                     worksheet.Cell(currRow, c).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                     if (c != 3)
@@ -722,12 +796,51 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpGet]
         public async Task<IActionResult> GetAuditHistory(long studentId, DateTime date)
         {
-            var targetDate = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
+            if (studentId <= 0)
+            {
+                return BadRequest(new { success = false, message = "Mã thiếu nhi không hợp lệ." });
+            }
 
-            // 1. Tìm thông tin học sinh
+            var targetDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(date);
+
+            // SEC-APP-01: Kiểm tra phạm vi lớp/khối/Ca Sáng của caller đối với thiếu nhi trước khi trả dữ liệu kiểm toán
+            List<int>? authorizedStudentClassIds = null;
+            if (!IsLeadership)
+            {
+                var currentYear = await GetCurrentAcademicYearAsync();
+                var studentClassIds = await _context.Enrollments
+                    .AsNoTracking()
+                    .Where(e => e.StudentId == studentId &&
+                                (currentYear == null || e.ClassRoom.AcademicYearId == currentYear.Id || e.AcademicYearId == currentYear.Id))
+                    .Select(e => e.ClassRoomId)
+                    .Distinct()
+                    .ToListAsync();
+
+                authorizedStudentClassIds = new List<int>();
+                foreach (var cid in studentClassIds)
+                {
+                    if (await CanAccessClassAsync(cid))
+                    {
+                        authorizedStudentClassIds.Add(cid);
+                    }
+                }
+
+                if (authorizedStudentClassIds.Count == 0)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        success = false,
+                        message = "Bạn không có quyền xem lịch sử điểm danh của thiếu nhi này."
+                    });
+                }
+            }
+
+            // 1. Tìm thông tin học sinh (Projection gọn + AsNoTracking)
             var student = await _context.Students
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == studentId);
+                .Where(s => s.Id == studentId)
+                .Select(s => new { s.Id, s.ChristianName, s.FirstName, s.LastName })
+                .FirstOrDefaultAsync();
 
             if (student == null)
             {
@@ -736,11 +849,28 @@ namespace ManagerStudentCaltholic.Controllers
 
             var studentFullName = $"{student.ChristianName} {student.FirstName} {student.LastName}".Trim();
 
-            // 2. Tìm bản ghi điểm danh trong ngày
-            var attendance = await _context.Attendances
+            // 2. Tìm bản ghi điểm danh trong ngày (thuộc lớp trong phạm vi phân quyền)
+            var attendanceQuery = _context.Attendances
                 .AsNoTracking()
-                .Include(a => a.Enrollment)
-                .FirstOrDefaultAsync(a => a.Enrollment.StudentId == studentId && a.AttendanceDate == targetDate);
+                .Where(a => a.Enrollment.StudentId == studentId && a.AttendanceDate == targetDate);
+
+            if (authorizedStudentClassIds != null)
+            {
+                attendanceQuery = attendanceQuery.Where(a => authorizedStudentClassIds.Contains(a.Enrollment.ClassRoomId));
+            }
+
+            var attendance = await attendanceQuery
+                .Select(a => new
+                {
+                    a.Id,
+                    a.AttendedMass,
+                    a.MassStatus,
+                    a.ClassAttended,
+                    a.ClassStatus,
+                    a.Note,
+                    a.CreatedAt
+                })
+                .FirstOrDefaultAsync();
 
             var timeline = new List<AttendanceHistoryDto>();
 
@@ -762,10 +892,14 @@ namespace ManagerStudentCaltholic.Controllers
                             StudentId = student.Id,
                             StudentName = studentFullName,
                             ActionType = log.ActionType,
+                            ActionLabel = GetAuditActionLabel(log.ActionType),
                             Description = !string.IsNullOrEmpty(log.Reason)
                                 ? log.Reason
-                                : $"Thao tác {log.ActionType}: {log.NewValues}",
+                                : $"Thao tác {GetAuditActionLabel(log.ActionType)}",
+                            OldValues = log.OldValues,
+                            NewValues = log.NewValues,
                             PerformedBy = string.IsNullOrEmpty(log.ModifiedBy) ? "Hệ thống" : log.ModifiedBy,
+                            IpAddress = log.IpAddress,
                             Timestamp = log.CreatedAt
                         });
                     }
@@ -777,10 +911,13 @@ namespace ManagerStudentCaltholic.Controllers
                     {
                         StudentId = student.Id,
                         StudentName = studentFullName,
-                        ActionType = attendance.IsMakeUp ? "MakeupApproval" : "CheckIn",
-                        Description = attendance.IsMakeUp
-                            ? "Duyệt điểm danh bù / Bổ sung chuyên cần"
-                            : (attendance.AttendedMass ? "Quét mã QR điểm danh đầu giờ Lễ" : "Khởi tạo trạng thái điểm danh"),
+                        ActionType = "CheckIn",
+                        ActionLabel = GetAuditActionLabel("CheckIn"),
+                        Description = attendance.AttendedMass ? "Quét mã QR điểm danh đầu giờ Lễ" : "Khởi tạo trạng thái điểm danh",
+                        NewValues = RedisAttendanceService.FormatStateSnapshot(
+                            attendance.AttendedMass, attendance.MassStatus,
+                            attendance.ClassAttended, attendance.ClassStatus,
+                            attendance.Note),
                         PerformedBy = "Hệ thống",
                         Timestamp = attendance.CreatedAt
                     });
@@ -793,6 +930,7 @@ namespace ManagerStudentCaltholic.Controllers
                     StudentId = student.Id,
                     StudentName = studentFullName,
                     ActionType = "NoRecord",
+                    ActionLabel = GetAuditActionLabel("NoRecord"),
                     Description = "Chưa có lượt ghi nhận điểm danh nào trong ngày này.",
                     PerformedBy = "Hệ thống",
                     Timestamp = DateTime.UtcNow
@@ -802,35 +940,38 @@ namespace ManagerStudentCaltholic.Controllers
             return Json(new { success = true, data = timeline.OrderByDescending(t => t.Timestamp).ToList() });
         }
 
+        private static string GetAuditActionLabel(string? actionType) =>
+            (actionType ?? string.Empty).Trim().ToUpperInvariant() switch
+            {
+                "QUICK_UPDATE_CLASS" => "Cập nhật Đi học",
+                "QUICK_UPDATE_MASS" => "Cập nhật Đi lễ",
+                "QUICK_UPDATE_NOTE" => "Cập nhật Lý do/Ghi chú",
+                "QUICK_UPDATE" => "Cập nhật trực tiếp",
+                "BATCH_SAVE" => "Lưu Sổ Điểm Danh",
+                "QR_SCAN" => "Quét mã QR",
+                "QR_UNDO" => "Hoàn tác Quét QR",
+                "MAKE_UP" or "MAKEUPAPPROVAL" => "Điểm danh bù",
+                "DISPUTE_APPROVED" => "Duyệt báo sai sót PH",
+                "EXCUSE_APPROVED" => "Duyệt đơn xin phép",
+                "OFFLINE_QR_SYNC" => "Đồng bộ QR Offline",
+                "OFFLINE_BATCH_SYNC" => "Đồng bộ Sổ lớp Offline",
+                "AUTO_ABSENT" => "Tự động chốt vắng",
+                "CHECKIN" => "Ghi nhận điểm danh",
+                "NORECORD" => "Chưa có dữ liệu",
+                var other => string.IsNullOrWhiteSpace(other) ? "Thao tác điểm danh" : other
+            };
+
         [HttpGet]
         public async Task<IActionResult> MonthlySummary(int? classId, int? month, int? year)
         {
-            var currentYear = await _context.AcademicYears.FirstOrDefaultAsync(y => y.IsCurrent);
-            var classesQuery = _context.Classes.AsQueryable();
+            var currentYear = await GetCurrentAcademicYearAsync();
+            var yearId = currentYear?.Id ?? 0;
 
-            if (currentYear != null)
-            {
-                classesQuery = classesQuery.Where(c => c.AcademicYearId == currentYear.Id);
-            }
+            // SEC-APP-01: Dùng bộ lọc thống nhất cho Leadership, BranchHead (fail-closed), Teacher (AcademicYearId), ProbationaryTeacher (loại Ca Chiều)
+            var classes = await GetAuthorizedClassesAsync(yearId);
 
-            var classes = await classesQuery.OrderBy(c => c.Name).ToListAsync();
             ViewBag.Classes = classes;
 
-            if (User.IsInRole(UserRole.BranchHead))
-            {
-                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                if (string.IsNullOrWhiteSpace(managedGrade))
-                {
-                    // SEC-08 FIX: Trưởng khối chưa được phân công khối nào thì không trả về dữ liệu toàn trường
-                    classesQuery = classesQuery.Where(_ => false);
-                }
-                else
-                {
-                    classesQuery = classesQuery.Where(c => c.GradeLevel == managedGrade);
-                }
-            }
-
-            // Và nếu truyền classId không nằm trong danh sách classes của khối mình thì trả về Forbid():
             if (classId.HasValue && !classes.Any(c => c.Id == classId.Value))
             {
                 return Forbid();
@@ -845,8 +986,9 @@ namespace ManagerStudentCaltholic.Controllers
                 return View(new MonthlyAttendanceReportViewModel());
             }
 
-            var targetMonth = month ?? DateTime.Today.Month;
-            var targetYear = year ?? DateTime.Today.Year;
+            var vnToday = VietnamTimeHelper.Today;
+            var targetMonth = month.HasValue && month.Value >= 1 && month.Value <= 12 ? month.Value : vnToday.Month;
+            var targetYear = year.HasValue && year.Value >= 2000 && year.Value <= 2100 ? year.Value : vnToday.Year;
 
             // 1. Lọc tất cả các ngày Thứ 5 và Chúa Nhật trong tháng được chọn
             var sessionDates = new List<MonthlyAttendanceSessionHeader>();
@@ -864,24 +1006,45 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            // 2. Lấy danh sách học sinh đã xếp vào lớp
+            // 2. Lấy danh sách học sinh đã xếp vào lớp (AsNoTracking + Projection gọn)
             var enrollments = await _context.Enrollments
-                .Include(e => e.Student)
+                .AsNoTracking()
                 .Where(e => e.ClassRoomId == selectedClass.Id && e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode)
                 .ThenBy(e => e.Student.LastName)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.StudentId,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
                 .ToListAsync();
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
 
-            // 3. Lấy dữ liệu điểm danh trong tháng của lớp
-            var startDate = new DateTime(targetYear, targetMonth, 1);
-            var endDate = new DateTime(targetYear, targetMonth, daysInMonth);
+            // 3. Lấy dữ liệu điểm danh trong tháng của lớp (AsNoTracking + Projection gọn)
+            var startDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(new DateTime(targetYear, targetMonth, 1));
+            var endDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(new DateTime(targetYear, targetMonth, daysInMonth));
 
             var attendances = await _context.Attendances
+                .AsNoTracking()
                 .Where(a => enrollmentIds.Contains(a.EnrollmentId) &&
                             a.AttendanceDate >= startDate && a.AttendanceDate <= endDate)
+                .Select(a => new
+                {
+                    a.EnrollmentId,
+                    a.AttendanceDate,
+                    a.ClassStatus,
+                    a.ClassCheckInTime,
+                    a.MassStatus,
+                    a.MassCheckInTime
+                })
                 .ToListAsync();
+
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
 
             // 4. Tổ chức dữ liệu theo từng dòng học sinh
             var rows = new List<StudentMonthlyAttendanceRow>();
@@ -891,16 +1054,18 @@ namespace ManagerStudentCaltholic.Controllers
                 {
                     StudentId = en.StudentId,
                     EnrollmentId = en.Id,
-                    StudentCode = en.Student.StudentCode,
-                    ChristianName = en.Student.ChristianName,
-                    FullName = $"{en.Student.FirstName} {en.Student.LastName}".Trim()
+                    StudentCode = en.StudentCode,
+                    ChristianName = en.ChristianName,
+                    FullName = $"{en.FirstName} {en.LastName}".Trim()
                 };
 
-                var studentAtts = attendances.Where(a => a.EnrollmentId == en.Id).ToList();
+                var studentAttByDate = attendancesByEnrollment[en.Id]
+                    .GroupBy(a => a.AttendanceDate.Date)
+                    .ToDictionary(g => g.Key, g => g.First());
 
                 foreach (var sess in sessionDates)
                 {
-                    var att = studentAtts.FirstOrDefault(a => a.AttendanceDate.Date == sess.Date.Date);
+                    studentAttByDate.TryGetValue(sess.Date.Date, out var att);
                     var statusDto = new StudentDailyStatusDto
                     {
                         Date = sess.Date,
@@ -914,7 +1079,6 @@ namespace ManagerStudentCaltholic.Controllers
                             statusDto.HasClassRecord = true;
                             statusDto.ClassStatus = att.ClassStatus;
                             statusDto.ClassCheckInTime = att.ClassCheckInTime;
-                            statusDto.IsClassMakeUp = att.IsMakeUp;
 
                             statusDto.HasMassSunRecord = true;
                             statusDto.MassSunStatus = att.MassStatus;
@@ -985,21 +1149,32 @@ namespace ManagerStudentCaltholic.Controllers
         [HttpGet]
         public async Task<IActionResult> GetClassRule(int classId)
         {
-            var targetClass = await _context.Classes.FindAsync(classId);
+            var targetClass = await _context.Classes
+                .AsNoTracking()
+                .Where(c => c.Id == classId)
+                .Select(c => new { c.Id, c.Name, c.AcademicYearId })
+                .FirstOrDefaultAsync();
             if (targetClass == null) return NotFound(new { success = false, message = "Không tìm thấy lớp" });
 
+            if (!await CanAccessClassAsync(classId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền xem quy ước của lớp này." });
+            }
+
             // Kiểm tra quyền: Admin, Cha, BĐH hoặc GLV Chủ nhiệm của lớp
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            long.TryParse(userIdStr, out var currentUserId);
+            var currentUserId = CurrentUserId;
+            bool isLeadership = IsLeadership;
 
-            bool isLeadership = User.IsInRole(UserRole.Admin) ||
-                                User.IsInRole(UserRole.SpiritualDirector) ||
-                                User.IsInRole(UserRole.ExecutiveBoard);
+            bool isHeadTeacher = !isLeadership && await _context.ClassTeachers
+                .AsNoTracking()
+                .AnyAsync(ct => ct.ClassRoomId == classId &&
+                                ct.UserId == currentUserId &&
+                                ct.AcademicYearId == targetClass.AcademicYearId &&
+                                ct.RoleInClass == "HEAD");
 
-            bool isHeadTeacher = await _context.ClassTeachers
-                .AnyAsync(ct => ct.ClassRoomId == classId && ct.UserId == currentUserId && ct.RoleInClass == "HEAD");
-
-            var rule = await _context.AttendanceRuleConfigs.FirstOrDefaultAsync(r => r.ClassRoomId == classId);
+            var rule = await _context.AttendanceRuleConfigs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(r => r.ClassRoomId == classId);
             if (rule == null)
             {
                 rule = new AttendanceRuleConfig { ClassRoomId = classId };
@@ -1031,26 +1206,39 @@ namespace ManagerStudentCaltholic.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> SaveClassRule([FromBody] ClassAttendanceRuleDto dto)
         {
-            if (dto == null) return Json(new { success = false, message = "Dữ liệu không hợp lệ" });
+            if (dto == null || dto.ClassId <= 0) return Json(new { success = false, message = "Dữ liệu không hợp lệ" });
 
-            if (dto.ThursdayMassWeightPercent + dto.SundayMassWeightPercent + dto.ClassWeightPercent != 100)
+            var targetClass = await _context.Classes
+                .AsNoTracking()
+                .Where(c => c.Id == dto.ClassId)
+                .Select(c => new { c.Id, c.AcademicYearId })
+                .FirstOrDefaultAsync();
+            if (targetClass == null) return NotFound(new { success = false, message = "Không tìm thấy lớp" });
+
+            if (!await CanAccessClassAsync(dto.ClassId))
             {
-                return Json(new { success = false, message = "Tổng tỷ trọng Thánh Lễ và Giờ Học phải bằng 100%!" });
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền cấu hình quy ước của lớp này." });
             }
 
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            long.TryParse(userIdStr, out var currentUserId);
+            if (dto.ThursdayMassWeightPercent < 0 || dto.SundayMassWeightPercent < 0 || dto.ClassWeightPercent < 0 ||
+                dto.ThursdayMassWeightPercent + dto.SundayMassWeightPercent + dto.ClassWeightPercent != 100)
+            {
+                return Json(new { success = false, message = "Tổng tỷ trọng Thánh Lễ và Giờ Học phải bằng 100% và không được âm!" });
+            }
 
-            bool isLeadership = User.IsInRole(UserRole.Admin) ||
-                                User.IsInRole(UserRole.SpiritualDirector) ||
-                                User.IsInRole(UserRole.ExecutiveBoard);
+            var currentUserId = CurrentUserId;
+            bool isLeadership = IsLeadership;
 
-            bool isHeadTeacher = await _context.ClassTeachers
-                .AnyAsync(ct => ct.ClassRoomId == dto.ClassId && ct.UserId == currentUserId && ct.RoleInClass == "HEAD");
+            bool isHeadTeacher = !isLeadership && await _context.ClassTeachers
+                .AsNoTracking()
+                .AnyAsync(ct => ct.ClassRoomId == dto.ClassId &&
+                                ct.UserId == currentUserId &&
+                                ct.AcademicYearId == targetClass.AcademicYearId &&
+                                ct.RoleInClass == "HEAD");
 
             if (!isLeadership && !isHeadTeacher)
             {
-                return Json(new { success = false, message = "Chỉ có Giáo lý viên Chủ nhiệm hoặc Ban Điều Hành mới được quyền cấu hình quy ước tính điểm của lớp này!" });
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Chỉ có Giáo lý viên Chủ nhiệm hoặc Ban Điều Hành mới được quyền cấu hình quy ước tính điểm của lớp này!" });
             }
 
             var rule = await _context.AttendanceRuleConfigs.FirstOrDefaultAsync(r => r.ClassRoomId == dto.ClassId);
@@ -1086,23 +1274,28 @@ namespace ManagerStudentCaltholic.Controllers
         public async Task<IActionResult> ExportMonthlySummaryExcel(int classId, int? month, int? year)
         {
             var targetClass = await _context.Classes
-                .Include(c => c.AcademicYear)
-                .FirstOrDefaultAsync(c => c.Id == classId);
+                .AsNoTracking()
+                .Where(c => c.Id == classId)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Name,
+                    c.GradeLevel,
+                    AcademicYearName = c.AcademicYear.Name
+                })
+                .FirstOrDefaultAsync();
 
             if (targetClass == null) return NotFound("Không tìm thấy thông tin lớp học");
 
-            if (User.IsInRole(UserRole.BranchHead))
+            // SEC-APP-01: Áp dụng kiểm tra quyền đồng nhất cho Leadership, BranchHead (fail-closed), Teacher (AcademicYearId), ProbationaryTeacher (loại Ca Chiều)
+            if (!await CanAccessClassAsync(classId))
             {
-                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
-                if (!string.IsNullOrEmpty(managedGrade) &&
-                    !string.Equals(targetClass.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Forbid(); // SEC-04 FIX: Chặn Trưởng khối xuất file Excel của khối khác
-                }
+                return Forbid();
             }
 
-            var targetMonth = month ?? DateTime.Today.Month;
-            var targetYear = year ?? DateTime.Today.Year;
+            var vnToday = VietnamTimeHelper.Today;
+            var targetMonth = month.HasValue && month.Value >= 1 && month.Value <= 12 ? month.Value : vnToday.Month;
+            var targetYear = year.HasValue && year.Value >= 2000 && year.Value <= 2100 ? year.Value : vnToday.Year;
             var daysInMonth = DateTime.DaysInMonth(targetYear, targetMonth);
 
             // 1. Xác định danh sách ngày T5 và CN trong tháng
@@ -1116,22 +1309,39 @@ namespace ManagerStudentCaltholic.Controllers
                 }
             }
 
-            // 2. Lấy danh sách học sinh và điểm danh trong tháng
+            // 2. Lấy danh sách học sinh và điểm danh trong tháng (AsNoTracking + Projection gọn)
             var enrollments = await _context.Enrollments
-                .Include(e => e.Student)
+                .AsNoTracking()
                 .Where(e => e.ClassRoomId == classId && e.Student.IsActive)
                 .OrderBy(e => e.Student.StudentCode).ThenBy(e => e.Student.LastName)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.Student.StudentCode,
+                    e.Student.ChristianName,
+                    e.Student.FirstName,
+                    e.Student.LastName
+                })
                 .ToListAsync();
 
             var enrollmentIds = enrollments.Select(e => e.Id).ToList();
-            var startDate = new DateTime(targetYear, targetMonth, 1);
-            var endDate = new DateTime(targetYear, targetMonth, daysInMonth);
+            var startDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(new DateTime(targetYear, targetMonth, 1));
+            var endDate = VietnamTimeHelper.NormalizeBusinessDateUtcKind(new DateTime(targetYear, targetMonth, daysInMonth));
 
             var attendances = await _context.Attendances
+                .AsNoTracking()
                 .Where(a => enrollmentIds.Contains(a.EnrollmentId) &&
                             a.AttendanceDate >= startDate && a.AttendanceDate <= endDate)
-                .AsNoTracking()
+                .Select(a => new
+                {
+                    a.EnrollmentId,
+                    a.AttendanceDate,
+                    a.MassStatus,
+                    a.ClassStatus
+                })
                 .ToListAsync();
+
+            var attendancesByEnrollment = attendances.ToLookup(a => a.EnrollmentId);
 
             using var workbook = new XLWorkbook();
             var worksheet = workbook.Worksheets.Add($"Thang_{targetMonth}_{targetYear}");
@@ -1141,7 +1351,7 @@ namespace ManagerStudentCaltholic.Controllers
             worksheet.Cell("A1").Style.Font.Bold = true;
             worksheet.Cell("A1").Style.Font.FontSize = 14;
 
-            worksheet.Cell("A2").Value = $"Lớp: {targetClass.Name} ({targetClass.GradeLevel}) | Niên khóa: {targetClass.AcademicYear.Name} | Sĩ số: {enrollments.Count} em";
+            worksheet.Cell("A2").Value = $"Lớp: {targetClass.Name} ({targetClass.GradeLevel}) | Niên khóa: {targetClass.AcademicYearName} | Sĩ số: {enrollments.Count} em";
             worksheet.Cell("A2").Style.Font.Italic = true;
 
             // 4. Dựng Header 2 tầng
@@ -1214,11 +1424,13 @@ namespace ManagerStudentCaltholic.Controllers
 
             foreach (var en in enrollments)
             {
-                var attList = attendances.Where(a => a.EnrollmentId == en.Id).ToList();
+                var attByDate = attendancesByEnrollment[en.Id]
+                    .GroupBy(a => a.AttendanceDate.Date)
+                    .ToDictionary(g => g.Key, g => g.First());
 
                 worksheet.Cell(currRow, 1).Value = stt++;
-                worksheet.Cell(currRow, 2).Value = en.Student.StudentCode;
-                worksheet.Cell(currRow, 3).Value = $"{en.Student.ChristianName} {en.Student.FirstName} {en.Student.LastName}".Trim();
+                worksheet.Cell(currRow, 2).Value = en.StudentCode;
+                worksheet.Cell(currRow, 3).Value = $"{en.ChristianName} {en.FirstName} {en.LastName}".Trim();
 
                 int dataCol = 4;
                 int mPresent = 0, mLate = 0, mAbsent = 0;
@@ -1226,14 +1438,14 @@ namespace ManagerStudentCaltholic.Controllers
 
                 foreach (var sess in sessionDates)
                 {
-                    var att = attList.FirstOrDefault(a => a.AttendanceDate.Date == sess.Date.Date);
+                    attByDate.TryGetValue(sess.Date.Date, out var att);
 
                     // Xử lý cột Lễ (T5 hoặc CN)
-                    string mCode = GetStatusCode(att?.MassStatus, att?.IsMakeUp ?? false);
+                    string mCode = GetStatusCode(att?.MassStatus);
                     worksheet.Cell(currRow, dataCol).Value = mCode;
                     FormatStatusCell(worksheet.Cell(currRow, dataCol), mCode);
 
-                    if (mCode == "✔") mPresent++;
+                    if (mCode == "✔" || mCode == "XH") mPresent++;
                     else if (mCode == "T") { mPresent++; mLate++; }
                     else mAbsent++;
 
@@ -1242,7 +1454,7 @@ namespace ManagerStudentCaltholic.Controllers
                     // Xử lý cột Học (Chỉ CN)
                     if (sess.DayOfWeek == DayOfWeek.Sunday)
                     {
-                        string cCode = GetStatusCode(att?.ClassStatus, att?.IsMakeUp ?? false);
+                        string cCode = GetStatusCode(att?.ClassStatus);
                         worksheet.Cell(currRow, dataCol).Value = cCode;
                         FormatStatusCell(worksheet.Cell(currRow, dataCol), cCode);
 
@@ -1285,9 +1497,8 @@ namespace ManagerStudentCaltholic.Controllers
         }
 
         // Hàm chuyển trạng thái thành ký hiệu viết tắt
-        private static string GetStatusCode(string? status, bool isMakeUp)
+        private static string GetStatusCode(string? status)
         {
-            if (isMakeUp) return "Bù";
             return status switch
             {
                 "LINED_UP" => "XH",
@@ -1306,8 +1517,8 @@ namespace ManagerStudentCaltholic.Controllers
                 case "XH":
                     cell.Style.Font.FontColor = XLColor.FromArgb(126, 34, 206);
                     cell.Style.Font.Bold = true;
-                        break;
-                    case "✔":
+                    break;
+                case "✔":
                     cell.Style.Font.FontColor = XLColor.FromArgb(21, 128, 61);
                     cell.Style.Font.Bold = true;
                     break;
@@ -1322,322 +1533,183 @@ namespace ManagerStudentCaltholic.Controllers
                     cell.Style.Font.FontColor = XLColor.FromArgb(185, 28, 28);
                     cell.Style.Font.Bold = true;
                     break;
-                case "Bù":
-                    cell.Style.Font.FontColor = XLColor.FromArgb(194, 65, 12);
-                    break;
             }
         }
 
         #endregion
 
-        #region Offline-First Attendance APIs (FEAT-P3-06)
+        #region Attendance Authorization & Cache Helpers
         /// <summary>
-        /// 1. GET: /Attendance/GetOfflineStudentsCache?classId=... (TASK-P3-06.1)
-        /// Tải danh sách thiếu nhi trong niên khóa hiện hành (theo phạm vi quyền của GLV) để lưu vào IndexedDB
+        /// TASK-INF-08: Đọc niên khóa hiện hành từ Redis Cache (TTL 12h, tự động hủy khi đổi niên khóa tại AcademicYearsController)
         /// </summary>
-        [HttpGet]
-        public async Task<IActionResult> GetOfflineStudentsCache(int? classId)
+        private async Task<AcademicYear?> GetCurrentAcademicYearAsync()
         {
+            var cached = await _cache.GetAsync<AcademicYear>(CacheKeys.CurrentAcademicYear);
+            if (cached != null && cached.IsCurrent)
+            {
+                return cached;
+            }
+
             var currentYear = await _context.AcademicYears
                 .AsNoTracking()
                 .FirstOrDefaultAsync(y => y.IsCurrent);
 
-            if (currentYear == null)
+            if (currentYear != null)
             {
-                return Json(new { success = false, message = "Chưa có niên khóa nào được kích hoạt." });
+                await _cache.SetAsync(CacheKeys.CurrentAcademicYear, currentYear, CurrentYearCacheTtl);
             }
 
-            var enrollmentsQuery = _context.Enrollments
-                .Include(e => e.Student)
-                .Include(e => e.ClassRoom)
-                .Where(e => e.ClassRoom.AcademicYearId == currentYear.Id && e.Student.IsActive);
+            return currentYear;
+        }
 
-            // Nếu là Trưởng khối: Chỉ lấy học sinh thuộc khối phụ trách
+        private async Task<HashSet<int>> GetTeacherAssignedClassIdsCachedAsync(long userId, int academicYearId)
+        {
+            if (userId <= 0) return new HashSet<int>();
+
+            var assignedList = await _cache.GetOrSetAsync(
+                RedisAttendanceKeys.TeacherAuthorizedClassIds(userId, academicYearId),
+                async () => await _context.ClassTeachers
+                    .AsNoTracking()
+                    .Where(ct => ct.UserId == userId &&
+                                 (academicYearId == 0
+                                     ? ct.AcademicYearId == ct.ClassRoom.AcademicYearId
+                                     : (ct.AcademicYearId == academicYearId && ct.ClassRoom.AcademicYearId == academicYearId)))
+                    .Select(ct => ct.ClassRoomId)
+                    .Distinct()
+                    .ToListAsync(),
+                MetadataCacheTtl);
+
+            return assignedList.ToHashSet();
+        }
+
+        /// <summary>
+        /// P2-SEC-01 & P2-SEC-02 FIX / SEC-APP-01 / TASK-INF-08: Lấy danh sách lớp học mà người dùng hiện tại được phép truy cập (đệm trên Redis 2 phút)
+        /// - Leadership (Admin, Cha Xứ, BĐH): Toàn bộ lớp
+        /// - BranchHead (Trưởng khối): Fail-closed nếu chưa gán ManagedGradeLevel; chỉ các lớp thuộc khối phụ trách
+        /// - Teacher (Giáo lý viên): Chỉ các lớp được phân công trong ClassTeachers khớp AcademicYearId
+        /// - ProbationaryTeacher (GLV Dự Bị): Chỉ các lớp được phân công khớp AcademicYearId thuộc Ca Sáng (loại trừ Bao Đồng, Dự Bị)
+        /// </summary>
+        private async Task<List<ClassRoom>> GetAuthorizedClassesAsync(int academicYearId)
+        {
+            var allYearClasses = await _cache.GetOrSetAsync(
+                RedisAttendanceKeys.ClassesByYear(academicYearId),
+                async () => await _context.Classes
+                    .AsNoTracking()
+                    .Where(c => academicYearId == 0 || c.AcademicYearId == academicYearId)
+                    .OrderBy(c => c.GradeLevel)
+                    .ThenBy(c => c.Name)
+                    .ToListAsync(),
+                MetadataCacheTtl);
+
+            if (IsLeadership)
+            {
+                return allYearClasses;
+            }
+
             if (User.IsInRole(UserRole.BranchHead))
             {
                 var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
                 if (string.IsNullOrWhiteSpace(managedGrade))
                 {
-                    return Json(new { success = true, academicYear = currentYear.Name, students = new List<OfflineStudentCacheItemDto>() });
+                    return new List<ClassRoom>();
                 }
-                enrollmentsQuery = enrollmentsQuery.Where(e => e.ClassRoom.GradeLevel == managedGrade);
+
+                return allYearClasses
+                    .Where(c => string.Equals(c.GradeLevel.Trim(), managedGrade.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .ToList();
             }
 
-            if (classId.HasValue && classId.Value > 0)
+            var uid = CurrentUserId;
+            if (uid <= 0)
             {
-                enrollmentsQuery = enrollmentsQuery.Where(e => e.ClassRoomId == classId.Value);
+                return new List<ClassRoom>();
             }
 
-            var students = await enrollmentsQuery
-                .OrderBy(e => e.ClassRoom.Name)
-                .ThenBy(e => e.Student.StudentCode)
-                .Select(e => new OfflineStudentCacheItemDto
-                {
-                    EnrollmentId = e.Id,
-                    StudentId = e.StudentId,
-                    StudentCode = e.Student.StudentCode.ToUpper(),
-                    ChristianName = e.Student.ChristianName,
-                    FullName = (e.Student.FirstName + " " + e.Student.LastName).Trim(),
-                    Gender = e.Student.Gender ?? "Nam",
-                    ClassId = e.ClassRoomId,
-                    ClassName = e.ClassRoom.Name,
-                    GradeLevel = e.ClassRoom.GradeLevel
-                })
-                .AsNoTracking()
-                .ToListAsync();
-
-            return Json(new
+            if (User.IsInRole(UserRole.ProbationaryTeacher))
             {
-                success = true,
-                academicYear = currentYear.Name,
-                cachedAtUtc = DateTime.UtcNow,
-                totalCount = students.Count,
-                students
-            });
+                var assignedClassIds = await GetTeacherAssignedClassIdsCachedAsync(uid, academicYearId);
+                return allYearClasses
+                    .Where(c => assignedClassIds.Contains(c.Id) &&
+                                !GradeLevel.IsAfternoonSession(c.Session, c.GradeLevel))
+                    .ToList();
+            }
+
+            if (User.IsInRole(UserRole.Teacher))
+            {
+                var assignedClassIds = await GetTeacherAssignedClassIdsCachedAsync(uid, academicYearId);
+                return allYearClasses
+                    .Where(c => assignedClassIds.Contains(c.Id))
+                    .ToList();
+            }
+
+            return new List<ClassRoom>();
         }
 
         /// <summary>
-        /// 2. POST: /Attendance/SyncOfflineQueue (TASK-P3-06.4 & TASK-P3-06.5)
-        /// Đồng bộ hàng đợi điểm danh Offline từ IndexedDB lên Server kèm xử lý xung đột (Conflict Resolution)
+        /// P2-SEC-01 FIX / SEC-APP-01 / TASK-INF-08: Kiểm tra người dùng hiện tại có quyền thao tác trên classId hay không (đệm metadata trên Redis 2 phút)
         /// </summary>
-        [HttpPost]
-        [ValidateAntiForgeryToken]
-        public async Task<IActionResult> SyncOfflineQueue([FromBody] OfflineSyncQueueRequestDto request)
+        private async Task<bool> CanAccessClassAsync(int classId)
         {
-            if (request == null || request.Records == null || !request.Records.Any())
-            {
-                return Json(new { success = true, syncedCount = 0, syncedClientIds = new List<string>(), message = "Không có dữ liệu chờ đồng bộ." });
-            }
+            if (classId <= 0) return false;
+            if (IsLeadership) return true;
 
-            var currentYear = await _context.AcademicYears
-                .AsNoTracking()
-                .FirstOrDefaultAsync(y => y.IsCurrent);
+            var targetClass = await _cache.GetOrSetAsync(
+                RedisAttendanceKeys.ClassMetadata(classId),
+                async () => await _context.Classes
+                    .AsNoTracking()
+                    .Where(c => c.Id == classId)
+                    .Select(c => new RedisClassMetaItem
+                    {
+                        Id = c.Id,
+                        Name = c.Name,
+                        GradeLevel = c.GradeLevel,
+                        Session = c.Session,
+                        AcademicYearId = c.AcademicYearId
+                    })
+                    .FirstOrDefaultAsync(),
+                MetadataCacheTtl);
 
-            if (currentYear == null)
-            {
-                return BadRequest(new { success = false, message = "Chưa kích hoạt niên khóa hiện hành." });
-            }
+            if (targetClass == null) return false;
 
-            // Kiểm tra phạm vi quyền hạn theo khối nếu là BranchHead
-            string? managedGrade = null;
             if (User.IsInRole(UserRole.BranchHead))
             {
-                managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
+                var managedGrade = User.FindFirst("ManagedGradeLevel")?.Value;
                 if (string.IsNullOrWhiteSpace(managedGrade))
                 {
-                    return Forbid();
+                    return false;
+                }
+
+                return string.Equals(targetClass.GradeLevel.Trim(), managedGrade.Trim(), StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (User.IsInRole(UserRole.ProbationaryTeacher))
+            {
+                if (GradeLevel.IsAfternoonSession(targetClass.Session, targetClass.GradeLevel))
+                {
+                    return false;
                 }
             }
-
-            var enrollmentIds = request.Records
-                .Where(r => r.EnrollmentId > 0)
-                .Select(r => r.EnrollmentId)
-                .Distinct()
-                .ToList();
-
-            var studentCodes = request.Records
-                .Where(r => r.EnrollmentId <= 0 && !string.IsNullOrWhiteSpace(r.StudentCode))
-                .Select(r => r.StudentCode.Trim().ToUpperInvariant())
-                .Distinct()
-                .ToList();
-
-            var validEnrollments = await _context.Enrollments
-                .Include(e => e.Student)
-                .Include(e => e.ClassRoom)
-                .Where(e => e.ClassRoom.AcademicYearId == currentYear.Id &&
-                            (enrollmentIds.Contains(e.Id) || studentCodes.Contains(e.Student.StudentCode.ToUpper())))
-                .AsNoTracking()
-                .ToListAsync();
-
-            var enrollmentById = validEnrollments.ToDictionary(e => e.Id, e => e);
-            var enrollmentByCode = validEnrollments
-                .GroupBy(e => e.Student.StudentCode.ToUpperInvariant())
-                .ToDictionary(g => g.Key, g => g.First());
-
-            var syncedClientIds = new List<string>();
-            int upsertedCount = 0;
-
-            var strategy = _context.Database.CreateExecutionStrategy();
-
-            try
+            else if (!User.IsInRole(UserRole.Teacher))
             {
-                await strategy.ExecuteAsync(async () =>
-                {
-                    await using var transaction = await _context.Database.BeginTransactionAsync();
-
-                    // Sắp xếp theo thời gian thực tế phát sinh ở Client từ sớm đến muộn
-                    var orderedRecords = request.Records.OrderBy(r => r.ClientTimestampUtc).ToList();
-
-                    var targetDates = orderedRecords
-                        .Select(r => DateTime.SpecifyKind(r.AttendanceDate.Date, DateTimeKind.Utc))
-                        .Distinct()
-                        .ToList();
-
-                    var validEnrIds = validEnrollments.Select(e => e.Id).ToList();
-
-                    var existingAttendances = await _context.Attendances
-                        .Where(a => validEnrIds.Contains(a.EnrollmentId) && targetDates.Contains(a.AttendanceDate))
-                        .ToListAsync();
-
-                    var attendanceMap = existingAttendances
-                        .ToDictionary(a => (a.EnrollmentId, a.AttendanceDate.Date), a => a);
-
-                    foreach (var item in orderedRecords)
-                    {
-                        Enrollment? targetEnrollment = null;
-                        if (item.EnrollmentId > 0 && enrollmentById.TryGetValue(item.EnrollmentId, out var enrById))
-                        {
-                            targetEnrollment = enrById;
-                        }
-                        else if (!string.IsNullOrWhiteSpace(item.StudentCode) &&
-                                 enrollmentByCode.TryGetValue(item.StudentCode.Trim().ToUpperInvariant(), out var enrByCode))
-                        {
-                            targetEnrollment = enrByCode;
-                        }
-
-                        if (targetEnrollment == null)
-                        {
-                            continue;
-                        }
-
-                        // Chặn ghi chéo khối nếu là Trưởng khối
-                        if (!string.IsNullOrEmpty(managedGrade) &&
-                            !string.Equals(targetEnrollment.ClassRoom.GradeLevel, managedGrade, StringComparison.OrdinalIgnoreCase))
-                        {
-                            continue;
-                        }
-
-                        var attDate = DateTime.SpecifyKind(item.AttendanceDate.Date, DateTimeKind.Utc);
-                        TimeSpan? incomingMassTime = TimeSpan.TryParse(item.MassCheckInTimeStr, out var mTs) ? mTs : null;
-                        TimeSpan? incomingClassTime = TimeSpan.TryParse(item.ClassCheckInTimeStr, out var cTs) ? cTs : null;
-
-                        if (!attendanceMap.TryGetValue((targetEnrollment.Id, attDate), out var existing))
-                        {
-                            existing = new Attendance
-                            {
-                                EnrollmentId = targetEnrollment.Id,
-                                AttendanceDate = attDate,
-                                DayOfWeek = attDate.DayOfWeek,
-                                AttendedMass = item.AttendedMass,
-                                MassStatus = item.MassStatus,
-                                MassCheckInTime = incomingMassTime,
-                                ClassAttended = item.ClassAttended,
-                                ClassStatus = item.ClassStatus,
-                                ClassCheckInTime = incomingClassTime,
-                                Note = item.Note,
-                                CreatedAt = DateTime.UtcNow
-                            };
-                            _context.Attendances.Add(existing);
-                            attendanceMap[(targetEnrollment.Id, attDate)] = existing;
-                        }
-                        else
-                        {
-                            // THUẬT TOÁN XỬ LÝ XUNG ĐỘT (CONFLICT RESOLUTION - TASK-P3-06.5):
-                            // Nếu nhiều thiết bị cùng đồng bộ cho 1 học sinh:
-                            // 1. Ưu tiên giữ trạng thái Có mặt (Attended = true) và thời gian CheckInTime sớm nhất
-                            if (item.RecordType == "QR_SCAN")
-                            {
-                                if (item.AttendedMass)
-                                {
-                                    if (!existing.AttendedMass)
-                                    {
-                                        existing.AttendedMass = true;
-                                        existing.MassStatus = item.MassStatus;
-                                        existing.MassCheckInTime = incomingMassTime;
-                                    }
-                                    else if (incomingMassTime.HasValue &&
-                                             (!existing.MassCheckInTime.HasValue || incomingMassTime.Value < existing.MassCheckInTime.Value))
-                                    {
-                                        // Lấy thời점 quét sớm hơn và trạng thái tốt hơn
-                                        existing.MassCheckInTime = incomingMassTime;
-                                        existing.MassStatus = PickBetterAttendanceStatus(existing.MassStatus, item.MassStatus);
-                                    }
-                                }
-
-                                if (item.ClassAttended)
-                                {
-                                    if (!existing.ClassAttended)
-                                    {
-                                        existing.ClassAttended = true;
-                                        existing.ClassStatus = item.ClassStatus;
-                                        existing.ClassCheckInTime = incomingClassTime;
-                                    }
-                                    else if (incomingClassTime.HasValue &&
-                                             (!existing.ClassCheckInTime.HasValue || incomingClassTime.Value < existing.ClassCheckInTime.Value))
-                                    {
-                                        existing.ClassCheckInTime = incomingClassTime;
-                                        existing.ClassStatus = PickBetterAttendanceStatus(existing.ClassStatus, item.ClassStatus);
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                // Bản ghi từ Sổ Điểm Danh Lớp (BATCH_ROW):
-                                // Nếu trước đó học sinh đã quét QR có mặt (có MassCheckInTime / ClassCheckInTime) mà bản lưu sổ lớp chưa kịp cập nhật thì bảo toàn lượt quét QR
-                                if (!(existing.AttendedMass && existing.MassCheckInTime.HasValue && !item.AttendedMass))
-                                {
-                                    existing.AttendedMass = item.AttendedMass;
-                                    existing.MassStatus = item.MassStatus;
-                                }
-
-                                if (!(existing.ClassAttended && existing.ClassCheckInTime.HasValue && !item.ClassAttended))
-                                {
-                                    existing.ClassAttended = item.ClassAttended;
-                                    existing.ClassStatus = item.ClassStatus;
-                                }
-
-                                if (!string.IsNullOrWhiteSpace(item.Note))
-                                {
-                                    existing.Note = item.Note;
-                                }
-                            }
-                        }
-
-                        syncedClientIds.Add(item.ClientRecordId);
-                        upsertedCount++;
-                    }
-
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                });
-
-                _logger.LogInformation("AUDIT OFFLINE_SYNC: User={User} synced {Count} offline attendance records.",
-                    User.Identity?.Name, upsertedCount);
-
-                return Json(new
-                {
-                    success = true,
-                    syncedCount = upsertedCount,
-                    syncedClientIds,
-                    message = $"Đã đồng bộ thành công {upsertedCount} lượt điểm danh ngoại tuyến lên máy chủ!"
-                });
+                return false;
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Lỗi khi đồng bộ dữ liệu điểm danh Offline");
-                return StatusCode(500, new
-                {
-                    success = false,
-                    message = "Đã xảy ra lỗi khi đồng bộ dữ liệu lên máy chủ. Dữ liệu vẫn được giữ an toàn trên thiết bị để thử lại."
-                });
-            }
+
+            var uid = CurrentUserId;
+            if (uid <= 0) return false;
+
+            var assignedClassIds = await GetTeacherAssignedClassIdsCachedAsync(uid, targetClass.AcademicYearId);
+            return assignedClassIds.Contains(classId);
         }
 
-        /// <summary>
-        /// Ưu tiên giữ trạng thái điểm danh có lợi nhất khi 2 thiết bị cùng quét mã cho 1 học sinh
-        /// </summary>
-        private static string PickBetterAttendanceStatus(string currentStatus, string incomingStatus)
+        private sealed class AttendanceStatGroupProjection
         {
-            static int Rank(string status) => status switch
-            {
-                AttendanceStatus.LinedUp => 4,
-                AttendanceStatus.Present => 3,
-                AttendanceStatus.Late => 2,
-                AttendanceStatus.AbsentPermitted => 1,
-                _ => 0
-            };
-
-            return Rank(incomingStatus) > Rank(currentStatus) ? incomingStatus : currentStatus;
+            public long EnrollmentId { get; init; }
+            public DayOfWeek DayOfWeek { get; init; }
+            public bool AttendedMass { get; init; }
+            public string MassStatus { get; init; } = string.Empty;
+            public bool ClassAttended { get; init; }
+            public string ClassStatus { get; init; } = string.Empty;
+            public int Count { get; init; }
         }
         #endregion
 
@@ -1672,5 +1744,66 @@ namespace ManagerStudentCaltholic.Controllers
                     : "Tất cả dữ liệu trên Redis đã được đồng bộ với PostgreSQL."
             });
         }
+
+        #region FEAT-P4-05: Parent Attendance Dispute Review APIs
+
+        [HttpGet]
+        public async Task<IActionResult> GetClassDisputes(int classId, string status = "PENDING")
+        {
+            if (!await CanAccessClassAsync(classId))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền xem phản ánh của lớp này." });
+            }
+
+            var list = await _disputeService.GetDisputesForClassAsync(classId, status, User);
+            return Ok(new { success = true, data = list });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ReviewDispute([FromBody] ReviewAttendanceDisputeRequestDto dto)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(new { success = false, message = "Dữ liệu xét duyệt không hợp lệ." });
+            }
+
+            var disputeMeta = await _context.AttendanceDisputeRequests
+                .AsNoTracking()
+                .Where(d => d.Id == dto.DisputeId)
+                .Select(d => new
+                {
+                    d.Id,
+                    d.ClassRoomId,
+                    StudentId = d.Enrollment != null ? d.Enrollment.StudentId : d.StudentId
+                })
+                .FirstOrDefaultAsync();
+
+            if (disputeMeta != null)
+            {
+                if (!await CanAccessClassAsync(disputeMeta.ClassRoomId))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có thẩm quyền xét duyệt yêu cầu của lớp này." });
+                }
+
+                var linkedStudentId = await StaffSelfActionGuard.GetLinkedStudentIdAsync(_context, _cache, CurrentUserId);
+                if (StaffSelfActionGuard.IsSelfStudentAction(linkedStudentId, disputeMeta.StudentId))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = "Bạn không có quyền tự xét duyệt yêu cầu đính chính điểm danh của chính mình." });
+                }
+            }
+
+            var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+            var (success, message) = await _disputeService.ReviewDisputeByTeacherAsync(dto, User, ip);
+
+            if (!success)
+            {
+                return BadRequest(new { success = false, message });
+            }
+
+            return Ok(new { success = true, message });
+        }
+
+        #endregion
     }
 }

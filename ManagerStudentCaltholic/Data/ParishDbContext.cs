@@ -1,4 +1,4 @@
-﻿using ManagerStudentCaltholic.Interface.Models;
+using ManagerStudentCaltholic.Interface.Models;
 using ManagerStudentCaltholic.Models.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,6 +31,9 @@ namespace ManagerStudentCaltholic.Data
 
         // --- Syllabus & Lesson Plans (Epic 9: TASK-904) ---
         public DbSet<ClassLessonDocument> ClassLessonDocuments => Set<ClassLessonDocument>();
+        public DbSet<ClassCurriculumDocument> ClassCurriculumDocuments => Set<ClassCurriculumDocument>();
+        public DbSet<ClassCurriculumVersion> ClassCurriculumVersions => Set<ClassCurriculumVersion>();
+        public DbSet<ClassLessonPlan> ClassLessonPlans => Set<ClassLessonPlan>();
 
         // --- Grade Configuration & Records (Epic 10: TASK-1001, TASK-1002) ---
         public DbSet<GradeConfiguration> GradeConfigurations => Set<GradeConfiguration>();
@@ -54,6 +57,37 @@ namespace ManagerStudentCaltholic.Data
         public DbSet<SacramentApprovalBatch> SacramentApprovalBatches => Set<SacramentApprovalBatch>();
         public DbSet<SacramentApprovalItem> SacramentApprovalItems => Set<SacramentApprovalItem>();
 
+        // --- Mass Campaign (Phase 3: FEAT-P4-01) ---
+        public DbSet<MassCampaign> MassCampaigns => Set<MassCampaign>();
+        public DbSet<MassCampaignRecord> MassCampaignRecords => Set<MassCampaignRecord>();
+
+        // --- Student Code History (Phase 3: FEAT-P4-04) ---
+        public DbSet<StudentCodeHistory> StudentCodeHistories => Set<StudentCodeHistory>();
+        public DbSet<AttendanceDisputeRequest> AttendanceDisputeRequests => Set<AttendanceDisputeRequest>();
+        public DbSet<FeaturePermissionRule> FeaturePermissionRules => Set<FeaturePermissionRule>();
+
+        // --- Internal Staff Quick Lookup (Phase 5: FEAT-P5-01 / TASK-P5-01.1) ---
+        public DbSet<StaffQuickLookupLog> StaffQuickLookupLogs => Set<StaffQuickLookupLog>();
+        public DbSet<LookupViewOption> LookupViewOptions => Set<LookupViewOption>();
+
+        // --- Cloud Media Storage (Phase 5: FEAT-P5-08) ---
+        public DbSet<CloudMediaFile> CloudMediaFiles => Set<CloudMediaFile>();
+
+        // --- Attendance Score Column & Review (Phase 6: FEAT-P6-02) ---
+        public DbSet<AttendanceGradingConfig> AttendanceGradingConfigs => Set<AttendanceGradingConfig>();
+        public DbSet<GradeAuditLog> GradeAuditLogs => Set<GradeAuditLog>();
+
+        // --- Attendance Formula Sample Preset & PDF (FEAT-ATT-SAMPLE) ---
+        public DbSet<AttendanceFormulaConfig> AttendanceFormulaConfigs => Set<AttendanceFormulaConfig>();
+        public DbSet<StudentAttendanceScoreDetail> StudentAttendanceScoreDetails => Set<StudentAttendanceScoreDetail>();
+
+        // --- In-App Event Popup Banner & Auto Background (FEAT-EVT-POPUP) ---
+        public DbSet<InAppPopup> InAppPopups => Set<InAppPopup>();
+        public DbSet<InAppPopupBackgroundSchedule> InAppPopupBackgroundSchedules => Set<InAppPopupBackgroundSchedule>();
+
+        // --- Persistent Data Protection Key Ring ---
+        public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -62,15 +96,47 @@ namespace ManagerStudentCaltholic.Data
             modelBuilder.Entity<Student>().HasQueryFilter(e => !e.IsDeleted);
             modelBuilder.Entity<ClassRoom>().HasQueryFilter(e => !e.IsDeleted);
             modelBuilder.Entity<Enrollment>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<AbsenceRequest>().HasQueryFilter(r => !r.Enrollment.IsDeleted);
+            modelBuilder.Entity<AttendanceRuleConfig>().HasQueryFilter(r => !r.ClassRoom.IsDeleted);
+            modelBuilder.Entity<ClassLessonDocument>(entity =>
+            {
+                entity.HasQueryFilter(d => !d.ClassRoom.IsDeleted);
+                entity.HasOne(d => d.CloudFile)
+                      .WithMany()
+                      .HasForeignKey(d => d.CloudFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(d => d.CloudFileId);
+            });
 
             // Đánh index cho trường IsDeleted để truy vấn cực nhanh
-            modelBuilder.Entity<Student>().HasIndex(e => e.IsDeleted);
+            modelBuilder.Entity<Student>(entity =>
+            {
+                entity.HasIndex(e => e.IsDeleted);
+                entity.HasIndex(e => e.StudentCode);
+                entity.HasIndex(e => new { e.LastName, e.FirstName });
+                entity.HasIndex(e => e.ChristianName);
+                entity.HasIndex(e => e.BaoDongPromiseDate);
+                entity.HasIndex(e => e.CatechistPromiseDate);
+                entity.HasOne(e => e.AvatarCloudFile)
+                      .WithMany()
+                      .HasForeignKey(e => e.AvatarCloudFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(e => e.AvatarCloudFileId);
+            });
             modelBuilder.Entity<ClassRoom>().HasIndex(e => e.IsDeleted);
             modelBuilder.Entity<Enrollment>().HasIndex(e => e.IsDeleted);
+            modelBuilder.Entity<Enrollment>().HasIndex(e => new { e.StudentId, e.AcademicYearId });
 
             modelBuilder.Entity<ClassRoom>(entity =>
             {
                 entity.Property(c => c.IsGradeLocked).HasDefaultValue(false);
+                entity.Property(c => c.Session)
+                      .HasMaxLength(20)
+                      .HasDefaultValue(GradeLevel.SessionMorning)
+                      .IsRequired();
+
+                entity.HasIndex(c => c.Session);
+                entity.HasIndex(c => new { c.GradeLevel, c.Session });
 
                 entity.HasOne(c => c.ClassRoomLocation)
                       .WithMany()
@@ -78,12 +144,21 @@ namespace ManagerStudentCaltholic.Data
                       .OnDelete(DeleteBehavior.SetNull);
             });
 
-            // Ràng buộc duy nhất: 1 học sinh chỉ xếp vào 1 lớp trong cùng 1 niên khóa
-            modelBuilder.Entity<Enrollment>()
-                .HasIndex(e => new { e.StudentId, e.ClassRoomId }).IsUnique();
+            // INV-D1 FIX: Ràng buộc duy nhất thực sự theo (StudentId, AcademicYearId) cho bản ghi chưa xóa mềm:
+            // 1 học sinh chỉ được xếp tối đa 1 lớp trong cùng 1 niên khóa.
+            modelBuilder.Entity<Enrollment>(entity =>
+            {
+                entity.HasIndex(e => new { e.StudentId, e.AcademicYearId })
+                      .IsUnique()
+                      .HasDatabaseName("UX_Enrollments_StudentId_AcademicYearId_Active")
+                      .HasFilter("\"IsDeleted\" = false");
+
+                entity.HasIndex(e => new { e.StudentId, e.ClassRoomId });
+            });
 
             modelBuilder.Entity<Attendance>(entity =>
             {
+                entity.HasQueryFilter(a => !a.Enrollment.IsDeleted);
                 entity.HasIndex(a => new { a.EnrollmentId, a.AttendanceDate }).IsUnique();
                 entity.HasIndex(a => a.AttendanceDate);
                 entity.HasIndex(a => new { a.DayOfWeek, a.AttendedMass });
@@ -102,6 +177,7 @@ namespace ManagerStudentCaltholic.Data
             {
                 entity.ToTable("AttendanceAuditLogs");
                 entity.HasKey(a => a.Id);
+                entity.HasQueryFilter(a => !a.Attendance.Enrollment.IsDeleted);
 
                 entity.HasOne(a => a.Attendance)
                       .WithMany()
@@ -123,6 +199,7 @@ namespace ManagerStudentCaltholic.Data
             {
                 entity.ToTable("ClassTeachers");
                 entity.HasKey(ct => ct.Id);
+                entity.HasQueryFilter(ct => !ct.ClassRoom.IsDeleted);
 
                 entity.HasOne(ct => ct.User)
                       .WithMany()
@@ -176,7 +253,22 @@ namespace ManagerStudentCaltholic.Data
                       .HasForeignKey(u => u.StudentId)
                       .OnDelete(DeleteBehavior.SetNull);
 
+                entity.HasOne(u => u.LinkedStudent)
+                      .WithOne()
+                      .HasForeignKey<User>(u => u.LinkedStudentId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasIndex(u => u.LinkedStudentId)
+                      .IsUnique()
+                      .HasFilter("\"LinkedStudentId\" IS NOT NULL");
+
                 entity.HasIndex(u => u.ManagedGradeLevel);
+
+                entity.HasOne(u => u.AvatarCloudFile)
+                      .WithMany()
+                      .HasForeignKey(u => u.AvatarCloudFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(u => u.AvatarCloudFileId);
             });
 
             modelBuilder.Entity<RefreshToken>(entity =>
@@ -250,6 +342,7 @@ namespace ManagerStudentCaltholic.Data
             {
                 entity.ToTable("ClassSchedules");
                 entity.HasKey(s => s.Id);
+                entity.HasQueryFilter(s => !s.ClassRoom.IsDeleted);
 
                 entity.HasOne(s => s.ClassRoom)
                       .WithMany()
@@ -292,12 +385,19 @@ namespace ManagerStudentCaltholic.Data
 
                 entity.HasIndex(r => new { r.ClassRoomLocationId, r.Status });
                 entity.HasIndex(r => r.ReporterUserId);
+
+                entity.HasOne(r => r.CloudImageFile)
+                      .WithMany()
+                      .HasForeignKey(r => r.CloudImageFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(r => r.CloudImageFileId);
             });
 
             modelBuilder.Entity<ClassLessonPlan>(entity =>
             {
                 entity.ToTable("ClassLessonPlans");
                 entity.HasKey(p => p.Id);
+                entity.HasQueryFilter(p => !p.ClassRoom.IsDeleted);
 
                 entity.HasOne(p => p.ClassRoom)
                       .WithMany()
@@ -325,6 +425,41 @@ namespace ManagerStudentCaltholic.Data
                 entity.HasIndex(p => new { p.ClassRoomId, p.LessonDate });
                 entity.HasIndex(p => p.AcademicYearId);
                 entity.HasIndex(p => p.AssignedTeacherUserId);
+                entity.HasOne(p => p.CurriculumDocument)
+                      .WithMany(c => c.LessonPlans)
+                      .HasForeignKey(p => p.CurriculumDocumentId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(p => p.CurriculumDocumentId);
+            });
+
+            // --- FEAT-P5-07: Class Curriculum Documents & Versions ---
+            modelBuilder.Entity<ClassCurriculumDocument>(entity =>
+            {
+                entity.ToTable("ClassCurriculumDocuments");
+                entity.HasKey(c => c.Id);
+                entity.HasQueryFilter(c => !c.ClassRoom.IsDeleted);
+                entity.HasOne(c => c.ClassRoom).WithMany().HasForeignKey(c => c.ClassRoomId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(c => c.AcademicYear).WithMany().HasForeignKey(c => c.AcademicYearId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(c => c.CreatedByUser).WithMany().HasForeignKey(c => c.CreatedByUserId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne(c => c.UpdatedByUser).WithMany().HasForeignKey(c => c.UpdatedByUserId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasMany(c => c.Versions).WithOne(v => v.CurriculumDocument).HasForeignKey(v => v.ClassCurriculumDocumentId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(c => new { c.ClassRoomId, c.AcademicYearId });
+                entity.HasIndex(c => c.AcademicYearId);
+                entity.HasOne(c => c.CloudFile).WithMany().HasForeignKey(c => c.CloudFileId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(c => c.CloudFileId);
+            });
+
+            modelBuilder.Entity<ClassCurriculumVersion>(entity =>
+            {
+                entity.ToTable("ClassCurriculumVersions");
+                entity.HasKey(v => v.Id);
+                entity.HasQueryFilter(v => !v.CurriculumDocument.ClassRoom.IsDeleted);
+                entity.HasOne(v => v.CurriculumDocument).WithMany(c => c.Versions).HasForeignKey(v => v.ClassCurriculumDocumentId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(v => v.CreatedByUser).WithMany().HasForeignKey(v => v.CreatedByUserId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne(v => v.CloudFile).WithMany().HasForeignKey(v => v.CloudFileId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(v => new { v.ClassCurriculumDocumentId, v.VersionNumber });
+                entity.HasIndex(v => v.CreatedAt);
+                entity.HasIndex(v => v.CloudFileId);
             });
 
             // 5. GOVERNANCE & ROLES (TASK-906 & TASK-907)
@@ -412,6 +547,7 @@ namespace ManagerStudentCaltholic.Data
             {
                 entity.ToTable("GradeRecords");
                 entity.HasKey(r => r.Id);
+                entity.HasQueryFilter(r => !r.Enrollment.IsDeleted);
 
                 entity.HasOne(r => r.Enrollment)
                       .WithMany(e => e.GradeRecords)
@@ -515,7 +651,9 @@ namespace ManagerStudentCaltholic.Data
                 entity.Property(r => r.CreatedBy).HasMaxLength(100).IsRequired(false);
                 entity.Property(r => r.UpdatedBy).HasMaxLength(100).IsRequired(false);
 
-                entity.HasIndex(r => new { r.StudentId, r.SacramentType }).IsUnique();
+                entity.HasIndex(r => new { r.StudentId, r.SacramentType })
+                      .IsUnique()
+                      .HasFilter("\"IsDeleted\" = false");
             });
 
             modelBuilder.Entity<SacramentApprovalBatch>(entity =>
@@ -543,6 +681,7 @@ namespace ManagerStudentCaltholic.Data
             {
                 entity.ToTable("SacramentApprovalItems");
                 entity.HasKey(i => i.Id);
+                entity.HasQueryFilter(i => !i.Batch!.IsDeleted && !i.Enrollment!.IsDeleted && !i.Student!.IsDeleted);
 
                 entity.HasIndex(i => new { i.BatchId, i.StudentId }).IsUnique();
                 entity.HasIndex(i => i.EnrollmentId);
@@ -562,13 +701,492 @@ namespace ManagerStudentCaltholic.Data
                       .HasForeignKey(i => i.EnrollmentId)
                       .OnDelete(DeleteBehavior.Cascade);
             });
+
+            // Thêm cấu hình vào cuối hàm OnModelCreating(ModelBuilder modelBuilder):
+            modelBuilder.Entity<MassCampaign>(entity =>
+            {
+                entity.ToTable("MassCampaigns");
+                entity.HasKey(c => c.Id);
+                entity.HasQueryFilter(c => !c.IsDeleted);
+
+                entity.HasIndex(c => new { c.AcademicYearId, c.ClassRoomId, c.Status });
+                entity.HasIndex(c => c.IsDeleted);
+
+                entity.HasOne(c => c.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(c => c.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(c => c.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(c => c.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<MassCampaignRecord>(entity =>
+            {
+                entity.ToTable("MassCampaignRecords");
+                entity.HasKey(r => r.Id);
+                entity.HasQueryFilter(r => !r.Campaign!.IsDeleted && !r.Enrollment!.IsDeleted && !r.Student!.IsDeleted);
+
+                entity.HasIndex(r => new { r.CampaignId, r.EnrollmentId, r.AttendanceDate }).IsUnique();
+                entity.HasIndex(r => new { r.StudentId, r.AttendanceDate });
+
+                entity.HasOne(r => r.Campaign)
+                      .WithMany(c => c.Records)
+                      .HasForeignKey(r => r.CampaignId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(r => r.Student)
+                      .WithMany()
+                      .HasForeignKey(r => r.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(r => r.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(r => r.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<StudentCodeHistory>(entity =>
+            {
+                entity.ToTable("StudentCodeHistories");
+                entity.HasKey(h => h.Id);
+                entity.HasQueryFilter(h => !h.Student!.IsDeleted);
+
+                entity.HasIndex(h => h.OriginalCode);
+                entity.HasIndex(h => h.ArchivedYearCode);
+                entity.HasIndex(h => h.NewCode);
+                entity.HasIndex(h => new { h.StudentId, h.SourceAcademicYearId });
+
+                entity.HasOne(h => h.Student)
+                      .WithMany()
+                      .HasForeignKey(h => h.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(h => h.SourceAcademicYear)
+                      .WithMany()
+                      .HasForeignKey(h => h.SourceAcademicYearId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<AttendanceDisputeRequest>(entity =>
+            {
+                entity.ToTable("AttendanceDisputeRequests");
+                entity.HasKey(d => d.Id);
+                entity.HasQueryFilter(d => !d.ClassRoom!.IsDeleted && !d.Enrollment!.IsDeleted && !d.Student!.IsDeleted);
+
+                entity.HasIndex(d => new { d.ClassRoomId, d.Status, d.CreatedAt });
+                entity.HasIndex(d => new { d.EnrollmentId, d.AttendanceDate, d.SessionScope });
+
+                entity.HasOne(d => d.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(d => d.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(d => d.Student)
+                      .WithMany()
+                      .HasForeignKey(d => d.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(d => d.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(d => d.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(d => d.Campaign)
+                      .WithMany()
+                      .HasForeignKey(d => d.CampaignId)
+                      .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<FeaturePermissionRule>(entity =>
+            {
+                entity.ToTable("FeaturePermissionRules");
+                entity.HasKey(r => r.Id);
+                entity.HasIndex(r => r.FeatureCode).IsUnique();
+                entity.HasIndex(r => new { r.MasterCode, r.IsEnabled, r.SortOrder });
+                entity.Property(r => r.SeasonMode).HasMaxLength(30).HasDefaultValue(FeatureSeasonMode.Always);
+            });
+
+            // FEAT-P5-01 (TASK-P5-01.1): Cấu hình Schema Lịch sử Tra cứu & Chế độ xem
+            modelBuilder.Entity<StaffQuickLookupLog>(entity =>
+            {
+                entity.ToTable("StaffQuickLookupLogs");
+                entity.HasKey(l => l.Id);
+                entity.HasQueryFilter(l => !l.Student!.IsDeleted);
+
+                entity.HasIndex(l => new { l.UserId, l.LookedUpAt });
+                entity.HasIndex(l => l.StudentId);
+
+                entity.Property(l => l.SearchTerm).HasMaxLength(150);
+                entity.Property(l => l.SelectedOption).HasMaxLength(50).HasDefaultValue("OVERVIEW");
+                entity.Property(l => l.IpAddress).HasMaxLength(50);
+                entity.Property(l => l.LookedUpAt).HasDefaultValueSql("NOW()");
+
+                entity.HasOne(l => l.User)
+                      .WithMany()
+                      .HasForeignKey(l => l.UserId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(l => l.Student)
+                      .WithMany()
+                      .HasForeignKey(l => l.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<LookupViewOption>(entity =>
+            {
+                entity.ToTable("LookupViewOptions");
+                entity.HasKey(o => o.Id);
+
+                entity.HasIndex(o => o.OptionCode).IsUnique();
+
+                entity.Property(o => o.OptionCode).HasMaxLength(50).IsRequired();
+                entity.Property(o => o.DisplayName).HasMaxLength(100).IsRequired();
+                entity.Property(o => o.Description).HasMaxLength(255);
+                entity.Property(o => o.IconClass).HasMaxLength(50).HasDefaultValue("bi-card-list");
+                entity.Property(o => o.BadgeColor).HasMaxLength(30).HasDefaultValue("primary");
+                entity.Property(o => o.SortOrder).HasDefaultValue(1);
+                entity.Property(o => o.IsActive).HasDefaultValue(true);
+
+                // Seed 4 Options mặc định theo yêu cầu FEAT-P5-01
+                entity.HasData(
+                    new LookupViewOption
+                    {
+                        Id = 1,
+                        OptionCode = "OVERVIEW",
+                        DisplayName = "Tổng quan",
+                        Description = "Hồ sơ cá nhân, phân bổ lớp học & tóm tắt tình trạng hiện tại",
+                        IconClass = "bi-person-badge",
+                        BadgeColor = "primary",
+                        SortOrder = 1,
+                        IsActive = true
+                    },
+                    new LookupViewOption
+                    {
+                        Id = 2,
+                        OptionCode = "ATTENDANCE_DETAIL",
+                        DisplayName = "Chuyên cần & Chiến dịch",
+                        Description = "Lễ Chúa Nhật & Thứ Năm gần nhất, giờ học & Chiến dịch đi lễ 1 tháng",
+                        IconClass = "bi-calendar-check",
+                        BadgeColor = "success",
+                        SortOrder = 2,
+                        IsActive = true
+                    },
+                    new LookupViewOption
+                    {
+                        Id = 3,
+                        OptionCode = "ACADEMIC_2Y_SACRAMENT",
+                        DisplayName = "Lịch sử 2 năm & Bí tích",
+                        Description = "ĐTB cả năm, tỷ lệ chuyên cần 2 năm trước, bảng điểm & mốc Bí tích",
+                        IconClass = "bi-journal-bookmark",
+                        BadgeColor = "warning",
+                        SortOrder = 3,
+                        IsActive = true
+                    },
+                    new LookupViewOption
+                    {
+                        Id = 4,
+                        OptionCode = "PARENT_CONTACT",
+                        DisplayName = "Liên hệ phụ huynh",
+                        Description = "Thông tin liên hệ phụ huynh, địa chỉ & mẫu soạn tin nhắn Zalo/SMS",
+                        IconClass = "bi-telephone",
+                        BadgeColor = "info",
+                        SortOrder = 4,
+                        IsActive = true
+                    }
+                );
+            });
+
+            // FEAT-P5-08: Cấu hình bảng CloudMediaFiles (Lưu trữ đám mây Google Drive & Fallback nội bộ)
+            modelBuilder.Entity<CloudMediaFile>(entity =>
+            {
+                entity.ToTable("CloudMediaFiles");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.IsDeleted);
+
+                entity.Property(e => e.Category).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.EntityName).HasMaxLength(80);
+                entity.Property(e => e.OriginalFileName).HasMaxLength(255).IsRequired();
+                entity.Property(e => e.StoredFileName).HasMaxLength(255).IsRequired();
+                entity.Property(e => e.ContentType).HasMaxLength(120).IsRequired();
+                entity.Property(e => e.Sha256Hash).HasMaxLength(64);
+                entity.Property(e => e.StorageProvider).HasMaxLength(30).IsRequired().HasDefaultValue(CloudStorageProvider.GoogleDrive);
+                entity.Property(e => e.ExternalFileId).HasMaxLength(150);
+                entity.Property(e => e.ExternalFolderId).HasMaxLength(150);
+                entity.Property(e => e.DriveFolderPath).HasMaxLength(300);
+                entity.Property(e => e.LocalFallbackPath).HasMaxLength(500);
+                entity.Property(e => e.SyncStatus).HasMaxLength(20).IsRequired().HasDefaultValue(CloudSyncStatus.Success);
+                entity.Property(e => e.RetryCount).HasDefaultValue(0);
+                entity.Property(e => e.LastError).HasMaxLength(1000);
+                entity.Property(e => e.UploadedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.IsDeleted).HasDefaultValue(false);
+
+                entity.HasIndex(e => new { e.Category, e.SyncStatus, e.CreatedAt });
+                entity.HasIndex(e => new { e.EntityName, e.EntityId });
+                entity.HasIndex(e => e.ExternalFileId);
+                entity.HasIndex(e => new { e.StorageProvider, e.SyncStatus });
+                entity.HasIndex(e => e.IsDeleted);
+            });
+
+            // FEAT-P6-02 (TASK-ATT-03): Cấu hình khung thời gian & công thức điểm Chuyên cần theo lớp/học kỳ
+            modelBuilder.Entity<AttendanceGradingConfig>(entity =>
+            {
+                entity.ToTable("AttendanceGradingConfigs");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.ClassRoom.IsDeleted);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.FormulaJson).IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.ClassRoomId, e.Semester }).IsUnique();
+                entity.HasIndex(e => e.ClassRoomId);
+            });
+
+            // FEAT-P6-02 (TASK-ATT-07): Nhật ký kiểm toán chốt điểm Chuyên cần
+            modelBuilder.Entity<GradeAuditLog>(entity =>
+            {
+                entity.ToTable("AttendanceScoreAuditLogs");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.Enrollment.IsDeleted);
+
+                entity.HasOne(e => e.GradeRecord)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeRecordId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(e => e.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.GradeConfiguration)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeConfigurationId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ActionSource).HasMaxLength(40).IsRequired().HasDefaultValue("STEP5_REAL");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100).IsRequired().HasDefaultValue("SYSTEM");
+                entity.Property(e => e.ManualNote).HasMaxLength(255);
+                entity.Property(e => e.BreakdownSummary).HasMaxLength(500);
+                entity.Property(e => e.IpAddress).HasMaxLength(45);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.EnrollmentId, e.GradeConfigurationId, e.CreatedAt });
+                entity.HasIndex(e => e.GradeRecordId);
+                entity.HasIndex(e => e.CreatedAt);
+            });
+
+            // FEAT-EVT-POPUP (TASK-EVT-01): Cấu hình In-App Popup & Lịch Background Mùa/Tuần
+            modelBuilder.Entity<InAppPopup>(entity =>
+            {
+                entity.HasQueryFilter(e => !e.IsDeleted);
+
+                entity.HasOne(e => e.DefaultBgCloudFile)
+                      .WithMany()
+                      .HasForeignKey(e => e.DefaultBgCloudFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.ContentHtml).IsRequired(false);
+                entity.Property(e => e.CtaText).HasMaxLength(100);
+                entity.Property(e => e.CtaUrl).HasMaxLength(500);
+                entity.Property(e => e.TargetAudience).HasMaxLength(30).IsRequired().HasDefaultValue(PopupTargetAudience.All);
+                entity.Property(e => e.DismissPolicy).HasMaxLength(30).IsRequired().HasDefaultValue(PopupDismissPolicy.OncePerDay);
+                entity.Property(e => e.BgScheduleMode).HasMaxLength(30).IsRequired().HasDefaultValue(PopupBgScheduleMode.Auto);
+                entity.Property(e => e.PriorityLevel).HasMaxLength(20).IsRequired().HasDefaultValue(PopupPriorityLevel.Medium);
+                entity.Property(e => e.Version).HasDefaultValue(1);
+                entity.Property(e => e.IsActive).HasDefaultValue(false);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.IsDeleted).HasDefaultValue(false);
+
+                entity.HasIndex(e => e.IsDeleted);
+                entity.HasIndex(e => e.IsActive);
+                entity.HasIndex(e => new { e.IsActive, e.StartDate, e.EndDate });
+                entity.HasIndex(e => e.PriorityLevel);
+                entity.HasIndex(e => e.DefaultBgCloudFileId);
+            });
+
+            modelBuilder.Entity<InAppPopupBackgroundSchedule>(entity =>
+            {
+                entity.HasQueryFilter(s => !s.Popup.IsDeleted);
+
+                entity.HasOne(s => s.Popup)
+                      .WithMany(p => p.BackgroundSchedules)
+                      .HasForeignKey(s => s.PopupId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(s => s.CloudFile)
+                      .WithMany()
+                      .HasForeignKey(s => s.CloudFileId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.Property(s => s.ScheduleType).HasMaxLength(20).IsRequired().HasDefaultValue(PopupScheduleType.Seasonal);
+                entity.Property(s => s.Label).HasMaxLength(120);
+                entity.Property(s => s.SortOrder).HasDefaultValue(0);
+                entity.Property(s => s.CreatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(s => new { s.PopupId, s.ScheduleType, s.SortOrder });
+                entity.HasIndex(s => s.IsoWeekNumber);
+                entity.HasIndex(s => s.CloudFileId);
+            });
+
+            // FEAT-ATT-SAMPLE (TASK-ATT-08): Cấu hình công thức chấm điểm chuyên cần 2 tầng (PARISH_SAMPLE & CLASS_CUSTOM)
+            // Lưu ý: KHÔNG thêm HasQueryFilter(!e.ClassRoom.IsDeleted) vì ClassId = NULL với bản ghi PARISH_SAMPLE.
+            modelBuilder.Entity<AttendanceFormulaConfig>(entity =>
+            {
+                entity.ToTable("AttendanceFormulaConfigs");
+                entity.HasKey(e => e.Id);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ReferencePdfFile)
+                      .WithMany()
+                      .HasForeignKey(e => e.ReferencePdfFileId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ScopeType).HasMaxLength(20).IsRequired().HasDefaultValue(AttendanceFormulaScopeType.ParishSample);
+                entity.Property(e => e.FormulaJson).IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.Semester })
+                      .IsUnique()
+                      .HasDatabaseName("UX_AttendanceFormulaConfigs_ParishSample")
+                      .HasFilter("\"ScopeType\" = 'PARISH_SAMPLE' AND \"ClassId\" IS NULL");
+
+                entity.HasIndex(e => new { e.AcademicYearId, e.Semester, e.ClassId })
+                      .IsUnique()
+                      .HasDatabaseName("UX_AttendanceFormulaConfigs_ClassCustom")
+                      .HasFilter("\"ScopeType\" = 'CLASS_CUSTOM' AND \"ClassId\" IS NOT NULL");
+
+                entity.HasIndex(e => e.ClassId);
+                entity.HasIndex(e => e.ReferencePdfFileId);
+            });
+
+            modelBuilder.Entity<DataProtectionKeyRecord>(entity =>
+            {
+                entity.ToTable("DataProtectionKeys");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.FriendlyName).HasMaxLength(255);
+                entity.Property(e => e.Xml).IsRequired();
+                entity.Property(e => e.CreatedAtUtc).HasDefaultValueSql("NOW()");
+            });
+
+            // FEAT-ATT-SAMPLE: Bảng phụ lưu chi tiết điểm thành phần chuyên cần (CC Đi học, CC Đi lễ CN, Cộng Lễ T5) gắn theo StudentId
+            modelBuilder.Entity<StudentAttendanceScoreDetail>(entity =>
+            {
+                entity.ToTable("StudentAttendanceScoreDetails");
+                entity.HasKey(e => e.Id);
+                entity.HasQueryFilter(e => !e.Student.IsDeleted);
+
+                entity.HasOne(e => e.Student)
+                      .WithMany()
+                      .HasForeignKey(e => e.StudentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.Enrollment)
+                      .WithMany()
+                      .HasForeignKey(e => e.EnrollmentId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.AcademicYear)
+                      .WithMany()
+                      .HasForeignKey(e => e.AcademicYearId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.ClassRoom)
+                      .WithMany()
+                      .HasForeignKey(e => e.ClassRoomId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(e => e.GradeRecord)
+                      .WithMany()
+                      .HasForeignKey(e => e.GradeRecordId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.UpdatedByUser)
+                      .WithMany()
+                      .HasForeignKey(e => e.UpdatedByUserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.Property(e => e.ThursdayBonusScore).HasDefaultValue(0.00m);
+                entity.Property(e => e.SundayMassIncluded).HasDefaultValue(true);
+                entity.Property(e => e.UnexcusedRemindedOnTime).HasDefaultValue(false);
+                entity.Property(e => e.IsManualOverride).HasDefaultValue(false);
+                entity.Property(e => e.ManualNote).HasMaxLength(255);
+                entity.Property(e => e.BreakdownSummary).HasMaxLength(500);
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).HasDefaultValueSql("NOW()");
+                entity.Property(e => e.UpdatedAt).HasDefaultValueSql("NOW()");
+
+                entity.HasIndex(e => new { e.StudentId, e.AcademicYearId, e.Semester })
+                      .IsUnique()
+                      .HasDatabaseName("UX_StudentAttendanceScoreDetails_Student_Year_Semester");
+
+                entity.HasIndex(e => new { e.ClassRoomId, e.AcademicYearId, e.Semester });
+                entity.HasIndex(e => e.EnrollmentId);
+                entity.HasIndex(e => e.GradeRecordId);
+            });
         }
 
         /// <summary>
-        /// TASK-710: Ghi đè SaveChangesAsync để khi gọi _context.Remove(),
-        /// EF Core tự động chuyển thành Soft Delete (cập nhật IsDeleted = true và DeletedAt)
+        /// TASK-710 & INV-D2 FIX: Ghi đè cả SaveChanges(bool) và SaveChangesAsync(bool, CancellationToken)
+        /// (mọi overload của EF Core đều đi qua 2 phương thức gốc này) để đảm bảo Soft Delete và chuẩn hóa
+        /// StudentCode chữ hoa không bao giờ bị bỏ qua bởi lời gọi đồng bộ hoặc acceptAllChangesOnSuccess.
         /// </summary>
-        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            ApplyEntitySaveConventions();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            ApplyEntitySaveConventions();
+            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private void ApplyEntitySaveConventions()
         {
             foreach (var entry in ChangeTracker.Entries<ISoftDelete>())
             {
@@ -580,7 +1198,15 @@ namespace ManagerStudentCaltholic.Data
                 }
             }
 
-            return base.SaveChangesAsync(cancellationToken);
+            // PERF-06: Chuẩn hóa StudentCode chữ hoa lúc lưu DB để truy vấn tận dụng trực tiếp B-tree index chuẩn
+            foreach (var studentEntry in ChangeTracker.Entries<Student>())
+            {
+                if ((studentEntry.State == EntityState.Added || studentEntry.State == EntityState.Modified) &&
+                    !string.IsNullOrWhiteSpace(studentEntry.Entity.StudentCode))
+                {
+                    studentEntry.Entity.StudentCode = studentEntry.Entity.StudentCode.Trim().ToUpperInvariant();
+                }
+            }
         }
     }
 }

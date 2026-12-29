@@ -1,15 +1,24 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 
 namespace ManagerStudentCaltholic.Middlewares
 {
     public class SecurityHeadersMiddleware
     {
-        private readonly RequestDelegate _next;
+        public const string CspNonceItemKey = "CspNonce";
 
-        public SecurityHeadersMiddleware(RequestDelegate next)
+        private readonly RequestDelegate _next;
+        private readonly bool _enforceStrictCsp;
+
+        public SecurityHeadersMiddleware(RequestDelegate next, IConfiguration? configuration = null)
         {
             _next = next;
+            _enforceStrictCsp = configuration?.GetValue<bool>("SecurityHeaders:EnforceStrictCsp") ?? false;
         }
+
+        public static string? GetCspNonce(HttpContext context) =>
+            context.Items.TryGetValue(CspNonceItemKey, out var value) ? value as string : null;
 
         public async Task InvokeAsync(HttpContext context)
         {
@@ -31,11 +40,16 @@ namespace ManagerStudentCaltholic.Middlewares
             // và khóa toàn bộ quyền nhạy cảm không sử dụng (Microphone, Geolocation, USB, Payment)
             headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()";
 
-            // 6. SEC-11 FIX: Loại bỏ 'unsafe-eval', khóa chặt object-src, base-uri, form-action và frame-ancestors
-            headers["Content-Security-Policy"] =
+            // 6. SEC-03 / SEC-11 FIX: Sinh CSP Nonce 128-bit theo từng request.
+            // Khi EnforceStrictCsp = true: áp đặt CSP nghiêm ngặt dùng 'nonce-...' (loại bỏ hoàn toàn 'unsafe-inline').
+            // Khi EnforceStrictCsp = false: giữ CSP tương thích UI hiện tại và phát kèm Report-Only nghiêm ngặt dùng nonce để theo dõi lộ trình tách inline script/handler.
+            var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+            context.Items[CspNonceItemKey] = nonce;
+
+            var strictCsp =
                 "default-src 'self'; " +
-                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
-                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+                $"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; " +
+                $"style-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; " +
                 "img-src 'self' data: blob: https:; " +
                 "font-src 'self' data: https://cdn.jsdelivr.net; " +
                 "connect-src 'self' https://cdn.jsdelivr.net; " +
@@ -44,6 +58,28 @@ namespace ManagerStudentCaltholic.Middlewares
                 "base-uri 'self'; " +
                 "form-action 'self'; " +
                 "frame-ancestors 'self';";
+
+            if (_enforceStrictCsp)
+            {
+                headers["Content-Security-Policy"] = strictCsp;
+            }
+            else
+            {
+                headers["Content-Security-Policy"] =
+                    "default-src 'self'; " +
+                    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+                    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; " +
+                    "img-src 'self' data: blob: https:; " +
+                    "font-src 'self' data: https://cdn.jsdelivr.net; " +
+                    "connect-src 'self' https://cdn.jsdelivr.net; " +
+                    "media-src 'self' blob:; " +
+                    "object-src 'none'; " +
+                    "base-uri 'self'; " +
+                    "form-action 'self'; " +
+                    "frame-ancestors 'self';";
+
+                headers["Content-Security-Policy-Report-Only"] = strictCsp;
+            }
 
             // 7. Ẩn header nhận diện máy chủ
             headers.Remove("Server");
